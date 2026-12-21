@@ -173,6 +173,21 @@ test("PE Authenticode 摘要：跳过校验和/证书表目录/cert table，并�
   assert.throws(() => peAuthenticodeSha256(new Uint8Array([1, 2, 3])), SigningVerifyError);
 });
 
+test("PE Authenticode 摘要：未签名文件（证书表偏移为 0）哈希到文件末尾并对齐补零", () => {
+  const bytes = buildPe({ certTableOffset: 0, certTableSize: 0, totalSize: 0x225 });
+  const peOffset = 0x40;
+  const optional = peOffset + 24;
+  const checksum = optional + 64;
+  const securityDir = optional + 96 + 32;
+
+  const expected = createHash("sha256");
+  expected.update(bytes.subarray(0, checksum));
+  expected.update(bytes.subarray(checksum + 4, securityDir));
+  expected.update(bytes.subarray(securityDir + 8, bytes.length));
+  expected.update(new Uint8Array(0x228 - bytes.length));
+  assert.equal(peAuthenticodeSha256(bytes), expected.digest("hex"));
+});
+
 test("ZIP 读取：支持 stored 与 deflate 条目", async () => {
   const text = new TextEncoder().encode("hello jar entry");
   const zip = buildZip([

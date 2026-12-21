@@ -82,7 +82,9 @@ export function peAuthenticodeSha256(data: Uint8Array): string {
     throw new SigningVerifyError("bad_pe", "PE 没有证书表目录项");
   }
   let certStart = readU32(data, securityDir);
-  if (certStart >= data.length) certStart = data.length;
+  // 未签名文件证书表偏移为 0（或越界）：摘要范围一直算到文件末尾，
+  // 与客户端 pe.cpp 一致，再按 8 字节对齐补零。
+  if (certStart === 0 || certStart >= data.length) certStart = data.length;
   const aligned = (certStart + 7) & ~7;
 
   const afterChecksum = checksumOffset + 4;
