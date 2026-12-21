@@ -262,9 +262,16 @@ HttpResponse http_post_file_multipart_fields(const std::string &url, const HttpH
     Handle request;
     if (!open_request("POST", url, timeout_seconds, session, connection, request, out)) return out;
 
-    HttpHeaders all = headers;
+    // 去掉调用方自带的 Content-Type，再写入带 boundary 的 multipart 头
+    HttpHeaders all;
+    for (const auto &header : headers) {
+        std::string name = header.first;
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (name != "content-type") all.push_back(header);
+    }
     all.emplace_back("Content-Type", "multipart/form-data; boundary=" + boundary);
-    if (!add_headers(request.value, all, true)) {
+    if (!add_headers(request.value, all, false)) {
         set_error(out, "设置请求头失败");
         return out;
     }
