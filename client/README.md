@@ -376,7 +376,7 @@ APK：定位 EOCD / 中央目录 / 旧签名块边界 ──► 1 MB 分块摘�
 | JAR 签名 | Node 生成含 deflate / stored / data descriptor 条目的夹具，客户端产出的签名 JAR 通过 Worker `verifyJarUpload`；每个非签名条目内容逐一还原一致，旧签名被移除并追加 `MANIFEST.MF` / `CERT.SF` / `CERT.RSA` |
 | APK 签名 | 1.5 MB 级别多条目 APK，客户端产出 v2 + v3 signedData 摘要与 Worker 复算一致，EOCD / 中央目录 / 条目内容全部保持不变 |
 | 重复签名 | 对已签名 JAR / APK 再次签名，旧签名块被替换，待签摘要与首次完全一致，Worker 校验通过 |
-| 严格模式 | `/v1/sign/file` multipart 上传（`meta` + `file` 流式）、`/v1/sign` 403 `artifact_binding_required` 与 `/v1/scan/policy` 的 `strictSigning` 已由 Worker 测试与本地联调覆盖；真实 Certum 云端与 Windows `apksigner` / `jarsigner` 实机校验待在 CI 产物上补测 |
+| 严格模式端到端 | CI 构建的 Windows CLI 对本地模拟签名服务（真实 RSA 签发 + Worker 校验模块）跑通 PE / JAR / APK 上传 `/v1/sign/file` → 服务端重算摘要 → 签名写回；PE `WinVerifyTrust` 识别签名结构（自签证书返回 0x800b0109），JAR 经 `openssl cms -verify` 验签通过且内容与 `.SF` 一致，APK v2/v3 签名块逐字段解析并通过证书公钥验签；真实 Certum 云端与 `apksigner` / `jarsigner` 实机校验待补测 |
 
 ## 许可
 
