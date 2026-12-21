@@ -21,7 +21,8 @@ bool analyze_file(const std::string &path, Layout &out, std::string &err);
 
 /**
  * Authenticode 摘要：
- *   跳过 Checksum（4 字节）、证书表目录项（8 字节）以及证书表本身。
+ *   跳过 Checksum（4 字节）、证书表目录项（8 字节）以及证书表本身；
+ *   证书表前按 embed() 的布局补齐到 8 字节边界的零填充计入摘要。
  *   algorithm 取 sha1 / sha256 / sha384 / sha512。
  */
 bool authentihash(const std::string &path, const std::string &algorithm, std::string &digest, std::string &err);

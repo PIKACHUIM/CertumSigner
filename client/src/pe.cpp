@@ -154,6 +154,11 @@ bool authentihash(const std::string &path, const std::string &algorithm, std::st
     size_t cert_start = layout.cert_table_offset > 0 ? layout.cert_table_offset : data.size();
     if (cert_start > data.size()) cert_start = data.size();
 
+    // embed() 会在追加证书表前把文件补齐到 8 字节边界。这些 0 字节位于证书表之前，
+    // 属于 Windows 校验时的摘要范围，必须一并计入；否则未按 8 字节对齐的原始文件
+    // 签出来会直接是 HashMismatch
+    const size_t aligned_cert_start = (cert_start + 7) & ~static_cast<size_t>(7);
+
     const size_t after_checksum = layout.checksum_offset + 4;
     const size_t after_security = layout.security_dir_offset + 8;
     if (after_checksum > layout.security_dir_offset || after_security > cert_start) {
@@ -176,6 +181,10 @@ bool authentihash(const std::string &path, const std::string &algorithm, std::st
     update(0, layout.checksum_offset);
     update(after_checksum, layout.security_dir_offset);
     update(after_security, cert_start);
+    if (ok && aligned_cert_start > cert_start) {
+        static const unsigned char zeros[8] = {0};
+        ok = EVP_DigestUpdate(ctx, zeros, aligned_cert_start - cert_start) == 1;
+    }
 
     unsigned char out_bytes[EVP_MAX_MD_SIZE];
     unsigned int out_len = 0;
