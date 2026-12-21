@@ -18,8 +18,8 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ApiKeyRecord, CredentialRecord, Env, SignAlgorithm, SignLogRecord } from "../types";
 import { CertumError } from "../certum/errors";
 import { chainPem, getCardFor, signDigestsFor } from "../certum/session";
-import { base64Decode } from "../lib/pem";
-import { normalizeHex, randomId, toHex } from "../lib/encoding";
+import { base64Decode, pemToDer } from "../lib/pem";
+import { normalizeHex, randomId, sha256Hex, toHex } from "../lib/encoding";
 import { bumpDailyUsage, bumpUserDailyUsage, getDailyUsage, getUserDailyUsage, getUserTotalUsage, touchApiKey, verifyApiKey } from "../store/keys";
 import { getCredential } from "../store/credentials";
 import { assignmentIssue } from "../lib/assignment";
@@ -40,11 +40,14 @@ import {
   readScanSettings,
   scanPolicyOf,
   registerAnalysis,
+  scanRequired,
+  effectiveScanPolicy,
   scanUploadLimitBytes,
   uploadForScan,
   uploadStreamForScan,
   virustotalUploadUrl,
 } from "../scan";
+import { SigningVerifyError, verifyUploadedArtifact, type UploadMeta } from "../signing/index.ts";
 
 export type AppEnv = {
   Bindings: Env;
@@ -217,6 +220,14 @@ v1.post("/sign", async (c) => {
 
     // 证书级病毒查杀：off 不校验；manual / auto 都要求先有扫描结果
     const config = await readConfig(c.env);
+    if (config.strictSigning) {
+      return jsonError(
+        c,
+        403,
+        "artifact_binding_required",
+        "服务端已启用严格签名模式：不接受只带摘要的签名请求，请升级客户端并通过 /v1/sign/file 上传完整待签文件",
+      );
+    }
     const scanSettings = readScanSettings(config);
     const policy = scanPolicyOf(credential);
     let scanMeta: { sha256: string; risk: number; provider: string } | undefined;
@@ -335,6 +346,7 @@ v1.post("/sign", async (c) => {
       userAgent: (c.req.header("user-agent") ?? "").slice(0, 120),
       userId: key.userId,
       credentialId: credential.id,
+      binding: "declared",
       ...(scanMeta
         ? { scanSha256: scanMeta.sha256, scanRisk: scanMeta.risk, scanProvider: scanMeta.provider }
         : {}),
@@ -396,6 +408,226 @@ v1.post("/sign", async (c) => {
     };
     c.executionCtx.waitUntil(recordSign(c.env, { record: log, algorithm: log.algorithm, ok: false, count: 0 }));
 
+    return c.json({ ok: false, error: { code, message } }, status as ContentfulStatusCode);
+  }
+});
+
+/**
+ * 严格模式签名：multipart/form-data，包含 file（原始待签文件）与 meta（JSON）。
+ * 服务端从上传字节重算整文件 SHA-256 并强制查杀，再按格式重算摘要核对后才请求云端签名；
+ * 文件仅在本次请求内存中处理，不持久化。
+ */
+v1.post("/sign/file", async (c) => {
+  const started = Date.now();
+  const key = c.get("apiKey") as ApiKeyRecord;
+  const credential = c.get("credential") as CredentialRecord;
+  const config = await readConfig(c.env);
+  const settings = readScanSettings(config);
+  const policy = effectiveScanPolicy(credential, settings.strictSigning);
+  let format: "pe" | "jar" | "apk" | undefined;
+  let digestPrefix = "";
+  let count = 0;
+
+  try {
+    const maxBytes = scanUploadLimitBytes(settings);
+    const declaredRaw = c.req.header("content-length");
+    const declared = declaredRaw ? Number(declaredRaw) : 0;
+    if (Number.isFinite(declared) && declared > maxBytes + 2 * 1024 * 1024) {
+      return jsonError(c, 413, "file_too_large", `上传内容超过单文件上限 ${settings.maxUploadMb} MB`);
+    }
+
+    let form: FormData;
+    try {
+      form = await c.req.formData();
+    } catch {
+      return jsonError(c, 400, "bad_multipart", "请求必须是 multipart/form-data（file + meta）");
+    }
+    const filePart = form.get("file");
+    const metaPart = form.get("meta");
+    if (filePart === null || typeof filePart === "string") {
+      throw new SigningVerifyError("bad_request", "缺少上传文件 file");
+    }
+    const blob = filePart as Blob;
+    if (blob.size <= 0) throw new SigningVerifyError("bad_request", "上传文件为空");
+    if (blob.size > maxBytes) {
+      return jsonError(c, 413, "file_too_large", `文件 ${(blob.size / 1048576).toFixed(1)} MB 超过单文件上限 ${settings.maxUploadMb} MB`);
+    }
+    if (typeof metaPart !== "string" || !metaPart.trim()) {
+      throw new SigningVerifyError("bad_request", "缺少 meta（JSON 字符串）");
+    }
+    let meta: UploadMeta;
+    try {
+      meta = JSON.parse(metaPart) as UploadMeta;
+    } catch {
+      throw new SigningVerifyError("bad_request", "meta 不是合法 JSON");
+    }
+    if (meta && typeof meta === "object" && typeof (meta as { format?: unknown }).format === "string") {
+      const declaredFormat = (meta as { format: string }).format;
+      if (declaredFormat === "pe" || declaredFormat === "jar" || declaredFormat === "apk") format = declaredFormat;
+    }
+
+    const fileBytes = new Uint8Array(await blob.arrayBuffer());
+    const artifactSha256 = await sha256Hex(fileBytes);
+
+    // 严格模式下无论证书是否单独开启查杀，都要求上传文件哈希有通过的查杀结果
+    let scanMeta: { sha256: string; risk: number; provider: string } | undefined;
+    if (scanRequired(policy, settings.strictSigning)) {
+      if (!isScanConfigured(settings)) {
+        return jsonError(c, 503, "scan_not_configured", "服务端要求病毒查杀，但管理员还没有配置查杀 API Key");
+      }
+      const verdict = await lookupVerdict(c.env, settings, artifactSha256);
+      if (!verdict) {
+        const uploadUrl = manualScanUrl(config, c.req.url);
+        return c.json(
+          {
+            ok: false,
+            error: {
+              code: "scan_required",
+              message:
+                policy.mode === "auto"
+                  ? "上传文件尚未通过病毒查杀，客户端应先自动上传扫描；也可以打开手动上传页"
+                  : `上传文件尚未通过病毒查杀，请先打开 ${uploadUrl} 手动上传扫描，或运行 certumsigner scan <文件> 后再签名`,
+            },
+            scan: {
+              policy,
+              sha256: artifactSha256,
+              provider: settings.provider,
+              uploadMode: policy.mode,
+              manualUrl: uploadUrl,
+            },
+          },
+          409,
+        );
+      }
+      const { risk, allowed } = evaluateVerdict(verdict, policy.maxRisk);
+      if (!allowed) {
+        return c.json(
+          {
+            ok: false,
+            error: {
+              code: "scan_risk_too_high",
+              message: `病毒查杀未通过：风险等级 ${risk}（报毒 ${verdict.malicious} + 可疑 ${verdict.suspicious}），超过允许的 ${policy.maxRisk}`,
+            },
+            scan: { policy, verdict, risk, maxRisk: policy.maxRisk, allowed: false },
+          },
+          403,
+        );
+      }
+      scanMeta = { sha256: artifactSha256, risk, provider: settings.provider };
+    }
+
+    const card = await getCardFor(c.env, credential);
+    const clientCertDer = pemToDer(card.certificatePem);
+    const verified = await verifyUploadedArtifact(meta, fileBytes, clientCertDer);
+    format = verified.format;
+    count = verified.digests.length;
+    digestPrefix = verified.digests[0]!.slice(0, 16);
+
+    if (key.dailyQuota > 0) {
+      const used = await getDailyUsage(c.env, key.id);
+      if (quotaReached(used, key.dailyQuota, count)) {
+        return jsonError(c, 429, "quota_exceeded", `已超出今日限额（${used}/${key.dailyQuota}）`);
+      }
+    }
+    if (key.userId) {
+      const owner = await getUser(c.env, key.userId);
+      if (owner) {
+        const usedToday = await getUserDailyUsage(c.env, key.userId);
+        if (quotaReached(usedToday, owner.dailyQuota, count)) {
+          return jsonError(c, 429, "quota_exceeded", `已超出账号今日限额（${usedToday}/${owner.dailyQuota}）`);
+        }
+        if (owner.totalQuota && owner.totalQuota > 0) {
+          const usedTotal = await getUserTotalUsage(c.env, key.userId, owner.totalUsedBase ?? 0);
+          if (quotaReached(usedTotal, owner.totalQuota, count)) {
+            return jsonError(c, 429, "quota_exceeded", `已超出账号总限额（${usedTotal}/${owner.totalQuota}），请联系管理员调整`);
+          }
+        }
+      }
+    }
+
+    const { signatures, card: cardAfter } = await signDigestsFor(c.env, credential, verified.digests, "sha256");
+    const duration = Date.now() - started;
+    const log: SignLogRecord = {
+      id: randomId(),
+      at: started,
+      keyId: key.id,
+      keyName: key.name,
+      algorithm: "sha256",
+      digestPrefix,
+      count,
+      ok: true,
+      durationMs: duration,
+      ip: c.req.header("cf-connecting-ip") ?? "unknown",
+      userAgent: (c.req.header("user-agent") ?? "").slice(0, 120),
+      userId: key.userId,
+      credentialId: credential.id,
+      binding: "verified",
+      format,
+      ...(scanMeta
+        ? { scanSha256: scanMeta.sha256, scanRisk: scanMeta.risk, scanProvider: scanMeta.provider }
+        : {}),
+    };
+    c.executionCtx.waitUntil(
+      (async () => {
+        await recordSign(c.env, { record: log, algorithm: "sha256", ok: true, count });
+        await touchApiKey(c.env, key, count);
+        await bumpDailyUsage(c.env, key.id, count);
+        if (key.userId) await bumpUserDailyUsage(c.env, key.userId, count);
+      })(),
+    );
+
+    return c.json({
+      ok: true,
+      algorithm: "sha256",
+      binding: "verified",
+      format: verified.format,
+      fileSha256: verified.sha256,
+      signatures: signatures.map((sig) => sig.toLowerCase()),
+      certificate: {
+        pem: cardAfter.certificatePem,
+        chain: await chainPem(c.env),
+        serial: cardAfter.serial,
+        fingerprint1: cardAfter.fingerprint1 ?? null,
+        fingerprint256: cardAfter.fingerprint256,
+      },
+      meta: {
+        keyId: key.id,
+        keyName: key.name,
+        credentialId: credential.id,
+        credentialLabel: credential.label,
+        count,
+        durationMs: duration,
+        requestId: log.id,
+      },
+    });
+  } catch (error) {
+    const duration = Date.now() - started;
+    const certumError = error instanceof CertumError ? error : null;
+    const scanError = error instanceof ScanError ? error : null;
+    const verifyError = error instanceof SigningVerifyError ? error : null;
+    const status = verifyError?.status ?? certumError?.status ?? scanError?.status ?? 500;
+    const code = verifyError?.code ?? certumError?.code ?? scanError?.code ?? "internal_error";
+    const message = verifyError?.message ?? certumError?.message ?? scanError?.message ?? `内部错误：${String(error)}`;
+
+    const log: SignLogRecord = {
+      id: randomId(),
+      at: started,
+      keyId: key.id,
+      keyName: key.name,
+      algorithm: "sha256",
+      digestPrefix,
+      count,
+      ok: false,
+      durationMs: duration,
+      ip: c.req.header("cf-connecting-ip") ?? "unknown",
+      userAgent: (c.req.header("user-agent") ?? "").slice(0, 120),
+      error: `${code}: ${message}`.slice(0, 240),
+      userId: key.userId,
+      credentialId: credential.id,
+      binding: "verified",
+      ...(format ? { format } : {}),
+    };
+    c.executionCtx.waitUntil(recordSign(c.env, { record: log, algorithm: "sha256", ok: false, count: 0 }));
     return c.json({ ok: false, error: { code, message } }, status as ContentfulStatusCode);
   }
 });
@@ -503,12 +735,14 @@ v1.get("/scan/policy", async (c) => {
   const settings = readScanSettings(config);
   return c.json({
     ok: true,
-    policy: scanPolicyOf(credential),
+    policy: effectiveScanPolicy(credential, settings.strictSigning),
     provider: settings.provider,
     configured: isScanConfigured(settings),
     maxUploadMb: settings.maxUploadMb,
     /** 开启后客户端可以拿 Key 直传；默认关闭 */
     directUpload: settings.directUpload,
+    /** 严格模式：客户端必须走 /v1/sign/file 上传文件校验 */
+    strictSigning: settings.strictSigning,
     manualUrl: manualScanUrl(config, c.req.url),
   });
 });
@@ -521,11 +755,11 @@ v1.get("/scan/check", async (c) => {
 
   const config = await readConfig(c.env);
   const settings = readScanSettings(config);
-  const policy = scanPolicyOf(credential);
+  const policy = effectiveScanPolicy(credential, settings.strictSigning);
   const manualUrl = manualScanUrl(config, c.req.url);
   const provider = settings.provider;
 
-  if (policy.mode === "off") {
+  if (!scanRequired(policy, settings.strictSigning)) {
     return c.json({ ok: true, policy, provider, configured: isScanConfigured(settings), found: false, allowed: true, skipped: true, manualUrl });
   }
   if (!isScanConfigured(settings)) {
@@ -573,8 +807,9 @@ v1.get("/scan/check", async (c) => {
 v1.post("/scan/upload", async (c) => {
   const key = c.get("apiKey") as ApiKeyRecord;
   const credential = c.get("credential") as CredentialRecord;
-  const policy = scanPolicyOf(credential);
-  if (policy.mode === "off") {
+  const config = await readConfig(c.env);
+  const policy = effectiveScanPolicy(credential, config.strictSigning);
+  if (!scanRequired(policy, config.strictSigning)) {
     return jsonError(c, 403, "scan_disabled", "这套证书没有开启病毒查杀，不需要上传扫描");
   }
 
@@ -584,7 +819,6 @@ v1.post("/scan/upload", async (c) => {
     return jsonError(c, 429, "rate_limited", "上传过于频繁，请稍后再试");
   }
 
-  const config = await readConfig(c.env);
   const settings = readScanSettings(config);
   if (!isScanConfigured(settings)) {
     return jsonError(c, 503, "scan_not_configured", "管理员还没有配置查杀 API Key");
@@ -660,12 +894,12 @@ v1.post("/scan/upload", async (c) => {
  */
 v1.post("/scan/upload-target", async (c) => {
   const credential = c.get("credential") as CredentialRecord;
-  const policy = scanPolicyOf(credential);
-  if (policy.mode === "off") {
+  const config = await readConfig(c.env);
+  const policy = effectiveScanPolicy(credential, config.strictSigning);
+  if (!scanRequired(policy, config.strictSigning)) {
     return jsonError(c, 403, "scan_disabled", "这套证书没有开启病毒查杀，不需要上传扫描");
   }
 
-  const config = await readConfig(c.env);
   const settings = readScanSettings(config);
   if (!isScanConfigured(settings)) {
     return jsonError(c, 503, "scan_not_configured", "管理员还没有配置查杀 API Key");
@@ -695,12 +929,12 @@ v1.post("/scan/upload-target", async (c) => {
 /** 登记客户端直传得到的分析 ID，之后照常轮询 /scan/analysis/:id */
 v1.post("/scan/analysis", async (c) => {
   const credential = c.get("credential") as CredentialRecord;
-  const policy = scanPolicyOf(credential);
-  if (policy.mode === "off") {
+  const config = await readConfig(c.env);
+  const policy = effectiveScanPolicy(credential, config.strictSigning);
+  if (!scanRequired(policy, config.strictSigning)) {
     return jsonError(c, 403, "scan_disabled", "这套证书没有开启病毒查杀");
   }
 
-  const config = await readConfig(c.env);
   const settings = readScanSettings(config);
   if (!isScanConfigured(settings)) {
     return jsonError(c, 503, "scan_not_configured", "管理员还没有配置查杀 API Key");
@@ -729,7 +963,6 @@ v1.post("/scan/analysis", async (c) => {
 /** 轮询分析结果；Worker 内部有 20 秒节流，客户端可以放心每 3–5 秒问一次 */
 v1.get("/scan/analysis/:id", async (c) => {
   const credential = c.get("credential") as CredentialRecord;
-  const policy = scanPolicyOf(credential);
   // VirusTotal 的分析 ID 是带 == 填充的 Base64；个别边缘会保留百分号编码，这里先解一次
   const rawId = c.req.param("id");
   let id = rawId;
@@ -744,6 +977,7 @@ v1.get("/scan/analysis/:id", async (c) => {
 
   const config = await readConfig(c.env);
   const settings = readScanSettings(config);
+  const policy = effectiveScanPolicy(credential, settings.strictSigning);
   const manualUrl = manualScanUrl(config, c.req.url);
   try {
     const state = await pollScanAnalysis(c.env, settings, id);

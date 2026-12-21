@@ -154,6 +154,59 @@ bool ApiClient::sign_digest(const std::string &digest_hex, const std::string &al
     return true;
 }
 
+bool ApiClient::sign_uploaded_file(const std::string &path, const std::string &meta_json,
+                                   std::vector<std::string> &signatures_hex, RemoteCertificate &certificate,
+                                   std::string &err) {
+    HttpHeaders headers;
+    headers.emplace_back("Authorization", "Bearer " + api_key_);
+    headers.emplace_back("Accept", "application/json");
+    headers.emplace_back("X-Client", "certumsigner/1.0");
+
+    std::vector<std::pair<std::string, std::string>> fields;
+    fields.emplace_back("meta", meta_json);
+    HttpResponse response =
+        http_post_file_multipart_fields(url_for("/v1/sign/file"), headers, fields, "file", file_name(path),
+                                        path, 600);
+    if (!response.error.empty()) {
+        err = "上传待签文件失败：" + response.error;
+        return false;
+    }
+    if (response.status == 413) {
+        err = "文件超过服务端允许的上传体积（受 Cloudflare 套餐的入站上限约束，Free / Pro 为 100 MB）";
+        return false;
+    }
+
+    Json root;
+    if (!Json::parse(response.body, root, err)) {
+        err = "签名服务返回的不是 JSON：" + shorten(response.body);
+        return false;
+    }
+    if (!response.ok() || !root.get_bool("ok", false)) {
+        err = error_message(root, "严格模式签名失败（HTTP " + std::to_string(response.status) + "）");
+        return false;
+    }
+
+    std::vector<std::string> signatures = root.get_strings("signatures");
+    if (signatures.empty()) {
+        err = "签名响应里的签名数量不正确";
+        return false;
+    }
+    signatures_hex.clear();
+    for (const std::string &sig : signatures) signatures_hex.push_back(to_lower(sig));
+
+    const Json *cert = root.find("certificate");
+    if (cert && cert->type == Json::Type::Object) {
+        std::string pem = cert->get_string("pem");
+        if (!pem.empty()) {
+            certificate.pem = pem;
+            certificate.chain = cert->get_strings("chain");
+            certificate.serial = cert->get_string("serial");
+            certificate.fingerprint256 = cert->get_string("fingerprint256");
+        }
+    }
+    return true;
+}
+
 bool ApiClient::fetch_scan_policy(ScanPolicy &out, std::string &err) {
     HttpHeaders headers;
     headers.emplace_back("Authorization", "Bearer " + api_key_);
@@ -182,10 +235,11 @@ bool ApiClient::fetch_scan_policy(ScanPolicy &out, std::string &err) {
     }
 
     out.mode = root.find("policy") ? root.find("policy")->get_string("mode", "off") : "off";
-    out.required = out.mode == "manual" || out.mode == "auto";
+    out.strict_signing = root.get_bool("strictSigning", false);
+    out.required = out.mode == "manual" || out.mode == "auto" || out.strict_signing;
     out.max_risk = root.find("policy") ? static_cast<int>(root.find("policy")->get_number("maxRisk", 0)) : 0;
     out.provider = root.get_string("provider");
-    out.max_upload_mb = static_cast<int>(root.get_number("maxUploadMb", 32));
+    out.max_upload_mb = static_cast<int>(root.get_number("maxUploadMb", 100));
     out.direct_upload = root.get_bool("directUpload", false);
     out.manual_url = root.get_string("manualUrl");
     return true;

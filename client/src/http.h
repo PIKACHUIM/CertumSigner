@@ -44,4 +44,14 @@ HttpResponse http_post_file_multipart(const std::string &url, const HttpHeaders 
                                       const std::string &field, const std::string &filename,
                                       const std::string &path, int timeout_seconds = 1800);
 
+/**
+ * 以 multipart/form-data 流式上传磁盘文件，并在文件之前附带若干普通文本字段。
+ * 用于严格签名模式：meta（JSON 字符串） + file（原始待签文件）。
+ * file 边读边发，不整份读进内存。
+ */
+HttpResponse http_post_file_multipart_fields(const std::string &url, const HttpHeaders &headers,
+                                             const std::vector<std::pair<std::string, std::string>> &fields,
+                                             const std::string &field, const std::string &filename,
+                                             const std::string &path, int timeout_seconds = 1800);
+
 } // namespace cs

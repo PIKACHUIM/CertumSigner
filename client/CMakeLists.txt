@@ -14,6 +14,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(CS_BUILD_GUI "构建图形界面（Windows 用 Win32，Linux 用 GTK3）" ON)
 
 find_package(OpenSSL REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
 
 add_executable(certumsigner
@@ -27,6 +28,9 @@ add_executable(certumsigner
     src/spc.cpp
     src/pkcs7.cpp
     src/tsa.cpp
+    src/zipfmt.cpp
+    src/jar.cpp
+    src/apk.cpp
     src/api.cpp
     src/settings.cpp
     src/signer.cpp
@@ -35,7 +39,7 @@ add_executable(certumsigner
 )
 
 target_include_directories(certumsigner PRIVATE src)
-target_link_libraries(certumsigner PRIVATE OpenSSL::Crypto Threads::Threads)
+target_link_libraries(certumsigner PRIVATE OpenSSL::Crypto ZLIB::ZLIB Threads::Threads)
 
 if(WIN32)
     target_sources(certumsigner PRIVATE src/http_win.cpp src/signature_info.cpp res/app.rc)

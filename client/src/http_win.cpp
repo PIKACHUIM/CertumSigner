@@ -213,6 +213,13 @@ HttpResponse http_request(const std::string &method, const std::string &url,
 HttpResponse http_post_file_multipart(const std::string &url, const HttpHeaders &headers,
                                       const std::string &field, const std::string &filename,
                                       const std::string &path, int timeout_seconds) {
+    return http_post_file_multipart_fields(url, headers, {}, field, filename, path, timeout_seconds);
+}
+
+HttpResponse http_post_file_multipart_fields(const std::string &url, const HttpHeaders &headers,
+                                             const std::vector<std::pair<std::string, std::string>> &fields,
+                                             const std::string &field, const std::string &filename,
+                                             const std::string &path, int timeout_seconds) {
     HttpResponse out;
 
     std::ifstream file;
@@ -235,9 +242,14 @@ HttpResponse http_post_file_multipart(const std::string &url, const HttpHeaders 
     }
 
     const std::string boundary = make_boundary();
-    const std::string prefix = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + field +
-                               "\"; filename=\"" + sanitize_filename(filename) +
-                               "\"\r\nContent-Type: application/octet-stream\r\n\r\n";
+    std::string prefix;
+    for (const auto &item : fields) {
+        prefix += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + item.first +
+                  "\"\r\nContent-Type: application/json; charset=utf-8\r\n\r\n" + item.second + "\r\n";
+    }
+    prefix += "--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + field +
+              "\"; filename=\"" + sanitize_filename(filename) +
+              "\"\r\nContent-Type: application/octet-stream\r\n\r\n";
     const std::string suffix = "\r\n--" + boundary + "--\r\n";
     const unsigned long long total = prefix.size() + file_size + suffix.size();
     if (total > 0xFFFFFFFFull) {

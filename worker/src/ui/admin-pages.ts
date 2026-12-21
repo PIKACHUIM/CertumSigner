@@ -1245,6 +1245,12 @@ export function adminSettingsPage(data: SettingsPageData): string {
             t("settings.scanDirectUploadHint"),
             data.config.scanDirectUpload,
           )}
+          ${toggle(
+            "strictSigning",
+            t("settings.strictSigning"),
+            t("settings.strictSigningHint"),
+            data.config.strictSigning,
+          )}
         </div>
         ${
           data.hasScanApiKey

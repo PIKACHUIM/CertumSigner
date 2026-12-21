@@ -16,12 +16,14 @@ namespace cs {
 namespace {
 
 const char *kSignedDataOid = "1.2.840.113549.1.7.2";
+const char *kDataOid = "1.2.840.113549.1.7.1";
 const char *kSpcIndirectDataOid = "1.3.6.1.4.1.311.2.1.4";
 const char *kContentTypeOid = "1.2.840.113549.1.9.3";
 const char *kMessageDigestOid = "1.2.840.113549.1.9.4";
 const char *kRsaEncryptionOid = "1.2.840.113549.1.1.1";
 const char *kTimestampOid = "1.3.6.1.4.1.311.3.3.1";
 const char *kNestedSignatureOid = "1.3.6.1.4.1.311.2.4.1";
+const char *kCmsTimestampOid = "1.2.840.113549.1.9.16.2.14";
 
 std::string bio_to_string(BIO *bio) {
     char *data = nullptr;
@@ -233,6 +235,106 @@ std::string build_pkcs7(const Pkcs7Request &request, std::string &err) {
         return {};
     }
     return content_info;
+}
+
+std::string build_data_signed_attributes(const std::string &content, const std::string &algorithm) {
+    const std::string content_digest = hash_bytes(content, algorithm);
+    if (content_digest.empty()) return {};
+
+    std::string content_type = attribute(kContentTypeOid, der::oid(kDataOid));
+    std::string message_digest = attribute(kMessageDigestOid, der::octet_string(content_digest));
+
+    // SET OF 必须按 DER 字节序排序（与 Worker 端 buildJarSignedAttrsDigest 一致）
+    if (content_type > message_digest) std::swap(content_type, message_digest);
+    return der::set(content_type + message_digest);
+}
+
+std::string build_cms_pkcs7(const CmsRequest &request, std::string &err) {
+    err.clear();
+    if (request.certificate.der.empty()) {
+        err = "缺少签名证书";
+        return {};
+    }
+    if (request.signature.empty()) {
+        err = "缺少云端签名";
+        return {};
+    }
+    if (request.certificate.issuer_der.empty() || request.certificate.serial_der.empty()) {
+        err = "证书缺少 issuer / serial";
+        return {};
+    }
+    const char *digest_oid = digest::oid(request.algorithm);
+    if (!digest_oid) {
+        err = "不支持的摘要算法：" + request.algorithm;
+        return {};
+    }
+    if (request.signed_attrs.empty()) {
+        err = "缺少 authenticatedAttributes";
+        return {};
+    }
+
+    std::string attrs_implicit = request.signed_attrs;
+    // SignerInfo 里的 authenticatedAttributes 是 [0] IMPLICIT，内容与 SET 完全一致
+    attrs_implicit[0] = static_cast<char>(0xA0);
+
+    std::string unsigned_attrs;
+    if (!request.timestamp_token.empty()) {
+        unsigned_attrs = der::context(1, attribute(kCmsTimestampOid, request.timestamp_token));
+    }
+
+    std::string issuer_and_serial = der::sequence(request.certificate.issuer_der + request.certificate.serial_der);
+
+    std::string signer_info = der::sequence(
+        der::integer(1) + issuer_and_serial + der::algorithm_identifier(digest_oid) + attrs_implicit +
+        der::algorithm_identifier(kRsaEncryptionOid) + der::octet_string(request.signature) + unsigned_attrs);
+
+    std::string certificates = request.certificate.der;
+    for (const auto &chain : request.chain_der) {
+        if (!chain.empty() && chain != request.certificate.der) certificates += chain;
+    }
+    std::string certificate_set = der::context(0, certificates);
+
+    // 通用 CMS：eContentType 是 id-data，eContent 是 OCTET STRING 包装的 .SF 内容
+    std::string encapsulated =
+        der::sequence(der::oid(kDataOid) + der::context(0, der::octet_string(request.content)));
+
+    std::string signed_data = der::sequence(
+        der::integer(1) + der::set(der::algorithm_identifier(digest_oid)) + encapsulated + certificate_set +
+        der::set(signer_info));
+
+    std::string content_info = der::sequence(der::oid(kSignedDataOid) + der::context(0, signed_data));
+    if (!der::is_complete_element(content_info)) {
+        err = "生成的 PKCS#7 结构长度不一致";
+        return {};
+    }
+    return content_info;
+}
+
+std::string certificate_spki_der(const std::string &cert_der, std::string &err) {
+    err.clear();
+    const unsigned char *cursor = reinterpret_cast<const unsigned char *>(cert_der.data());
+    X509 *cert = d2i_X509(nullptr, &cursor, static_cast<long>(cert_der.size()));
+    if (!cert) {
+        err = "无法解析证书 DER";
+        return {};
+    }
+    EVP_PKEY *key = X509_get0_pubkey(cert);
+    if (!key) {
+        err = "证书没有可用的公钥";
+        X509_free(cert);
+        return {};
+    }
+    unsigned char *buffer = nullptr;
+    const int length = i2d_PUBKEY(key, &buffer);
+    std::string out;
+    if (length > 0) {
+        out.assign(reinterpret_cast<char *>(buffer), static_cast<size_t>(length));
+    } else {
+        err = "提取公钥 SubjectPublicKeyInfo 失败";
+    }
+    OPENSSL_free(buffer);
+    X509_free(cert);
+    return out;
 }
 
 bool verify_signature(const std::string &cert_der, const std::string &signed_attributes,

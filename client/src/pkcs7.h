@@ -41,6 +41,26 @@ struct Pkcs7Request {
 
 std::string build_pkcs7(const Pkcs7Request &request, std::string &err);
 
+/** 通用 CMS SignedData（RFC 5652，id-data 内容）参数：用于 JAR 的 .RSA 签名块 */
+struct CmsRequest {
+    std::string content;        // eContent（JAR 的 .SF 字节）
+    std::string signed_attrs;   // 由 build_data_signed_attributes 生成的 SET OF DER（签名输入）
+    CertificateBlob certificate;
+    std::vector<std::string> chain_der;
+    std::string algorithm = "sha256";
+    std::string signature;
+    std::string timestamp_token;  // 可选 CMS 时间戳（RFC3161 TimeStampToken DER）
+};
+
+/** 生成 id-data 的 authenticatedAttributes（contentType=id-data + messageDigest），与 Worker 端编码一致 */
+std::string build_data_signed_attributes(const std::string &content, const std::string &algorithm);
+
+/** 组装通用 CMS PKCS#7 SignedData（eContent 内嵌 content，如 JAR 的 .SF） */
+std::string build_cms_pkcs7(const CmsRequest &request, std::string &err);
+
+/** 从 X.509 证书 DER 提取 SubjectPublicKeyInfo DER（APK v2/v3 签名块用） */
+std::string certificate_spki_der(const std::string &cert_der, std::string &err);
+
 /** 自检：用证书公钥验证签名确实对应这段 authenticatedAttributes */
 bool verify_signature(const std::string &cert_der, const std::string &signed_attributes,
                       const std::string &algorithm, const std::string &signature, std::string &err);

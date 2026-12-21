@@ -37,8 +37,19 @@ test("没有任何配置时用默认值", async () => {
   assert.equal(config.resendFrom, "");
   assert.equal(config.certumChainPem, "");
   assert.equal(config.logSignatures, true);
-  assert.equal(config.scanMaxUploadMb, 32);
+  assert.equal(config.scanMaxUploadMb, 100);
   assert.equal(config.scanDirectUpload, false);
+  assert.equal(config.strictSigning, false);
+});
+
+test("严格签名模式默认关闭，开启后可读回，单文件上限默认 100MB", async () => {
+  const { env } = makeEnv();
+  await writeConfig(env, { strictSigning: true });
+  const config = await readConfig(env);
+  assert.equal(config.strictSigning, true);
+  assert.equal(config.scanMaxUploadMb, 100);
+  await writeConfig(env, { strictSigning: false });
+  assert.equal((await readConfig(env)).strictSigning, false);
 });
 
 test("客户端直传开关默认关闭，开启后可读回", async () => {

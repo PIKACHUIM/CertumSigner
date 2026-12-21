@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import type { CredentialRecord, Env, ScanVerdict } from "../src/types.ts";
 import type { RuntimeConfig } from "../src/store/config.ts";
 import {
+  effectiveScanPolicy,
   evaluateVerdict,
   lookupVerdict,
   pollScanAnalysis,
@@ -11,6 +12,7 @@ import {
   registerAnalysis,
   riskScore,
   scanPolicyOf,
+  scanRequired,
   uploadForScan,
   uploadStreamForScan,
 } from "../src/scan/index.ts";
@@ -351,5 +353,16 @@ test("声明的 SHA-256 与上传内容不一致时拒绝上传", async () => {
     (error: unknown) =>
       typeof error === "object" && error !== null && (error as { code?: string }).code === "scan_hash_mismatch",
   );
+});
+
+test("严格签名模式：所有凭据都要求查杀，未开启查杀的按自动上传处理", () => {
+  const off = credential();
+  assert.equal(scanRequired(scanPolicyOf(off), false), false);
+  assert.equal(scanRequired(scanPolicyOf(off), true), true);
+  assert.deepEqual(effectiveScanPolicy(off, false), { mode: "off", maxRisk: 0 });
+  assert.deepEqual(effectiveScanPolicy(off, true), { mode: "auto", maxRisk: 0 });
+
+  const manual = credential({ scanMode: "manual", scanMaxRisk: 2 });
+  assert.deepEqual(effectiveScanPolicy(manual, true), { mode: "manual", maxRisk: 2 });
 });
 

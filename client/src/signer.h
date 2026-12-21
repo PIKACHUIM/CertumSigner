@@ -53,6 +53,16 @@ private:
     }
     bool adopt_certificate(const std::string &pem, const std::vector<std::string> &chain,
                            const std::string &serial, std::string &err);
+    bool adopt_remote(const RemoteCertificate &remote, std::string &err);
+    void backup_original(const std::string &path);
+    std::string fetch_timestamp_token(const std::string &signature);
+    bool sign_pe_file(const std::string &path, const std::string &name,
+                      const std::vector<std::string> &requested_algorithms, const std::string &file_sha256,
+                      ApiClient &api, std::string &err);
+    bool sign_jar_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                       ApiClient &api, std::string &err);
+    bool sign_apk_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                       ApiClient &api, std::string &err);
 
     std::string certificate_pem_;
     std::vector<std::string> chain_pem_;

@@ -20,11 +20,13 @@ struct ScanPolicy {
     /** 允许签名的最大风险（报毒 + 可疑引擎数） */
     int max_risk = 0;
     std::string provider;
-    int max_upload_mb = 32;
+    int max_upload_mb = 100;
     /** 服务端允许客户端拿 Key 直传（会下发查杀 Key，默认关闭） */
     bool direct_upload = false;
     /** 手动上传页地址（服务端根据 publicBaseUrl 生成） */
     std::string manual_url;
+    /** 服务端启用了严格签名模式：必须通过 /v1/sign/file 上传完整待签文件校验 */
+    bool strict_signing = false;
 };
 
 struct ScanVerdict {
@@ -49,6 +51,14 @@ public:
     bool sign_digest(const std::string &digest_hex, const std::string &algorithm,
                      std::string &signature_hex, RemoteCertificate &certificate, std::string &err,
                      const std::string &file_sha256 = std::string());
+
+    /**
+     * 严格模式签名：multipart 上传原始待签文件与 meta JSON 到 /v1/sign/file。
+     * 服务端从上传文件重算摘要并核对，返回与 meta 中摘要顺序对应的签名列表。
+     */
+    bool sign_uploaded_file(const std::string &path, const std::string &meta_json,
+                            std::vector<std::string> &signatures_hex, RemoteCertificate &certificate,
+                            std::string &err);
 
     /** 拉取当前 Key 绑定证书的查杀策略；旧版 Worker 没有这个端点时返回 required=false */
     bool fetch_scan_policy(ScanPolicy &out, std::string &err);

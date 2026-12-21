@@ -32,12 +32,17 @@ export interface RuntimeConfig {
   scanApiKey: string;
   /** 自定义查杀 API 根地址；空 = 用 provider 默认地址（可指向自建代理） */
   scanBaseUrl: string;
-  /** 单文件上传上限（MB），免费 VirusTotal 的直传上限是 32 MB */
+  /** 单文件上传上限（MB）；默认与 Cloudflare Free/Pro 的 Worker 入站上限一致 */
   scanMaxUploadMb: number;
   /** 查杀结果缓存时长（分钟）；缓存能显著节省免费 API 配额 */
   scanCacheMinutes: number;
   /** 允许客户端拿查杀 API Key 直传 provider（绕过 Worker 入站上限，但会下发 Key） */
   scanDirectUpload: boolean;
+  /**
+   * 严格签名模式：拒绝只传摘要的 /v1/sign，所有签名必须上传完整文件到 /v1/sign/file；
+   * 服务端重算整文件 SHA-256 查查杀、并按格式重算摘要核对，校验不过不签。
+   */
+  strictSigning: boolean;
   /** 是否记录签名明细日志（关掉只留统计） */
   logSignatures: boolean;
   updatedAt?: number;
@@ -59,6 +64,8 @@ function normalizeProvider(value: unknown): ScanProviderId {
   return value === "metadefender" ? "metadefender" : "virustotal";
 }
 
+export const DEFAULT_SCAN_MAX_UPLOAD_MB = 100;
+
 /** KV 里的值优先，缺失时用默认值 */
 export async function readConfig(env: Env): Promise<RuntimeConfig> {
   const stored = (await env.CERTUM_KV.get<StoredConfig>(CONFIG_KEY, "json")) ?? {};
@@ -74,9 +81,10 @@ export async function readConfig(env: Env): Promise<RuntimeConfig> {
     scanProvider: normalizeProvider(stored.scanProvider),
     scanApiKey: text(stored.scanApiKey),
     scanBaseUrl: text(stored.scanBaseUrl).replace(/\/+$/, ""),
-    scanMaxUploadMb: clampInt(stored.scanMaxUploadMb, 32, 1, 650),
+    scanMaxUploadMb: clampInt(stored.scanMaxUploadMb, DEFAULT_SCAN_MAX_UPLOAD_MB, 1, 650),
     scanCacheMinutes: clampInt(stored.scanCacheMinutes, 1440, 1, 10080),
     scanDirectUpload: stored.scanDirectUpload === true,
+    strictSigning: stored.strictSigning === true,
     logSignatures: typeof stored.logSignatures === "boolean" ? stored.logSignatures : true,
     updatedAt: stored.updatedAt,
   };
@@ -102,7 +110,7 @@ export async function writeConfig(env: Env, patch: Partial<Omit<RuntimeConfig, "
     if (typeof next[key] === "string" && !next[key]!.trim()) delete next[key];
   }
   next.scanProvider = normalizeProvider(next.scanProvider);
-  if (next.scanMaxUploadMb !== undefined) next.scanMaxUploadMb = clampInt(next.scanMaxUploadMb, 32, 1, 650);
+  if (next.scanMaxUploadMb !== undefined) next.scanMaxUploadMb = clampInt(next.scanMaxUploadMb, DEFAULT_SCAN_MAX_UPLOAD_MB, 1, 650);
   if (next.scanCacheMinutes !== undefined) next.scanCacheMinutes = clampInt(next.scanCacheMinutes, 1440, 1, 10080);
   await env.CERTUM_KV.put(CONFIG_KEY, JSON.stringify(next));
   return readConfig(env);

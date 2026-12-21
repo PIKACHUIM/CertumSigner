@@ -67,6 +67,7 @@ void print_usage() {
         << "  certumsigner config [--server URL] [--api-key KEY] [--tsa URL] [--show]\n"
         << "  certumsigner --gui\n\n"
         << "签名选项：\n"
+        << "  支持 PE（.exe/.dll/.sys 等）、JAR（.jar）、APK（.apk，v2 + v3）\n"
         << "  --server <URL>       Worker 地址（默认取配置，例如 https://sign.example.com）\n"
         << "  --api-key <KEY>      Worker 后台创建的 csk_… Key\n"
         << "  --sha1|--sha256|--sha384|--sha512\n"
@@ -208,7 +209,7 @@ bool parse_args(int argc, char **argv, ParsedArgs &out, std::string &err) {
 
 bool is_signable_extension(const std::string &path) {
     const std::string lower = to_lower(path);
-    const char *extensions[] = {".exe", ".dll", ".sys", ".ocx", ".cpl", ".efi", ".scr", ".node"};
+    const char *extensions[] = {".exe", ".dll", ".sys", ".ocx", ".cpl", ".efi", ".scr", ".node", ".jar", ".apk"};
     for (const char *ext : extensions) {
         if (ends_with(lower, ext)) return true;
     }

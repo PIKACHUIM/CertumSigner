@@ -28,6 +28,8 @@ export interface ScanSettings {
   cacheMinutes: number;
   /** 允许客户端拿 Key 直传（默认关闭，见后台警告） */
   directUpload: boolean;
+  /** 严格签名模式：所有签名都必须先查杀，且通过 /v1/sign/file 上传文件校验 */
+  strictSigning: boolean;
 }
 
 export interface ScanAnalysisState {
@@ -75,7 +77,20 @@ export function readScanSettings(config: RuntimeConfig): ScanSettings {
     maxUploadMb: config.scanMaxUploadMb,
     cacheMinutes: config.scanCacheMinutes,
     directUpload: config.scanDirectUpload,
+    strictSigning: config.strictSigning === true,
   };
+}
+
+/** 严格签名模式下即使证书本身没有开启查杀，也强制要求扫描 */
+export function scanRequired(policy: ScanPolicy, strictSigning: boolean): boolean {
+  return strictSigning || policy.mode !== "off";
+}
+
+/** 对外返回的有效查杀策略：严格模式下没有开启查杀的证书按自动上传处理 */
+export function effectiveScanPolicy(credential: CredentialRecord, strictSigning: boolean): ScanPolicy {
+  const policy = scanPolicyOf(credential);
+  if (strictSigning && policy.mode === "off") return { mode: "auto", maxRisk: policy.maxRisk };
+  return policy;
 }
 
 export function isScanConfigured(settings: ScanSettings): boolean {

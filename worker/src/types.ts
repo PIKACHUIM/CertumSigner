@@ -157,6 +157,10 @@ export interface SignLogRecord {
   scanSha256?: string;
   scanRisk?: number;
   scanProvider?: string;
+  /** 签名绑定方式：declared = 客户端自报哈希（旧 /v1/sign）；verified = 严格模式上传文件由服务端重算校验 */
+  binding?: "declared" | "verified";
+  /** 上传校验时识别出的格式 */
+  format?: "pe" | "jar" | "apk";
 }
 
 export interface StatsBucket {

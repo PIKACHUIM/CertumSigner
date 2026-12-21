@@ -240,8 +240,8 @@ const TextRow kTexts[] = {
     {"sign.title", L"签名", L"Sign"},
     {"sign.sub", L"拖入文件或点击上传，批量签名后写回 PE", L"Drop files or click to upload, then sign the whole batch"},
     {"sign.drop", L"拖拽文件到这里，或点击上传", L"Drop files here, or click to upload"},
-    {"sign.dropHint", L"支持 .exe / .dll / .sys / .ocx，可一次添加多个",
-     L".exe / .dll / .sys / .ocx — multiple files at once"},
+    {"sign.dropHint", L"支持 .exe / .dll / .sys / .ocx / .jar / .apk，可一次添加多个",
+     L".exe / .dll / .sys / .ocx / .jar / .apk — multiple files at once"},
     {"sign.queue", L"待签名", L"Queue"},
     {"sign.add", L"添加", L"Add"},
     {"sign.remove", L"移除", L"Remove"},
@@ -1316,7 +1316,8 @@ void refresh_cred_combo() {
 bool is_pe_file(const std::string &path) {
     std::string lower = to_lower(path);
     return ends_with(lower, ".exe") || ends_with(lower, ".dll") || ends_with(lower, ".sys") ||
-           ends_with(lower, ".ocx") || ends_with(lower, ".cpl");
+           ends_with(lower, ".ocx") || ends_with(lower, ".cpl") || ends_with(lower, ".jar") ||
+           ends_with(lower, ".apk");
 }
 
 void add_file(const std::string &path) {
@@ -1367,7 +1368,8 @@ void pick_files() {
     dialog.hwndOwner = g_app ? g_app->window : nullptr;
     dialog.lpstrFile = buffer;
     dialog.nMaxFile = 8192;
-    dialog.lpstrFilter = L"PE 文件 (*.exe;*.dll;*.sys;*.ocx)\0*.exe;*.dll;*.sys;*.ocx\0所有文件\0*.*\0";
+    dialog.lpstrFilter =
+        L"可签名文件 (*.exe;*.dll;*.sys;*.ocx;*.jar;*.apk)\0*.exe;*.dll;*.sys;*.ocx;*.jar;*.apk\0所有文件\0*.*\0";
     dialog.nFilterIndex = 1;
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
 

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/assets/logo.svg" width="112" height="112" alt="logo" />
 
-  <p><em>把 Certum SimplySign 云签名变成 HTTP 接口，再用一个 C++ 客户端给自己的 PE 文件做 Authenticode 签名</em></p>
+  <p><em>把 Certum SimplySign 云签名变成 HTTP 接口，再用一个 C++ 客户端给自己的 PE / JAR / APK 做代码签名</em></p>
   <p>私钥始终留在 Certum 云端 —— 本机不装 SimplySign Desktop，也不需要 signtool</p>
   <p>云端跑在 Cloudflare Workers（Hono + KV），客户端是 C++17：Windows Win32 GUI / Linux GTK3 GUI + CLI</p>
 
@@ -43,7 +43,7 @@ npx wrangler deploy
 
 ## 功能简介
 
-Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名工具（signtool）跑在装了 SimplySign Desktop 的 Windows 上，而且要人工填一次动态口令。本项目把这段链路整个搬到云端：Worker 用邮箱 + TOTP 登录 Certum，拿到卡片和证书，再把「签名」包装成一个带 Bearer Key 的接口；客户端自己算 Authenticode 摘要、自己拼 PKCS#7、自己写回 PE 的证书表。
+Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名工具（signtool）跑在装了 SimplySign Desktop 的 Windows 上，而且要人工填一次动态口令。本项目把这段链路整个搬到云端：Worker 用邮箱 + TOTP 登录 Certum，拿到卡片和证书，再把「签名」包装成一个带 Bearer Key 的接口；客户端自己算格式摘要、自己组装签名（PE 的 PKCS#7 / JAR 的 CMS / APK v2+v3 签名块）、自己写回文件。
 
 ```
 ┌──────────────────────┐  ① 邮箱 + TOTP 自动登录（CAS/OAuth2）
@@ -53,7 +53,7 @@ Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名
 └───┬───────────┬──────┘
     │           │  Bearer csk_xxx（每把 Key 绑定一套凭据）
     │           ▼
-    │   ┌────────────────────┐  Authenticode 摘要 → 请求签名 → 拼 PKCS#7 → 写回 PE
+    │   ┌────────────────────┐  计算格式摘要 → 请求签名 → 组装签名 → 写回 PE / JAR / APK
     │   │ C++ 客户端         │  Windows：自绘 Win32 GUI / Linux：GTK3 GUI
     │   └────────────────────┘
     │
@@ -66,7 +66,8 @@ Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名
 
 - **多套 Certum 凭据**：邮箱 + TOTP 种子 + 证书 SHA-1 指纹作为一条「凭据」存在 KV，可同时挂多套（不同账号 / 不同卡片），各自独立缓存登录会话与卡片信息。
 - **按哈希代理签名**：`POST /v1/sign` 传一条或一批摘要，`algorithm` 支持 SHA-1 / SHA-256 / SHA-384 / SHA-512，一次云端调用最多 16 条。
-- **病毒查杀（可选，按证书）**：每套证书可设「不扫描 / 手动上传 / 自动上传」和允许签名的最大风险等级；查询与上传都经 Worker 中转，支持 VirusTotal 与 MetaDefender Cloud，结果按原始文件 SHA-256 缓存。
+- **病毒查杀（可选，按证书）**：每套证书可设「不扫描 / 手动上传 / 自动上传」和允许签名的最大风险等级；查询与上传都经 Worker 中转，支持 VirusTotal 与 MetaDefender Cloud，结果按原始文件 SHA-256 缓存。单文件上传上限默认 100 MB（与 Cloudflare Free / Pro 入站上限一致）。
+- **严格签名模式**：后台「系统设置 → 病毒查杀」可开启。开启后 `/v1/sign` 只带摘要的请求一律返回 403 `artifact_binding_required`，所有签名必须走 `POST /v1/sign/file` 上传完整待签文件：Worker 在请求内存里重算整文件 SHA-256、强制查杀，再按格式（PE / JAR / APK v2+v3）重算真正送签的摘要并与上传内容核对，核对一致才向 Certum 请求签名；文件不落 R2 / KV 等持久存储。
 - **管理员后台**（`/admin`）：请求量 / 成功失败 / 算法分布 / 近 7 天曲线 / 最近签名；用户、凭据、Key 的增删改与停用；完整签名记录（每条可看时间、Key、凭据、摘要前缀、结果、耗时、IP、UA 与错误）。
 - **用户门户**（`/user`）：邮箱 + 密码登录，从管理员分配的证书里挑一套自建 Key，改名称（Key 级额度由管理员控制），查看自己的调用记录；证书要求查杀时可从「病毒扫描」页手动上传未收录的文件。明文只在创建后显示一次，列表里默认只露前几位。
 - **限额**：Key 级每日额度、用户级每日额度与用户级**总限额**同时生效（0 = 不限），`/v1/sign` 在调用云端前就返回 `429 quota_exceeded`。总限额按该账号名下所有 Key 的累计签名数计算，后台可随时「重置总用量」；每账号最多 20 把 Key，Key 级额度只能由管理员设置。
@@ -76,12 +77,16 @@ Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名
 
 ### 桌面客户端
 
-- **一条命令签完**：`certumsigner sign app.exe`，默认 SHA-256 + RFC3161 时间戳。
-- **多算法**：SHA-1 / SHA-256 / SHA-384 / SHA-512 可多选，第一个算法写进证书表，其余以嵌套签名（`SPC_NESTED_SIGNATURE`）挂在同一条记录里。
-- **自己拼 PKCS#7**：不依赖 signtool，`/v1/sign` 之外的一切都在本地完成；签名前用证书公钥自检，签完可 `verify`。
+- **一条命令签完**：`certumsigner sign app.exe` 默认 SHA-256 + RFC3161 时间戳；也能签 `.jar` 与 `.apk`，扩展名自动识别格式。
+- **PE / JAR / APK**：
+  - PE（`.exe/.dll/.sys/.ocx` 等）：Authenticode 摘要 + PKCS#7 写回证书表，SHA-1 / SHA-256 / SHA-384 / SHA-512 可多选，第一个算法写进证书表，其余以嵌套签名（`SPC_NESTED_SIGNATURE`）挂在同一条记录里。
+  - JAR：生成与 JDK 兼容的 `META-INF/MANIFEST.MF`、`CERT.SF` 与 `CERT.RSA`（RFC 5652 CMS SignedData，SHA-256），重写条目时保留原有压缩数据，支持覆盖旧签名与重复签名。
+  - APK：写入 APK Signature Scheme **v2 + v3** 签名块（RSA PKCS#1 v1.5 + SHA-256，1 MB 分块内容摘要），替换已有签名块并修正 EOCD；旧版 APK v1（JAR）签名不在此范围，Android 7.0+ 由 v2 覆盖。
+- **自己拼签名**：不依赖 signtool / apksigner / jarsigner，签名接口之外的一切都在本地完成；签名前用证书公钥自检，签完可 `verify`（Windows 走 WinVerifyTrust）。
+- **严格模式自动上传**：服务端开启严格签名模式时，客户端签名前通过 `/v1/sign/file` 上传完整文件，由服务端重算并校验摘要后再签。
 - **图形界面**：Windows 是自绘 Win32（双击不弹控制台），Linux 是 GTK3；拖文件进窗口即可批量签名，实时状态胶囊，可跳过已有签名的文件。
-- **时间戳兜底**：直连 TSA 被企业安全软件拦掉时，自动改走 Worker 的 `/v1/timestamp` 转发。
-- **签名前查杀**：证书要求扫描时先算原始文件 SHA-256；自动模式直接经 Worker 上传并轮询，手动模式提示到 `/user/scan` 或运行 `certumsigner scan`。
+- **时间戳兜底**：直连 TSA 被企业安全软件拦掉时，自动改走 Worker 的 `/v1/timestamp` 转发（APK v2/v3 签名块不含 RFC3161 时间戳）。
+- **签名前查杀**：证书要求扫描（或服务端开启严格模式）时先算原始文件 SHA-256；自动模式直接经 Worker 上传并轮询，手动模式提示到 `/user/scan` 或运行 `certumsigner scan`。
 - **中英双语 + 明暗主题**，中文与含空格路径完整支持。
 
 ## 客户端
@@ -121,6 +126,8 @@ certumsigner sign dist/ --recursive --yes         # 整个目录
 certumsigner sign app.exe --sha256 --sha384       # 同一文件写多份签名
 certumsigner sign legacy.dll --sha1               # 老系统要求时（EV 卡片会拒绝）
 certumsigner sign app.exe --no-timestamp --backup # 不加时间戳、保留原文件
+certumsigner sign lib.jar                         # JAR：MANIFEST.MF + CERT.SF + CERT.RSA（SHA-256）
+certumsigner sign app.apk                         # APK：v2 + v3 签名块（SHA-256）
 
 # 病毒查杀（证书设为手动上传时）
 certumsigner scan app.exe                         # 上传 / 轮询，打印风险等级
@@ -208,7 +215,7 @@ Worker 只认一个可选 secret，其余全部在后台「系统设置」里改
 | Web 框架 | Hono 4 + TypeScript |
 | 存储 | KV（`CERTUM_KV`）：用户、凭据、Key、会话、统计、运行时配置、验证码 |
 | 页面 | 服务端渲染 + 原生 `<dialog>`，无前端构建步骤 |
-| 客户端 | C++17 / CMake，WinHTTP（Windows）与 libcurl（Linux），Win32 自绘 GUI 与 GTK3 GUI |
+| 客户端 | C++17 / CMake，WinHTTP（Windows）与 libcurl（Linux），Win32 自绘 GUI 与 GTK3 GUI，zlib（JAR/APK 归档） |
 | 密码学 | OpenSSL 3（客户端），PBKDF2-HMAC-SHA256 与 WebCrypto（Worker） |
 
 ```
@@ -240,6 +247,8 @@ curl -X POST https://sign.example.com/v1/sign \
 
 `algorithm` 取 `sha256`（默认）/ `sha1` / `sha384` / `sha512`，也接受 `sha-256`、`SHA256` 之类写法；摘要长度分别要求 64 / 40 / 96 / 128 位十六进制，长度不符返回 `bad_hash`，取值不认识返回 `bad_algorithm`。
 
+> 后台开启严格签名模式后，`POST /v1/sign` 一律返回 `403 artifact_binding_required`，必须改用下面的 `POST /v1/sign/file` 上传完整文件。
+
 成功响应：
 
 ```json
@@ -258,9 +267,42 @@ curl -X POST https://sign.example.com/v1/sign \
 }
 ```
 
-失败响应统一为 `{"ok":false,"error":{"code":"...","message":"..."}}`：`bad_hash` / `bad_algorithm` / `unauthorized` / `quota_exceeded` / `credential_missing` / `credential_disabled` / `credential_not_assigned` / `digest_algorithm_unsupported` / `task_failed` / `signature_missing` / `scan_proof_required` / `scan_required` / `scan_risk_too_high` / `scan_not_configured` 等。
+失败响应统一为 `{"ok":false,"error":{"code":"...","message":"..."}}`：`bad_hash` / `bad_algorithm` / `unauthorized` / `quota_exceeded` / `credential_missing` / `credential_disabled` / `credential_not_assigned` / `digest_algorithm_unsupported` / `task_failed` / `signature_missing` / `scan_proof_required` / `scan_required` / `scan_risk_too_high` / `scan_not_configured` / `artifact_binding_required` 等。
 
 Key 绑定的证书必须仍分配给该 Key 的账号：后台把证书换成另一张、或从账号上撤掉之后，绑在旧证书上的 Key 立刻失去签名能力（`/v1/*` 统一返回 403 `credential_not_assigned`），要换证书得在客户端重新建一把 Key。
+
+### `POST /v1/sign/file`（严格模式 / 强制文件绑定）
+
+`multipart/form-data`，包含 `file`（完整待签文件）与 `meta`（JSON 字符串）。服务端在本次请求的内存中完成：
+
+1. 重算整文件 SHA-256，按有效查杀策略强制校验扫描结果（严格模式下即使证书设为「不扫描」也要求扫描）；
+2. 按 `meta.format` 从上传字节重算真正送签的摘要，并与客户端提交的 `digest` 核对，不一致直接拒绝；
+3. 只对服务端推导出的摘要请求 Certum 签名，并把整文件 SHA-256 写入签名记录（`binding: "verified"`）。
+
+文件只在请求内处理，不写入 R2 / KV 等持久存储；上传体积受单文件上限（默认 100 MB）和 Cloudflare 域名入站上限约束，超出返回 `413 file_too_large`。严格模式目前只支持 SHA-256。
+
+`meta` 三种格式：
+
+```json
+{"format":"pe","algorithm":"sha256","digest":"<Authenticode SHA-256 十六进制>"}
+```
+
+```json
+{"format":"jar","algorithm":"sha256","manifest":"<MANIFEST.MF 的 base64>","sf":"<CERT.SF 的 base64>","digest":"<signedAttributes 的 SHA-256 十六进制>"}
+```
+
+```json
+{"format":"apk","algorithm":"sha256","signers":[
+  {"scheme":"v2","signedData":"<signedData 的 base64>","digest":"<signedData 的 SHA-256>"},
+  {"scheme":"v3","signedData":"<signedData 的 base64>","digest":"<signedData 的 SHA-256>"}
+]}
+```
+
+- PE：服务端从上传文件重算 Authenticode 摘要（与客户端一致，含证书表前的 8 字节对齐填充），再推导 authenticatedAttributes 的 SHA-256 作为送签摘要。
+- JAR：服务端解析 ZIP、解压每个非签名条目，核对 `MANIFEST.MF` 里的 `SHA-256-Digest`、`CERT.SF` 的 `SHA-256-Digest-Manifest`，再复现 CMS signedAttributes 的 DER 得到送签摘要。
+- APK：服务端定位 APK Signing Block 与中央目录，按 1 MB 分块重算 sections 1/3/4 的内容摘要，核对 v2 / v3 的 signedData 及其中证书（必须与当前凭据证书一致），再对每个 signedData 求 SHA-256 送签。
+
+成功响应在 `/v1/sign` 的基础上增加 `binding: "verified"`、`format`（`pe` / `jar` / `apk`）与 `fileSha256`，`signatures` 与重算出的摘要顺序一一对应（APK 为 v2、v3 两条）。校验失败返回 `400`，错误码包括 `bad_multipart` / `bad_request` / `bad_format` / `bad_algorithm` / `pe_digest_mismatch` / `jar_bad_request` / `jar_sf_invalid` / `jar_sf_mismatch` / `jar_manifest_incomplete` / `jar_manifest_invalid` / `jar_entry_mismatch` / `jar_digest_mismatch` / `bad_apk` / `apk_bad_request` / `apk_bad_algorithm` / `apk_digest_mismatch` / `apk_cert_mismatch` / `apk_signed_data_digest_mismatch` 等。
 
 ### 桌面客户端接口
 
@@ -285,7 +327,8 @@ Key 绑定的证书必须仍分配给该 Key 的账号：后台把证书换成�
 | `GET /v1/certificate` | 当前凭据的签名证书 PEM + 可选证书链 |
 | `GET /v1/whoami` | 当前 Key 的归属用户、Key 限额、用户每日限额与总限额（已用 / 上限）、今日用量、绑定凭据 |
 | `GET /v1/stats` | 全局统计 + 自己与账号的用量 |
-| `GET /v1/scan/policy` | 当前证书的扫描模式、风险阈值、服务商与手动上传页地址 |
+| `GET /v1/scan/policy` | 当前证书的有效扫描模式、风险阈值、服务商、手动上传页地址、上传上限与是否开启严格签名模式（`strictSigning`） |
+| `POST /v1/sign/file` | 严格模式签名：上传完整待签文件与 `meta`，由服务端重算并核对摘要后签名 |
 | `GET /v1/scan/check?sha256=` | 按原始文件 SHA-256 查询结果（`found=false` 表示未收录） |
 | `POST /v1/scan/upload?sha256=&name=` | 上传原始文件字节，Worker 中转给查杀服务，返回 `analysisId` |
 | `GET /v1/scan/analysis/:id` | 轮询查杀任务（Worker 内部 20 秒节流，节省免费配额） |
@@ -312,6 +355,8 @@ Key 绑定的证书必须仍分配给该 Key 的账号：后台把证书换成�
 
 风险等级 = 报毒引擎数 + 可疑引擎数，`0` 表示必须全绿；允许值在凭据编辑弹窗里设置。`/v1/sign` 会再次按 `file.sha256` 查结果，未收录返回 `409 scan_required`，超阈值返回 `403 scan_risk_too_high`，服务商未配置返回 `503 scan_not_configured`（强制扫描失败即拒绝签名，不会静默放行）。
 
+**严格签名模式**（后台「系统设置 → 病毒查杀」勾选，默认关闭）：开启后证书级「不扫描」失效，所有签名都强制要求扫描结果，并且只接受 `POST /v1/sign/file` 上传完整待签文件的请求。`/v1/sign` 直接返回 `403 artifact_binding_required`；`/v1/scan/policy` 会把该证书的有效策略按「自动上传」返回并带上 `strictSigning: true`，新版客户端据此先自动查杀、再上传文件送签。这样服务端只对自己从上传内容推导出的摘要签名，文件在请求内处理完即释放，不写入 R2 / KV。
+
 **服务商与免费额度**（后台「系统设置 → 病毒查杀」填 API Key）：
 
 | Provider | 免费额度 | 单文件 | 说明 |
@@ -319,7 +364,7 @@ Key 绑定的证书必须仍分配给该 Key 的账号：后台把证书换成�
 | VirusTotal（默认） | 4 次/分钟、500 次/天 | 32 MB 直传；大文件通道 650 MB | 支持按 SHA-256 查询，未收录再上传 |
 | MetaDefender Cloud | 约 1000 次 hash 查询/天、150 次扫描/天 | 750 MB | 支持按 SHA-256 查询；实际受域名入站上限约束 |
 
-**大文件**：≤ 32 MB 由 Worker 缓冲后转发（顺便重算 SHA-256 校验声明值）；> 32 MB 改成流式转发，VirusTotal 走 `/files/upload_url` 的一次性地址（单文件上限 650 MB），Worker 不会把文件读进内存。但 Worker 的入站请求体受**域名套餐**限制：Free / Pro 100 MB、Business 200 MB、Enterprise 最高 5 GB（可在域名的 `Maximum Upload Size` 里调整）。因此在 Free/Pro 上实际天花板是 100 MB；真要传 650 MB 需要 Enterprise 域名，代码无需修改。
+**大文件**：后台「单文件上传上限」（`scanMaxUploadMb`，默认 100 MB）约束经 Worker 的上传与查杀。≤ 32 MB 由 Worker 缓冲后转发（顺便重算 SHA-256 校验声明值）；> 32 MB 改成流式转发，VirusTotal 走 `/files/upload_url` 的一次性地址（单文件上限 650 MB），Worker 不会把文件读进内存。但 Worker 的入站请求体受**域名套餐**限制：Free / Pro 100 MB、Business 200 MB、Enterprise 最高 5 GB（可在域名的 `Maximum Upload Size` 里调整）。因此在 Free/Pro 上实际天花板是 100 MB，默认上限也就设成 100 MB；真要传 650 MB 需要 Enterprise 域名，代码无需修改。严格模式下的 `/v1/sign/file` 必须把整份文件读入 Worker 内存重算摘要，因此接近 100 MB 的文件会贴近 Workers 的 128 MB 内存上限。
 
 **直传模式（`scanDirectUpload`，默认关闭）**：在后台「系统设置 → 病毒查杀」打开后，`/v1/scan/upload-target` 会把 VirusTotal 的一次性上传地址连同 API Key 一起下发给客户端，由客户端直接上传，Worker 不搬运字节——速度快，也不受 Worker 入站 100 MB 限制，但 **Key 会暴露给客户端**，只建议在完全可信的环境里开。传完客户端用 `/v1/scan/analysis` 登记分析 ID，Worker 照旧按 SHA-256 缓存结果并在 `/v1/sign` 强制校验。关闭时（默认）走 Worker 流式中转，Key 不出服务端。
 
@@ -327,7 +372,7 @@ Cloudmersive 的免费版只有 600 次/月、3.5 MB，而且只能上传文件�
 
 **隐私与条款**：VirusTotal 公共 API 会把提交或查询的文件加入其公开样本库，且免费版不可用于商业产品；敏感构建请改用 MetaDefender 或自建私有扫描服务（把「查杀 API 地址」指向自己的反代/网关）。上传前请自行确认合规。
 
-**信任模型**：Worker 只能校验「声明的 SHA-256 在查杀服务里是干净的」，无法从 Authenticode 摘要反推原始文件；自动上传时，≤32 MB 的文件由 Worker 重新计算 SHA-256 并与声明值比对，大文件流式转发无法边传边算，改为等查杀服务返回文件哈希后再核对，不一致就拒绝采用结果。API Key 持有者本身是受信主体，这个设计防的是客户端 bug / 误签，不是防恶意 Key 持有者。
+**信任模型**：非严格模式下，Worker 只能校验「声明的 SHA-256 在查杀服务里是干净的」，无法从格式摘要反推原始文件；自动上传时，≤32 MB 的文件由 Worker 重新计算 SHA-256 并与声明值比对，大文件流式转发无法边传边算，改为等查杀服务返回文件哈希后再核对，不一致就拒绝采用结果。严格模式下签名摘要由 Worker 从上传字节自行推导，签名只绑定到通过查杀的实际上传内容，Key 持有者无法再拿任意摘要换签名。关闭严格模式时 API Key 持有者仍是受信主体，设计防的是客户端 bug / 误签，不是防恶意 Key 持有者。
 
 ## 发布与版本
 
@@ -363,15 +408,16 @@ git tag v1.0 && git push origin v1.0        # 发正式版
 - **证书分配是签名的硬前提**：后台把证书从账号上撤掉后，绑定这张证书的旧 Key 立刻被 `/v1/*` 以 403 `credential_not_assigned` 拒绝（不再静默沿用旧证书签名），客户端、用户门户和后台都会把这类 Key 标出来；管理员保存账号时还会提示有多少把 Key 因此失效。改凭据的登录邮箱 / TOTP 种子 / 证书指纹会同时作废缓存的 Certum 会话与证书卡片，避免继续用旧账号签名。
 - **密码**用 PBKDF2-HMAC-SHA256（1 万次迭代）加盐存储，用户与管理员同一套；会话记在 KV 里可吊销，写操作校验 CSRF，登录失败按 IP 限速。
   迭代次数固定 1 万次：Workers 对 PBKDF2 的硬上限是 10 万次，而免费版只有 10ms CPU，1 万次约 2~3ms。改动该常量等于让所有已存密码失效。
-- **签名接口不放任任何字节**：摘要长度必须精确匹配算法，单次最多 16 条，云端返回的签名会在客户端用证书公钥验一遍再写文件。
+- **签名接口不放任任何字节**：摘要长度必须精确匹配算法，单次最多 16 条，云端返回的签名会在客户端用证书公钥验一遍再写文件。开启严格签名模式后，服务端只对从上传文件重算并核对过的摘要签名。
 
 ## 已知限制
 
 - 统计用 KV 读-改-写实现，**高并发时会丢计数**；要精确计数请换 Durable Object。
 - 打开后台或凭据页会按需触发 Certum 登录（未登录时最多重试 3 次 OTP），凭据错误时会有几次失败请求。
 - `SHA1` 摘要对 Certum EV 卡片会被云端拒绝，`/v1/sign` 返回 `digest_algorithm_unsupported`；要签老系统兼容的 SHA-1 只能换一张支持它的证书。
-- 只签 PE 文件（`.exe/.dll/.sys/.ocx` 等），不支持 MSI / CAB / 脚本。
-- 病毒查杀按原始文件 SHA-256 工作：≤32 MB 由 Worker 缓冲，32–650 MB 流式转发（VirusTotal 大文件通道）；但 Worker 入站请求体受域名套餐限制（Free / Pro 100 MB），650 MB 需要 Enterprise 域名。免费配额（VT 4 次/分钟）也决定了自动扫描不会很快，批量签名建议错峰。
+- 支持 PE（`.exe/.dll/.sys/.ocx` 等，Authenticode + PKCS#7）、JAR（`MANIFEST.MF` + `CERT.SF` + `CERT.RSA`，CMS/PKCS#7）与 APK（Signature Scheme v2 + v3 签名块）；不支持 MSI / CAB / 脚本，APK 不写 v1（JAR）签名。
+- JAR 与 APK 目前固定使用 SHA-256（不参与 PE 的多算法嵌套签名）；APK v2/v3 签名块不包含 RFC3161 时间戳；JAR/APK 仅支持单卷、非 ZIP64 的普通 ZIP，加密条目与 ZIP64 会被拒绝。
+- 病毒查杀按原始文件 SHA-256 工作：≤32 MB 由 Worker 缓冲，32–650 MB 流式转发（VirusTotal 大文件通道）；经 Worker 的上传受后台单文件上限（默认 100 MB）与域名入站上限约束，650 MB 需要 Enterprise 域名。免费配额（VT 4 次/分钟）也决定了自动扫描不会很快，批量签名建议错峰。严格模式下完整文件由 Worker 读入内存校验，大文件会接近 Workers 的 128 MB 内存上限。
 - VirusTotal 公共 API 会把样本加入公开库且不可用于商业产品；需要私密扫描请换 MetaDefender 或自建反代。
 - Workers 有子请求数限制：一次签名通常 3~8 个请求，批量签名请控制在十几条摘要内。
 - 注册 / 找回密码默认关闭；没配 Resend 时只能由管理员在用户详情页重置密码。
@@ -381,10 +427,10 @@ git tag v1.0 && git push origin v1.0        # 发正式版
 <details>
 <summary>展开查看实测记录</summary>
 
-- Worker：`npx tsc --noEmit` 通过，`npm test` 87 项通过（TOTP 命中 RFC 6238 向量、multipart 解析、编码 / 哈希、KV 存储与密码哈希、用户邮箱唯一性、管理员账号初始化与改密码、运行时配置保存回读、查杀风险阈值 / 结果缓存 / 上传 SHA-256 校验 / 大文件流式转发与哈希核对 / 直传目标下发与分析 ID 登记 / 客户端本地生成 Key 的哈希注册、换发与删除 / 证书分配撤销后的 403、后台与门户的失效标记、改凭据身份时作废 Certum 会话与卡片缓存、总限额边界与重置基准、Key 数量上限与上传限流）。
+- Worker：`npx tsc --noEmit` 通过，`npm test` 97 项通过（TOTP 命中 RFC 6238 向量、multipart 解析、编码 / 哈希、KV 存储与密码哈希、用户邮箱唯一性、管理员账号初始化与改密码、运行时配置保存回读与默认值（上传上限 100 MB、严格签名开关）、查杀风险阈值 / 结果缓存 / 上传 SHA-256 校验 / 大文件流式转发与哈希核对 / 直传目标下发与分析 ID 登记 / 严格模式策略、客户端本地生成 Key 的哈希注册、换发与删除 / 证书分配撤销后的 403、后台与门户的失效标记、改凭据身份时作废 Certum 会话与卡片缓存、总限额边界与重置基准、Key 数量上限与上传限流；以及签名校验模块：SHA-256 实现、PE Authenticode 摘要 / 8 字节填充 / authenticatedAttributes、ZIP 解析与 stored/deflate 解压、JAR MANIFEST/SF/signedAttrs 校验与篡改拒绝、APK v2/v3 分块摘要 / signedData 解析 / 证书与重复方案校验）。
 - 真实 Certum 链路已跑通（2026-11，Windows x64）：邮箱 + TOTP 登录成功，`/v1/certificate` 返回 EV 代码签名证书，`/v1/sign` 用真实 SHA-256 摘要换回 512 字节签名，写进 PE 后 `WinVerifyTrust` 返回**签名有效**；加真实 Certum 时间戳后仍有效。
 - 界面：四套主题 × 明暗、中英切换、弹窗、900px 与手机宽度（390 / 563px）逐页核对无横向滚动；登录验证码刷新与校验、系统设置持久化、用户级配额与总限额展示、用户改 Key 名称均实测。
-- 客户端：MSVC 14.44 + Windows SDK 10.0.22621 + 静态 OpenSSL 3.5.9 以 `/W4 /permissive-` 零告警编译；Win32 GUI 走通登录 → 换发 Key → 拖拽批量签名 → `WinVerifyTrust` 校验；125% 缩放下布局不裁切。
+- 客户端：MSVC 14.44 + Windows SDK 10.0.22621 + 静态 OpenSSL 3.5.9 以 `/W4 /permissive-` 零告警编译；Win32 GUI 走通登录 → 换发 Key → 拖拽批量签名 → `WinVerifyTrust` 校验；125% 缩放下布局不裁切。JAR/APK 签名在本地做了交叉验证：用 Node 生成含 deflate / stored / data descriptor 条目的夹具，客户端产出的已签名 JAR 与已签名 APK 交给 Worker 的 `verifyJarUpload` / `verifyApkUpload` 校验全部通过（条目内容、摘要、v2/v3 signedData、证书一致），对已签名文件再次签名后摘要保持一致；由 CI 的真实 zlib + OpenSSL 链接构建确认最终产物。
 - GitHub Actions：4 个平台任务全部 success，8 个产物文件名与主页下载链接一致。Linux GTK3 GUI 在 CI 上真实编译通过，运行时交互未逐一实测。
 
 </details>

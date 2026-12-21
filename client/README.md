@@ -1,8 +1,8 @@
 # CertumSigner 客户端
 
 C++17 写的 Certum 云签名客户端，Windows 和 Linux 都能用，CLI + GUI 双入口。
-它自己算 Authenticode 摘要、自己拼 PKCS#7、自己写回 PE 的证书表——
-只把「对一段哈希做 RSA 签名」这一步交给 Worker（也就是 Certum 云端 HSM）。
+它自己算摘要、自己组装签名（PE 的 PKCS#7、JAR 的 CMS、APK v2+v3 签名块）、自己写回文件——
+只把「对一段摘要做 RSA 签名」这一步交给 Worker（也就是 Certum 云端 HSM）。
 
 不想自己编译可以直接从 [Releases](https://github.com/PIKACHUIM/CertumSigner/releases)
 下载正式版（`/releases/latest` 指向最新稳定版）：Windows / Linux × x64 / arm64 × GUI / CLI 共 8 个产物
@@ -14,8 +14,8 @@ C++17 写的 Certum 云签名客户端，Windows 和 Linux 都能用，CLI + GUI
 
 | 平台 | 依赖 |
 | --- | --- |
-| Windows | Visual Studio 2019+（C++ 工作负载）、OpenSSL 3.x（vcpkg 或自建静态库）；HTTP 用系统自带 WinHTTP，GUI 用 Win32 |
-| Linux | `cmake`、`g++`、`libssl-dev`、`libcurl4-openssl-dev`、`libgtk-3-dev`（不要 GUI 可省） |
+| Windows | Visual Studio 2019+（C++ 工作负载）、OpenSSL 3.x（vcpkg 或自建静态库）、zlib（vcpkg 或自建）；HTTP 用系统自带 WinHTTP，GUI 用 Win32 |
+| Linux | `cmake`、`g++`、`libssl-dev`、`zlib1g-dev`、`libcurl4-openssl-dev`、`libgtk-3-dev`（不要 GUI 可省） |
 
 ## 构建
 
@@ -29,7 +29,7 @@ OpenSSL 有两条路：
 **1) vcpkg**
 
 ```powershell
-vcpkg install openssl:x64-windows
+vcpkg install openssl:x64-windows zlib:x64-windows
 cmake -B build -S . -DCMAKE_TOOLCHAIN_FILE=C:\vcpkg\scripts\buildsystems\vcpkg.cmake
 cmake --build build --config Release
 # 产物：build\Release\certumsigner.exe
@@ -43,9 +43,11 @@ perl Configure VC-WIN64A no-shared no-asm no-tests no-docs --prefix=D:\openssl
 nmake                # 并行可用 jom -j16
 nmake install_dev    # 只装头文件和库
 
-cmake -B build -S . -A x64 -DOPENSSL_ROOT_DIR=D:\openssl -DOPENSSL_USE_STATIC_LIBS=TRUE
+cmake -B build -S . -A x64 -DOPENSSL_ROOT_DIR=D:\openssl -DOPENSSL_USE_STATIC_LIBS=TRUE -DZLIB_ROOT=D:\zlib
 cmake --build build --config Release
 ```
+
+`zlib` 也可以用 vcpkg 安装（`vcpkg install zlib:x64-windows`），CMake 用 `find_package(ZLIB REQUIRED)` 查找。
 
 静态链接 OpenSSL 时注意运行库要一致：OpenSSL 的 `makefile` 里 `LIB_CFLAGS` 默认是 `/MT`，
 CMake 默认 `/MD`，混链会报 `LNK2038 mismatch detected for 'RuntimeLibrary'`。
@@ -62,7 +64,7 @@ cmake -B build -S . -DCS_BUILD_GUI=OFF -DOPENSSL_ROOT_DIR=D:\openssl -DOPENSSL_U
 ### Linux
 
 ```bash
-sudo apt install build-essential cmake libssl-dev libcurl4-openssl-dev libgtk-3-dev
+sudo apt install build-essential cmake libssl-dev zlib1g-dev libcurl4-openssl-dev libgtk-3-dev
 cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 sudo cmake --install build
@@ -88,8 +90,8 @@ sudo cmake --install build
    本地生成后把哈希注册到平台；卡片标题会显示当前可用证书数量。
    登录后会自动挑 Key：本机保存且平台仍在的 Key 直接用（进签名页）；账号下只有一把
    就静默换发并进入；一把都没有但有可用证书时自动新建；多把且都对不上才需要手选。
-3. **签名**：拖文件进窗口或点上传，队列里逐条可删，`开始签名` 批量跑，
-   每行显示等待 / 签名中 / 成功 / 失败（失败行直接显示原因），签完点 `验证签名` 调 `WinVerifyTrust`。
+3. **签名**：拖文件进窗口或点上传（支持 PE / JAR / APK），队列里逐条可删，`开始签名` 批量跑，
+   每行显示等待 / 签名中 / 成功 / 失败（失败行直接显示原因），签完点 `验证签名` 调 `WinVerifyTrust`（仅 PE）。
 
 登录换到的会话 token 与 Key 明文、偏好一起写进配置文件，下次启动直接进签名页并后台同步；
 会话或 Key 失效会自动退回登录页。
@@ -138,6 +140,12 @@ certumsigner config --server https://sign.example.com --api-key csk_xxxxxxxx
 # 单文件，SHA-256 + 时间戳
 certumsigner sign app.exe
 
+# JAR：生成 MANIFEST.MF + CERT.SF + CERT.RSA（CMS/PKCS#7，SHA-256）
+certumsigner sign lib.jar
+
+# APK：写入 v2 + v3 签名块（RSA PKCS#1 v1.5 + SHA-256，1 MB 分块摘要）
+certumsigner sign app.apk
+
 # 一次写三种签名（同一张证书表里每种算法一条）
 certumsigner sign app.exe --sha256 --sha384 --sha512
 certumsigner sign app.exe --alg sha256,sha384
@@ -184,11 +192,13 @@ certumsigner scan app.exe
 
 `scan` 会打印风险等级（报毒 + 可疑）、引擎统计与结果页链接；风险超过证书允许值时签名会被服务端拒绝（`scan_risk_too_high`）。没有开启查杀的证书不需要这一步，`sign` 行为与以前完全一致。
 
+**严格签名模式**：服务端在后台开启严格签名后，所有签名都必须把完整待签文件通过 `POST /v1/sign/file` 上传（`multipart/form-data`，字段 `meta` + `file`）：PE / JAR / APK 都上传原文件，Worker 重算整文件 SHA-256、强制查杀，再按格式重算真正送签的摘要并与 `meta` 中的声明核对，一致才签发。开启严格模式时旧版 `/v1/sign` 返回 403 `artifact_binding_required`，客户端会自动走文件上传；严格模式目前只支持 SHA-256（PE / JAR / APK 均会提示或忽略其他算法）。单文件上传受服务端上限（默认 100 MB）与 Cloudflare 域名入站上限约束，超限返回 413。
+
 ### 3. 校验与排查
 
 ```bash
-certumsigner hash app.exe          # 打印 Authenticode 摘要（十六进制）
-certumsigner verify app.exe        # Windows：WinVerifyTrust；Linux 提示用 osslsigncode
+certumsigner hash app.exe          # 打印 PE 的 Authenticode 摘要（十六进制）
+certumsigner verify app.exe        # PE 专用：Windows 走 WinVerifyTrust；Linux 提示用 osslsigncode
 certumsigner --gui                 # 打开图形界面
 ```
 
@@ -223,21 +233,33 @@ GUI 是自绘的 Win32 界面（手写绘制，不依赖任何 UI 框架），�
 
 ## 签名流程（和 signtool 的差别）
 
+按扩展名自动分派 `.exe/.dll/.sys/...`（PE）、`.jar`、`.apk` 三类流程，签名前都会先做自检、写回前自动备份（`--backup`）：
+
 ```
-文件 ──（证书要求查杀时）原始 SHA-256 ──► /v1/scan/check / upload / analysis
+PE：文件 ──（证书要求查杀时）原始 SHA-256 ──► /v1/scan/check / upload / analysis
   │
   └──Authenticode 摘要(SHA1/SHA256/SHA384/SHA512)──►  SpcIndirectDataContent
-                                              │
-                        ┌─────────────────────┴──────────────┐
-                        │ 组装 authenticatedAttributes       │
-                        │ （contentType + messageDigest）    │
-                        └─────────────────────┬──────────────┘
-                                              │ 对 attrs 求哈希
-                                              ▼
-                                   POST /v1/sign  → 云端 HSM
+                                              │  组装 authenticatedAttributes
+                                              │  （contentType + messageDigest）
+                                              ▼  对 attrs 求哈希
+                                   /v1/sign（或严格模式 /v1/sign/file）→ 云端 HSM
                                               │ 返回 RSA 签名
                                               ▼
              PKCS#7（含证书链，可选 RFC3161 时间戳）→ 写入 PE 证书表
+
+JAR：ZIP 条目 ──解压算 SHA-256──► MANIFEST.MF ──► CERT.SF（整体与逐节摘要）
+                                              │  CMS signedAttributes（contentType + messageDigest(SF)）
+                                              ▼
+                     /v1/sign 或 /v1/sign/file → 拼 RFC 5652 CMS SignedData（可选 RFC3161）
+                                              ▼
+                     重写非签名条目 + 追加 META-INF/{MANIFEST.MF,CERT.SF,CERT.RSA}
+
+APK：定位 EOCD / 中央目录 / 旧签名块边界 ──► 1 MB 分块摘要（sections 1/3/4）
+                                              │  构造 v2 / v3 signedData（含证书 DER）
+                                              ▼  对 signedData 求 SHA-256
+                                   /v1/sign（或严格模式 /v1/sign/file）→ 云端 HSM
+                                              ▼
+                     组装 APK Signing Block（v2 + v3，含公钥 SPKI）→ 插入中央目录前并修正 EOCD
 ```
 
 几点实现约定：
@@ -252,10 +274,15 @@ GUI 是自绘的 Win32 界面（手写绘制，不依赖任何 UI 框架），�
   确认「签名确实对应这段 attributes」才写进文件——防止摘要错位或证书对不上。
 - 时间戳走 `http://time.certum.pl/`（RFC 3161）。时间戳失败只警告，不阻断签名。
 - 重复签名会先把旧的证书表截掉再写新的，不会越签越大。
+- JAR 固定 SHA-256：清单每节以 `\r\n\r\n` 结尾（与 JDK `ManifestDigester` 对齐），`CERT.SF` 里的节摘要包含末尾空行；行宽按规范 ≤ 70 / 69 字节折行，不拆 UTF-8 字符；重写非签名条目时保留原压缩数据，只重写本地文件头并清除 data descriptor 标志，同时删掉旧签名条目再追加新的 `MANIFEST.MF` / `CERT.SF` / `CERT.RSA`。
+- APK 固定写 v2 + v3（两者共用同一份 1 MB 分块内容摘要），签名算法为 RSA PKCS#1 v1.5 + SHA-256（ID `0x0103`），v3 的 SDK 范围为 28 ～ `0x7FFFFFFF`；已有签名块会被移除后重建；不生成 v1（JAR）签名与 RFC3161 时间戳。
+- 严格模式下 PE / JAR / APK 都把原文件上传到 `/v1/sign/file`，服务端重算摘要并核对后才返回签名，客户端仍会在写回前做公钥自检。
 
 ## 限制
 
-- 只处理 PE 文件（`.exe/.dll/.sys/.ocx/...`）。MSI、CAB、PowerShell 脚本不在范围内。
+- 支持 PE（`.exe/.dll/.sys/.ocx/...`，Authenticode + PKCS#7）、JAR（`MANIFEST.MF` + `CERT.SF` + `CERT.RSA`）与 APK（v2 + v3 签名块）。MSI、CAB、PowerShell 脚本不在范围内；APK 不写 v1（JAR）签名。
+- JAR 与 APK 目前固定 SHA-256，不参与 PE 的多算法嵌套签名；APK 签名块不含 RFC3161 时间戳；`hash` / `verify` 仍按 PE 设计（`verify` 在 Windows 上调 `WinVerifyTrust`），JAR / APK 请用 `jarsigner -verify`、`apksigner verify`、`keytool -printcert -jarfile` 等对应工具校验。
+- JAR / APK 只支持单卷、非 ZIP64 的普通 ZIP；加密条目、ZIP64、分卷归档会给出明确中文错误并拒绝处理。
 - 签名会改动文件，请自行保证构建产物可重写；`--backup` 可留一份 `.orig`。
 - MSVC 默认 `/MD` 构建出的 exe 依赖 `MSVCP140.dll` / `VCRUNTIME140.dll`（VC++ 2015-2022 运行库）。
   要单文件分发就静态链接 CRT（`-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`），
@@ -263,7 +290,7 @@ GUI 是自绘的 Win32 界面（手写绘制，不依赖任何 UI 框架），�
 - Linux 上无法用 `WinVerifyTrust` 校验，请用 `osslsigncode verify` 或回 Windows 用 `signtool verify /pa`。
 - SHA-1 摘要对真实 Certum EV 卡片会被云端拒绝（`digest.algorithm.error`），实际只能用 SHA-256；
   客户端会原样显示 Worker 返回的原因。
-- 病毒查杀按原始文件 SHA-256：VirusTotal 免费版单文件直传 32 MB，更大的文件需先在 `scan`/网页之外的渠道上传；自动扫描受服务商免费配额限制，首次扫描通常要等 1–2 分钟。
+- 病毒查杀按原始文件 SHA-256：VirusTotal 免费版单文件直传 32 MB；经 Worker 上传受后台单文件上限（默认 100 MB）与 Cloudflare 域名入站上限约束，自动扫描受服务商免费配额限制，首次扫描通常要等 1–2 分钟。严格模式下完整文件会读入 Worker 内存校验，大文件接近 Workers 的 128 MB 内存上限。
 
 ## 实测记录（2026-11，Windows x64）
 
@@ -340,6 +367,16 @@ GUI 是自绘的 Win32 界面（手写绘制，不依赖任何 UI 框架），�
 `WinVerifyTrust` 只读证书表里的第一条记录，所以不能把多份 PKCS#7 并排写进证书表（旧写法还有一个
 `dwLength` 只写低字节的 bug，签名超过 255 字节就会被当成截断数据）。本机缺 OpenSSL 开发包，
 `pe.cpp` / `pkcs7.cpp` 编不出可执行文件；需要把 CI 产物下载到 Windows 上跑一遍签名与 `signtool verify`。
+
+1.4 的 JAR / APK 签名与严格模式（本地交叉验证，无 OpenSSL 开发包）：
+
+| 项 | 结果 |
+| --- | --- |
+| MSVC 14.44 编译 | `zipfmt` / `jar` / `apk` / `api` / `http` / `signer` / `cli` / `gui_win` / `der` / `util` / `json` 以 `/W4 /permissive- /utf-8` 零告警 |
+| JAR 签名 | Node 生成含 deflate / stored / data descriptor 条目的夹具，客户端产出的签名 JAR 通过 Worker `verifyJarUpload`；每个非签名条目内容逐一还原一致，旧签名被移除并追加 `MANIFEST.MF` / `CERT.SF` / `CERT.RSA` |
+| APK 签名 | 1.5 MB 级别多条目 APK，客户端产出 v2 + v3 signedData 摘要与 Worker 复算一致，EOCD / 中央目录 / 条目内容全部保持不变 |
+| 重复签名 | 对已签名 JAR / APK 再次签名，旧签名块被替换，待签摘要与首次完全一致，Worker 校验通过 |
+| 严格模式 | `/v1/sign/file` multipart 上传（`meta` + `file` 流式）、`/v1/sign` 403 `artifact_binding_required` 与 `/v1/scan/policy` 的 `strictSigning` 已由 Worker 测试与本地联调覆盖；真实 Certum 云端与 Windows `apksigner` / `jarsigner` 实机校验待在 CI 产物上补测 |
 
 ## 许可
 

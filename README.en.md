@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/assets/logo.svg" width="112" height="112" alt="logo" />
 
-  <p><em>Turn Certum SimplySign cloud signing into an HTTP API, then sign your own PE files with a C++ client</em></p>
+  <p><em>Turn Certum SimplySign cloud signing into an HTTP API, then sign your own PE / JAR / APK files with a C++ client</em></p>
   <p>The private key never leaves Certum — no SimplySign Desktop and no signtool on your machine</p>
   <p>Cloud side runs on Cloudflare Workers (Hono + KV); the client is C++17: Win32 GUI on Windows, GTK3 GUI + CLI on Linux</p>
 
@@ -43,7 +43,7 @@ npx wrangler deploy
 
 ## What it does
 
-Certum SimplySign only offers "sign this digest with an RSA key". Normally that means signtool on a Windows box running SimplySign Desktop, with a one-time code typed in by hand. This project moves the whole path to the cloud: the Worker signs in to Certum with email + TOTP, fetches the card and certificate, and exposes signing as an API keyed by a Bearer token; the client computes the Authenticode digest, builds PKCS#7 and writes the certificate table back into the PE itself.
+Certum SimplySign only offers "sign this digest with an RSA key". Normally that means signtool on a Windows box running SimplySign Desktop, with a one-time code typed in by hand. This project moves the whole path to the cloud: the Worker signs in to Certum with email + TOTP, fetches the card and certificate, and exposes signing as an API keyed by a Bearer token; the client computes the format digest, assembles the signature itself (PKCS#7 for PE, CMS for JAR, the v2+v3 signature block for APK) and writes it back into the file.
 
 ```
 ┌──────────────────────┐  1. email + TOTP sign-in (CAS/OAuth2)
@@ -53,7 +53,7 @@ Certum SimplySign only offers "sign this digest with an RSA key". Normally that 
 └───┬───────────┬──────┘
     │           │  Bearer csk_xxx (each key is bound to one credential)
     │           ▼
-    │   ┌────────────────────┐  Authenticode digest → sign → PKCS#7 → write back to the PE
+    │   ┌────────────────────┐  format digest → sign → assemble → write into PE / JAR / APK
     │   │ C++ client         │  Windows: hand-drawn Win32 GUI / Linux: GTK3 GUI
     │   └────────────────────┘
     │
@@ -66,7 +66,8 @@ Certum SimplySign only offers "sign this digest with an RSA key". Normally that 
 
 - **Multiple Certum credentials**: email + TOTP seed + certificate SHA-1 fingerprint is one credential in KV; keep as many as you need (different accounts / cards), each with its own cached sign-in session and card info.
 - **Digest signing proxy**: `POST /v1/sign` takes one digest or a batch, `algorithm` supports SHA-1 / SHA-256 / SHA-384 / SHA-512, up to 16 digests per cloud call.
-- **Malware scanning (optional, per credential)**: each credential can require `off / manual upload / auto upload` and a maximum risk level. Lookups and uploads are relayed by the Worker, backed by VirusTotal or MetaDefender Cloud, cached by raw-file SHA-256.
+- **Malware scanning (optional, per credential)**: each credential can require `off / manual upload / auto upload` and a maximum risk level. Lookups and uploads are relayed by the Worker, backed by VirusTotal or MetaDefender Cloud, cached by raw-file SHA-256. The per-file upload cap defaults to 100 MB, matching the Cloudflare Free / Pro inbound limit.
+- **Strict signing mode**: enabled under Admin → Settings → Malware scanning. Once on, digest-only `POST /v1/sign` calls return `403 artifact_binding_required`; every signature must use `POST /v1/sign/file` with the complete file. The Worker recomputes the raw SHA-256 in request memory, enforces malware scanning, then recomputes the real digest per format (PE / JAR / APK v2+v3) and cross-checks it against the uploaded content before asking Certum to sign. Files are never written to R2 / KV or any persistent storage.
 - **Admin console** (`/admin`): request volume, success/failure, algorithm mix, 7-day chart, recent signatures; create/edit/disable users, credentials and keys; a full signing log with time, key, credential, digest prefix, result, duration, IP, UA and error.
 - **User portal** (`/user`): sign in with email + password, create a key from the certificates an admin assigned, rename it (key-level quota stays under admin control), and inspect your own calls. When a certificate requires scanning, a Virus Scan page lets you upload unknown files manually. A key's plaintext is shown once; lists only ever display its prefix.
 - **Quotas**: key-level daily quota, user-level daily quota and a user-level **total quota** apply together (0 = unlimited); `/v1/sign` returns `429 quota_exceeded` before touching Certum. The total quota sums every signature made by the account's keys and the console can reset it at any time; each account holds at most 20 keys, and key-level quotas can only be set by an admin.
@@ -76,12 +77,16 @@ Certum SimplySign only offers "sign this digest with an RSA key". Normally that 
 
 ### Desktop client
 
-- **One command**: `certumsigner sign app.exe`, SHA-256 + RFC3161 timestamp by default.
-- **Several algorithms at once**: SHA-1 / SHA-256 / SHA-384 / SHA-512 can be combined; the first goes into the certificate table, the rest ride along as nested signatures (`SPC_NESTED_SIGNATURE`).
-- **Own PKCS#7**: no signtool involved. Everything except the RSA signature happens locally, and the returned signature is verified against the certificate public key before it is written.
+- **One command**: `certumsigner sign app.exe` uses SHA-256 + RFC3161 timestamp by default; `.jar` and `.apk` are detected by extension and signed too.
+- **PE / JAR / APK**:
+  - PE (`.exe/.dll/.sys/.ocx` etc.): Authenticode digest + PKCS#7 written into the certificate table; SHA-1 / SHA-256 / SHA-384 / SHA-512 can be combined, the first goes into the certificate table and the rest ride along as nested signatures (`SPC_NESTED_SIGNATURE`).
+  - JAR: emits JDK-compatible `META-INF/MANIFEST.MF`, `CERT.SF` and `CERT.RSA` (RFC 5652 CMS SignedData, SHA-256); existing compressed entry data is preserved verbatim and old signatures are replaced, so re-signing works.
+  - APK: writes APK Signature Scheme **v2 + v3** blocks (RSA PKCS#1 v1.5 + SHA-256, 1 MB chunked content digest), replaces any existing signing block and fixes the EOCD. Legacy v1 (JAR) APK signing is out of scope; Android 7.0+ verifies v2.
+- **Own signature assembly**: no signtool / apksigner / jarsigner involved. Everything except the signing call happens locally, and the returned signature is verified against the certificate public key before it is written (`verify` uses WinVerifyTrust on Windows).
+- **Strict-mode upload**: when the server enables strict signing, the client uploads the complete file to `/v1/sign/file` and lets the server recompute and verify the digest before signing.
 - **GUI**: hand-drawn Win32 on Windows (no console window), GTK3 on Linux; drop files in, batch sign, live status pills, optionally skip files that are already signed.
-- **Timestamp fallback**: when enterprise security software blocks the TSA, the client retries through the Worker's `/v1/timestamp` proxy.
-- **Pre-sign malware check**: when the certificate requires it, the client hashes the raw file; auto mode uploads through the Worker and polls, manual mode points to `/user/scan` or `certumsigner scan`.
+- **Timestamp fallback**: when enterprise security software blocks the TSA, the client retries through the Worker's `/v1/timestamp` proxy (APK v2/v3 signature blocks carry no RFC3161 timestamp).
+- **Pre-sign malware check**: when the certificate requires scanning (or the server enables strict mode), the client hashes the raw file; auto mode uploads through the Worker and polls, manual mode points to `/user/scan` or `certumsigner scan`.
 - **Bilingual UI with light/dark themes**, and proper support for Chinese and space-containing paths.
 
 ## Client
@@ -119,6 +124,8 @@ certumsigner sign dist/ --recursive --yes         # whole directory
 certumsigner sign app.exe --sha256 --sha384       # multiple signatures in one file
 certumsigner sign legacy.dll --sha1               # old systems (EV cards reject it)
 certumsigner sign app.exe --no-timestamp --backup # no timestamp, keep the original
+certumsigner sign lib.jar                         # JAR: MANIFEST.MF + CERT.SF + CERT.RSA (SHA-256)
+certumsigner sign app.apk                         # APK: v2 + v3 signature block (SHA-256)
 
 # malware scan (when the certificate requires manual upload)
 certumsigner scan app.exe                         # upload / poll, print the risk level
@@ -206,7 +213,7 @@ Runtime settings exposed in the admin UI:
 | Web framework | Hono 4 + TypeScript |
 | Storage | KV (`CERTUM_KV`): users, credentials, keys, sessions, stats, runtime config, captchas |
 | Pages | Server-rendered with native `<dialog>`; no frontend build step |
-| Client | C++17 / CMake, WinHTTP (Windows) and libcurl (Linux), hand-drawn Win32 GUI and GTK3 GUI |
+| Client | C++17 / CMake, WinHTTP (Windows) and libcurl (Linux), hand-drawn Win32 GUI and GTK3 GUI, zlib (JAR/APK archives) |
 | Crypto | OpenSSL 3 on the client, PBKDF2-HMAC-SHA256 and WebCrypto in the Worker |
 
 ```
@@ -238,6 +245,8 @@ Batch (one cloud call, up to 16 digests):
 
 `algorithm` accepts `sha256` (default) / `sha1` / `sha384` / `sha512`, as well as spellings like `sha-256` or `SHA256`. Digest lengths must be exactly 64 / 40 / 96 / 128 hex characters; a wrong length returns `bad_hash`, an unknown name returns `bad_algorithm`.
 
+> With strict signing mode enabled in the admin console, `POST /v1/sign` always returns `403 artifact_binding_required`; clients must upload the complete file to `POST /v1/sign/file` below.
+
 Success:
 
 ```json
@@ -256,7 +265,40 @@ Success:
 }
 ```
 
-Failures are always `{"ok":false,"error":{"code":"...","message":"..."}}` with codes such as `bad_hash` / `bad_algorithm` / `unauthorized` / `quota_exceeded` / `credential_missing` / `credential_disabled` / `digest_algorithm_unsupported` / `task_failed` / `signature_missing`.
+Failures are always `{"ok":false,"error":{"code":"...","message":"..."}}` with codes such as `bad_hash` / `bad_algorithm` / `unauthorized` / `quota_exceeded` / `credential_missing` / `credential_disabled` / `credential_not_assigned` / `digest_algorithm_unsupported` / `task_failed` / `signature_missing` / `scan_proof_required` / `scan_required` / `scan_risk_too_high` / `scan_not_configured` / `artifact_binding_required`.
+
+### `POST /v1/sign/file` (strict mode / mandatory file binding)
+
+`multipart/form-data` with `file` (the complete artifact) and `meta` (a JSON string). In request memory the Worker:
+
+1. recomputes the raw SHA-256 and enforces the effective scan policy (in strict mode even an `off` certificate requires a clean verdict);
+2. recomputes the digest that is actually signed from the uploaded bytes and compares it with the client's `digest` in `meta`, rejecting any mismatch;
+3. asks Certum to sign only the server-derived digest(s) and records `binding: "verified"` plus the file SHA-256 in the signing log.
+
+The file is processed per request and never written to R2 / KV; size is bounded by the per-file upload cap (default 100 MB) and the Cloudflare domain inbound limit, exceeding it returns `413 file_too_large`. Strict mode currently supports SHA-256 only.
+
+Three `meta` shapes:
+
+```json
+{"format":"pe","algorithm":"sha256","digest":"<Authenticode SHA-256 hex>"}
+```
+
+```json
+{"format":"jar","algorithm":"sha256","manifest":"<base64 MANIFEST.MF>","sf":"<base64 CERT.SF>","digest":"<SHA-256 of signedAttributes hex>"}
+```
+
+```json
+{"format":"apk","algorithm":"sha256","signers":[
+  {"scheme":"v2","signedData":"<base64 signedData>","digest":"<SHA-256 of signedData>"},
+  {"scheme":"v3","signedData":"<base64 signedData>","digest":"<SHA-256 of signedData>"}
+]}
+```
+
+- PE: the Worker recomputes the Authenticode digest from the uploaded bytes (including the 8-byte alignment padding before the certificate table), then derives the SHA-256 of authenticatedAttributes as the signed digest.
+- JAR: the Worker parses the ZIP, extracts every non-signature entry, checks each `SHA-256-Digest` in `MANIFEST.MF` and `SHA-256-Digest-Manifest` in `CERT.SF`, then reproduces the CMS signedAttributes DER to obtain the signed digest.
+- APK: the Worker locates the APK Signing Block and central directory, recomputes the 1 MB chunked digest of sections 1/3/4, checks the v2 / v3 signedData and its certificate (must match the current credential certificate), then hashes each signedData with SHA-256 for signing.
+
+The success response extends `/v1/sign` with `binding: "verified"`, `format` (`pe` / `jar` / `apk`) and `fileSha256`; `signatures` follow the order of the server-derived digests (v2 then v3 for APK). Verification failures return `400` with codes such as `bad_multipart` / `bad_request` / `bad_format` / `bad_algorithm` / `pe_digest_mismatch` / `jar_bad_request` / `jar_sf_invalid` / `jar_sf_mismatch` / `jar_manifest_incomplete` / `jar_manifest_invalid` / `jar_entry_mismatch` / `jar_digest_mismatch` / `bad_apk` / `apk_bad_request` / `apk_bad_algorithm` / `apk_digest_mismatch` / `apk_cert_mismatch` / `apk_signed_data_digest_mismatch`.
 
 ### Desktop client endpoints
 
@@ -278,7 +320,8 @@ Failures are always `{"ok":false,"error":{"code":"...","message":"..."}}` with c
 | `GET /v1/certificate` | signing certificate PEM of the current credential, plus optional chain |
 | `GET /v1/whoami` | owner, key quota, user daily and total quota (used / limit), today's usage and bound credential |
 | `GET /v1/stats` | global stats plus your own and the account's usage |
-| `GET /v1/scan/policy` | scan mode, risk limit, provider and manual upload URL for the current certificate |
+| `GET /v1/scan/policy` | effective scan mode, risk limit, provider, manual upload URL, upload cap and `strictSigning` flag |
+| `POST /v1/sign/file` | strict-mode signing: upload the complete artifact with `meta`; the Worker recomputes and verifies digests before signing |
 | `GET /v1/scan/check?sha256=` | look up a raw-file SHA-256 (`found=false` means unknown) |
 | `POST /v1/scan/upload?sha256=&name=` | relay raw file bytes to the scanning provider; returns an `analysisId` |
 | `GET /v1/scan/analysis/:id` | poll an analysis (throttled 20 s internally to save free quota) |
@@ -301,6 +344,8 @@ The policy lives on the **certificate credential**, so different certificates on
 
 Risk level = malicious engines + suspicious engines; `0` means fully clean. `/v1/sign` re-checks `file.sha256`: unknown files return `409 scan_required`, excessive risk returns `403 scan_risk_too_high`, and a missing provider key returns `503 scan_not_configured`. Mandatory scanning fails closed.
 
+**Strict signing mode** (Admin → Settings → Malware scanning, off by default): when enabled, the per-credential `off` mode no longer applies, every signature requires a clean verdict, and only `POST /v1/sign/file` with the complete artifact is accepted. `/v1/sign` returns `403 artifact_binding_required`; `/v1/scan/policy` reports the credential's effective policy as `auto` together with `strictSigning: true`, so the current client scans automatically and then uploads the file for signing. The server therefore signs only digests it derived from the uploaded content, and the file is released right after the request with no R2 / KV copy.
+
 **Providers and free tiers** (set the API key in Admin → Settings → Malware scanning):
 
 | Provider | Free tier | File size | Notes |
@@ -308,7 +353,7 @@ Risk level = malicious engines + suspicious engines; `0` means fully clean. `/v1
 | VirusTotal (default) | 4 req/min, 500/day | 32 MB direct; 650 MB large-file channel | hash lookup first, upload only when unknown |
 | MetaDefender Cloud | ~1,000 hash lookups/day, 150 scans/day | 750 MB | hash lookup supported; the effective cap is the zone request limit |
 
-**Large files**: uploads up to 32 MB are buffered by the Worker (which also recomputes the SHA-256 to verify the declared value). Larger files are streamed: VirusTotal uses a one-time `/files/upload_url` destination (650 MB per file) and the Worker never holds the file in memory. The Worker's inbound request body is still capped by the **domain plan**: Free / Pro 100 MB, Business 200 MB, Enterprise up to 5 GB via `Maximum Upload Size`. So on Free/Pro the real ceiling is 100 MB; true 650 MB uploads need an Enterprise zone, with no code change.
+**Large files**: the admin "per-file upload cap" (`scanMaxUploadMb`, default 100 MB) bounds uploads and scans through the Worker. Uploads up to 32 MB are buffered by the Worker (which also recomputes the SHA-256 to verify the declared value). Larger files are streamed: VirusTotal uses a one-time `/files/upload_url` destination (650 MB per file) and the Worker never holds the file in memory. The Worker's inbound request body is still capped by the **domain plan**: Free / Pro 100 MB, Business 200 MB, Enterprise up to 5 GB via `Maximum Upload Size`. So on Free/Pro the real ceiling is 100 MB, which is why the default cap is 100 MB; true 650 MB uploads need an Enterprise zone, with no code change. In strict mode `/v1/sign/file` must read the whole file into Worker memory to recompute digests, so files near 100 MB approach the Workers 128 MB memory limit.
 
 **Direct upload (`scanDirectUpload`, off by default)**: when enabled under Admin → Settings → Malware scanning, `/v1/scan/upload-target` hands the client a one-time VirusTotal upload URL together with the API key and the client posts the file itself, so no bytes travel through the Worker — faster, and not bound by the 100 MB inbound cap, but **the key reaches the client** and should only be enabled in a fully trusted environment. The client then registers the analysis ID via `/v1/scan/analysis`; the Worker still caches results by SHA-256 and enforces them in `/v1/sign`. With the switch off (the default) uploads stream through the Worker and the key never leaves the server.
 
@@ -316,7 +361,7 @@ Cloudmersive's free tier is 600 calls/month and 3.5 MB, and it only accepts uplo
 
 **Privacy and terms**: the VirusTotal public API adds submitted or queried files to its public corpus and may not be used in commercial products. Use MetaDefender or point the base URL at your own private scanner for sensitive builds, and confirm compliance before uploading.
 
-**Trust model**: the Worker can only verify that the declared SHA-256 is clean in the scanning service; it cannot derive the raw file from the Authenticode digest. For uploads up to 32 MB the Worker recomputes the SHA-256 of the bytes and compares it with the declared value; larger streams cannot be hashed while relaying, so the Worker instead checks the file hash returned by the scanning service and discards the result on a mismatch. The API key holder is trusted; this guards against client bugs and accidental signing, not a malicious key holder.
+**Trust model**: outside strict mode the Worker can only verify that the declared SHA-256 is clean in the scanning service; it cannot derive the raw file from a format digest. For uploads up to 32 MB the Worker recomputes the SHA-256 of the bytes and compares it with the declared value; larger streams cannot be hashed while relaying, so the Worker instead checks the file hash returned by the scanning service and discards the result on a mismatch. In strict mode the signed digests are derived by the Worker from the uploaded bytes, so a signature binds only to scanned content that was actually uploaded and a key holder can no longer exchange arbitrary digests for signatures. With strict mode off the API key holder is still trusted: the design guards against client bugs and accidental signing, not a malicious key holder.
 
 ### When the TSA is blocked
 
@@ -353,15 +398,16 @@ Assign the Finnox certificate to the signing account in the admin console, creat
 - **API keys are stored as SHA-256 hashes only.** Plaintext is shown once (and deleted after 5 minutes); `/reveal` deletes the old hash and issues a new value. Keys bind `userId` + `credentialId`, so disabling a user or credential invalidates them immediately, and revoking a certificate's assignment makes every key bound to it fail with `403 credential_not_assigned` right away (the client, portal and console all flag those keys). The new client **generates the secret locally** and uploads only the hash plus prefix, so the server never sees the plaintext even once; the secret lives in the local `config.json` so `Use` can switch keys without rotating, and after wiping that file the only way back is `Rotate` — which invalidates the value on every other device.
 - **Passwords** use salted PBKDF2-HMAC-SHA256 with 10,000 iterations for both users and admins; sessions are revocable KV records, writes check CSRF, and failed sign-ins are rate limited per IP.
   The iteration count is fixed at 10,000: Workers caps PBKDF2 at 100,000 and the free plan only allows 10 ms of CPU (10,000 iterations ≈ 2–3 ms). Changing the constant invalidates every stored password.
-- **The signing endpoint accepts no arbitrary bytes**: digest length must match the algorithm exactly, at most 16 digests per call, and the client verifies each signature with the certificate public key before writing the file.
+- **The signing endpoint accepts no arbitrary bytes**: digest length must match the algorithm exactly, at most 16 digests per call, and the client verifies each signature with the certificate public key before writing the file. With strict signing mode on, the server only signs digests it has recomputed and verified from the uploaded file.
 
 ## Known limitations
 
 - Stats use read-modify-write on KV and **lose counts under heavy concurrency**; use a Durable Object if you need exact numbers.
 - Opening the console or credential pages may trigger a Certum sign-in (up to 3 OTP retries when not signed in); wrong credentials produce a few failed requests.
 - Certum EV cards reject `SHA1` digests: `/v1/sign` returns `digest_algorithm_unsupported`. Use a certificate that supports it if you really need SHA-1.
-- Only PE files (`.exe/.dll/.sys/.ocx`), no MSI / CAB / scripts.
-- Malware scanning works on the raw-file SHA-256: up to 32 MB is buffered, 32–650 MB is streamed through the VirusTotal large-file channel, but the Worker inbound body is capped by the domain plan (Free / Pro 100 MB), so 650 MB needs an Enterprise zone. Free quotas (4 req/min on VT) also make auto scanning slow; stagger batch signing.
+- Supports PE (`.exe/.dll/.sys/.ocx` etc., Authenticode + PKCS#7), JAR (`MANIFEST.MF` + `CERT.SF` + `CERT.RSA`, CMS/PKCS#7) and APK (Signature Scheme v2 + v3 block); no MSI / CAB / scripts, and no legacy APK v1 (JAR) signature is written.
+- JAR and APK are SHA-256 only (they do not take part in PE's multi-algorithm nested signing); APK v2/v3 blocks carry no RFC3161 timestamp; JAR/APK only accept single-volume, non-ZIP64 archives, and encrypted entries or ZIP64 are rejected.
+- Malware scanning works on the raw-file SHA-256: up to 32 MB is buffered, 32–650 MB is streamed through the VirusTotal large-file channel, but uploads through the Worker are bounded by the admin per-file cap (default 100 MB) and the domain plan inbound limit, so 650 MB needs an Enterprise zone. Free quotas (4 req/min on VT) also make auto scanning slow; stagger batch signing. In strict mode the Worker reads the complete file into memory, so large files approach the Workers 128 MB memory limit.
 - The VirusTotal public API adds samples to its public corpus and is not licensed for commercial products; use MetaDefender or a private proxy for confidential builds.
 - Workers limits subrequests: a single signing call uses 3–8 of them, so keep batches to a dozen or so digests.
 - Registration and password reset are off by default; without Resend, only an admin can reset a password from the user detail page.
@@ -371,10 +417,10 @@ Assign the Finnox certificate to the signing account in the admin console, creat
 <details>
 <summary>What has actually been tested</summary>
 
-- Worker: `npx tsc --noEmit` passes; `npm test` passes 87 tests (TOTP against RFC 6238 vectors, multipart parsing, encoding/hashing, KV storage and password hashing, unique user emails, admin account setup and password change, runtime config round-trips, scan risk thresholds / result caching / upload SHA-256 verification / streaming large-file relay and hash cross-check / direct-upload target and analysis registration / client-generated key hash registration, rotation and deletion / 403 after a certificate assignment is revoked, the unassigned markers in the console and portal, Certum session/card cache invalidation when a credential's identity changes, total-quota boundaries and reset baselines, and the key-count cap with upload rate limiting).
+- Worker: `npx tsc --noEmit` passes; `npm test` passes 97 tests (TOTP against RFC 6238 vectors, multipart parsing, encoding/hashing, KV storage and password hashing, unique user emails, admin account setup and password change, runtime config round-trips and defaults (100 MB upload cap, strict-signing switch), scan risk thresholds / result caching / upload SHA-256 verification / streaming large-file relay and hash cross-check / direct-upload target and analysis registration / strict-mode policy, client-generated key hash registration, rotation and deletion / 403 after a certificate assignment is revoked, the unassigned markers in the console and portal, Certum session/card cache invalidation when a credential's identity changes, total-quota boundaries and reset baselines, and the key-count cap with upload rate limiting; plus the signing-verification modules: SHA-256, PE Authenticode digest / 8-byte padding / authenticatedAttributes, ZIP parsing with stored/deflate extraction, JAR MANIFEST/SF/signedAttrs checks and tamper rejections, APK v2/v3 chunked digest / signedData parsing / certificate and duplicate-scheme checks).
 - Real Certum path works end to end (2026-11, Windows x64): email + TOTP sign-in, `/v1/certificate` returns the EV code-signing certificate, `/v1/sign` turns a real SHA-256 digest into a 512-byte signature, and after writing it into a PE `WinVerifyTrust` reports **valid**; still valid with a real Certum timestamp.
 - UI: four themes × light/dark, zh/en switching, dialogs, and mobile widths (390 / 563 px) checked page by page with no horizontal scrolling; captcha refresh and validation, settings persistence, user quotas and self-service key quota edits tested.
-- Client: MSVC 14.44 + Windows SDK 10.0.22621 + static OpenSSL 3.5.9 with `/W4 /permissive-` and no warnings; the Win32 GUI completed sign-in → key rotation → drag-and-drop batch signing → `WinVerifyTrust`, and layout holds at 125% scaling.
+- Client: MSVC 14.44 + Windows SDK 10.0.22621 + static OpenSSL 3.5.9 with `/W4 /permissive-` and no warnings; the Win32 GUI completed sign-in → key rotation → drag-and-drop batch signing → `WinVerifyTrust`, and layout holds at 125% scaling. JAR/APK signing was cross-checked locally: Node generated fixtures with deflate / stored / data-descriptor entries, the signed JAR and APK produced by the client passed the Worker's `verifyJarUpload` / `verifyApkUpload` (entry contents, digests, v2/v3 signedData, certificate match), and re-signing an already signed file kept the digests identical; final artifacts are built by CI against real zlib + OpenSSL.
 - GitHub Actions: all four platform jobs succeed and the 8 assets match the download links on the landing page. The Linux GTK3 GUI really compiles in CI; interactive behaviour there is untested.
 
 </details>

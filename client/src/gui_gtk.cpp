@@ -65,11 +65,13 @@ void on_browse(GtkWidget *, gpointer) {
         "_取消", GTK_RESPONSE_CANCEL, "_打开", GTK_RESPONSE_ACCEPT, nullptr);
 
     GtkFileFilter *filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "PE 文件 (*.exe, *.dll, *.sys)");
+    gtk_file_filter_set_name(filter, "可签名文件 (*.exe, *.dll, *.sys, *.jar, *.apk)");
     gtk_file_filter_add_pattern(filter, "*.exe");
     gtk_file_filter_add_pattern(filter, "*.dll");
     gtk_file_filter_add_pattern(filter, "*.sys");
     gtk_file_filter_add_pattern(filter, "*.ocx");
+    gtk_file_filter_add_pattern(filter, "*.jar");
+    gtk_file_filter_add_pattern(filter, "*.apk");
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), filter);
 
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {

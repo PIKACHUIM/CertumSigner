@@ -849,6 +849,7 @@ secure.post("/settings", async (c) => {
     ...(scanMaxRaw ? { scanMaxUploadMb: Number(scanMaxRaw) } : {}),
     ...(scanCacheRaw ? { scanCacheMinutes: Number(scanCacheRaw) } : {}),
     ...(form["scanDirectUpload"] !== undefined ? { scanDirectUpload: on("scanDirectUpload") } : {}),
+    ...(form["strictSigning"] !== undefined ? { strictSigning: on("strictSigning") } : {}),
     resendFrom: one(form, "resendFrom"),
     turnstileSiteKey: one(form, "turnstileSiteKey"),
     certumChainPem,
