@@ -355,7 +355,7 @@ Key 绑定的证书必须仍分配给该 Key 的账号：后台把证书换成�
 
 风险等级 = 报毒引擎数 + 可疑引擎数，`0` 表示必须全绿；允许值在凭据编辑弹窗里设置。`/v1/sign` 会再次按 `file.sha256` 查结果，未收录返回 `409 scan_required`，超阈值返回 `403 scan_risk_too_high`，服务商未配置返回 `503 scan_not_configured`（强制扫描失败即拒绝签名，不会静默放行）。
 
-**严格签名模式**（后台「系统设置 → 病毒查杀」勾选，默认关闭）：开启后证书级「不扫描」失效，所有签名都强制要求扫描结果，并且只接受 `POST /v1/sign/file` 上传完整待签文件的请求。`/v1/sign` 直接返回 `403 artifact_binding_required`；`/v1/scan/policy` 会把该证书的有效策略按「自动上传」返回并带上 `strictSigning: true`，新版客户端据此先自动查杀、再上传文件送签。这样服务端只对自己从上传内容推导出的摘要签名，文件在请求内处理完即释放，不写入 R2 / KV。该开关默认关闭，关闭时 `/v1/sign` 与旧版客户端（1.3.1 及更早）保持完全兼容；开启后 1.4.0 之前的客户端调用 `/v1/sign` 会收到 `403 artifact_binding_required`，需先升级客户端。
+**严格签名模式**（后台「系统设置 → 病毒查杀」勾选，默认关闭）：开启后证书级「不扫描」失效，所有签名都强制要求扫描结果，并且只接受 `POST /v1/sign/file` 上传完整待签文件的请求。`/v1/sign` 直接返回 `403 artifact_binding_required`；`/v1/scan/policy` 会把该证书的有效策略按「自动上传」返回并带上 `strictSigning: true`，新版客户端据此先自动查杀、再上传文件送签。这样服务端只对自己从上传内容推导出的摘要签名，文件在请求内处理完即释放，不写入 R2 / KV。该开关默认关闭，关闭时 `/v1/sign` 与旧版客户端（1.3.1 及更早）保持完全兼容；开启后 1.4.0 之前的客户端调用 `/v1/sign` 会收到 `403 artifact_binding_required`，需先升级客户端。严格签名模式与「允许客户端直传」互斥：两者只能开启其中一个，开启严格模式时直传会自动关闭，后台同时提交两个开关会被拒绝。
 
 **服务商与免费额度**（后台「系统设置 → 病毒查杀」填 API Key）：
 
@@ -366,7 +366,7 @@ Key 绑定的证书必须仍分配给该 Key 的账号：后台把证书换成�
 
 **大文件**：后台「单文件上传上限」（`scanMaxUploadMb`，默认 100 MB）约束经 Worker 的上传与查杀。≤ 32 MB 由 Worker 缓冲后转发（顺便重算 SHA-256 校验声明值）；> 32 MB 改成流式转发，VirusTotal 走 `/files/upload_url` 的一次性地址（单文件上限 650 MB），Worker 不会把文件读进内存。但 Worker 的入站请求体受**域名套餐**限制：Free / Pro 100 MB、Business 200 MB、Enterprise 最高 5 GB（可在域名的 `Maximum Upload Size` 里调整）。因此在 Free/Pro 上实际天花板是 100 MB，默认上限也就设成 100 MB；真要传 650 MB 需要 Enterprise 域名，代码无需修改。严格模式下的 `/v1/sign/file` 必须把整份文件读入 Worker 内存重算摘要，因此接近 100 MB 的文件会贴近 Workers 的 128 MB 内存上限。
 
-**直传模式（`scanDirectUpload`，默认关闭）**：在后台「系统设置 → 病毒查杀」打开后，`/v1/scan/upload-target` 会把 VirusTotal 的一次性上传地址连同 API Key 一起下发给客户端，由客户端直接上传，Worker 不搬运字节——速度快，也不受 Worker 入站 100 MB 限制，但 **Key 会暴露给客户端**，只建议在完全可信的环境里开。传完客户端用 `/v1/scan/analysis` 登记分析 ID，Worker 照旧按 SHA-256 缓存结果并在 `/v1/sign` 强制校验。关闭时（默认）走 Worker 流式中转，Key 不出服务端。
+**直传模式（`scanDirectUpload`，默认关闭）**：在后台「系统设置 → 病毒查杀」打开后，`/v1/scan/upload-target` 会把 VirusTotal 的一次性上传地址连同 API Key 一起下发给客户端，由客户端直接上传，Worker 不搬运字节——速度快，也不受 Worker 入站 100 MB 限制，但 **Key 会暴露给客户端**，只建议在完全可信的环境里开。传完客户端用 `/v1/scan/analysis` 登记分析 ID，Worker 照旧按 SHA-256 缓存结果并在 `/v1/sign` 强制校验。关闭时（默认）走 Worker 流式中转，Key 不出服务端。该开关与严格签名模式互斥，不能与严格签名模式同时开启。
 
 Cloudmersive 的免费版只有 600 次/月、3.5 MB，而且只能上传文件、不能按 hash 查询，不适合作为这里的「先查后传」入口，所以没有内置。
 
@@ -427,9 +427,9 @@ git tag v1.0 && git push origin v1.0        # 发正式版
 <details>
 <summary>展开查看实测记录</summary>
 
-- Worker：`npx tsc --noEmit` 通过，`npm test` 98 项通过（TOTP 命中 RFC 6238 向量、multipart 解析、编码 / 哈希、KV 存储与密码哈希、用户邮箱唯一性、管理员账号初始化与改密码、运行时配置保存回读与默认值（上传上限 100 MB、严格签名开关）、查杀风险阈值 / 结果缓存 / 上传 SHA-256 校验 / 大文件流式转发与哈希核对 / 直传目标下发与分析 ID 登记 / 严格模式策略、客户端本地生成 Key 的哈希注册、换发与删除 / 证书分配撤销后的 403、后台与门户的失效标记、改凭据身份时作废 Certum 会话与卡片缓存、总限额边界与重置基准、Key 数量上限与上传限流；以及签名校验模块：SHA-256 实现、PE Authenticode 摘要 / 8 字节填充 / authenticatedAttributes、ZIP 解析与 stored/deflate 解压、JAR MANIFEST/SF/signedAttrs 校验与篡改拒绝、APK v2/v3 分块摘要 / signedData 解析 / 证书与重复方案校验）。
+- Worker：`npx tsc --noEmit` 通过，`npm test` 100 项通过（TOTP 命中 RFC 6238 向量、multipart 解析、编码 / 哈希、KV 存储与密码哈希、用户邮箱唯一性、管理员账号初始化与改密码、运行时配置保存回读与默认值（上传上限 100 MB、严格签名开关、严格模式与客户端直传互斥）、设置页说明收进信息图标气泡、查杀风险阈值 / 结果缓存 / 上传 SHA-256 校验 / 大文件流式转发与哈希核对 / 直传目标下发与分析 ID 登记 / 严格模式策略、客户端本地生成 Key 的哈希注册、换发与删除 / 证书分配撤销后的 403、后台与门户的失效标记、改凭据身份时作废 Certum 会话与卡片缓存、总限额边界与重置基准、Key 数量上限与上传限流；以及签名校验模块：SHA-256 实现、PE Authenticode 摘要 / 8 字节填充 / authenticatedAttributes、ZIP 解析与 stored/deflate 解压、JAR MANIFEST/SF/signedAttrs 校验与篡改拒绝、APK v2/v3 分块摘要 / signedData 解析 / 证书与重复方案校验）。
 - 真实 Certum 链路已跑通（2026-11，Windows x64）：邮箱 + TOTP 登录成功，`/v1/certificate` 返回 EV 代码签名证书，`/v1/sign` 用真实 SHA-256 摘要换回 512 字节签名，写进 PE 后 `WinVerifyTrust` 返回**签名有效**；加真实 Certum 时间戳后仍有效。
-- 界面：四套主题 × 明暗、中英切换、弹窗、900px 与手机宽度（390 / 563px）逐页核对无横向滚动；登录验证码刷新与校验、系统设置持久化、用户级配额与总限额展示、用户改 Key 名称均实测。
+- 界面：四套主题 × 明暗、中英切换、弹窗、900px 与手机宽度（390 / 563px）逐页核对无横向滚动；登录验证码刷新与校验、系统设置持久化（说明收进信息图标点击展开）、用户级配额与总限额展示、用户改 Key 名称均实测。
 - 客户端：MSVC 14.44 + Windows SDK 10.0.22621 + 静态 OpenSSL 3.5.9 以 `/W4 /permissive-` 零告警编译；Win32 GUI 走通登录 → 换发 Key → 拖拽批量签名 → `WinVerifyTrust` 校验；125% 缩放下布局不裁切。JAR/APK 签名在本地做了交叉验证：用 Node 生成含 deflate / stored / data descriptor 条目的夹具，客户端产出的已签名 JAR 与已签名 APK 交给 Worker 的 `verifyJarUpload` / `verifyApkUpload` 校验全部通过（条目内容、摘要、v2/v3 signedData、证书一致），对已签名文件再次签名后摘要保持一致；另用 CI 构建的 Windows CLI 对本地模拟签名服务跑通严格模式端到端（PE / JAR / APK 上传 → 服务端重算摘要 → 签名写回），PE 的 `WinVerifyTrust` 识别签名结构（自签证书仅根不受信 0x800b0109），JAR 的 CMS 经 `openssl cms -verify` 验证且内容与 `.SF` 一致，APK v2/v3 签名块逐字段解析并通过证书公钥验签；再用官方 `jarsigner`（JDK 21）验证客户端签名的 JAR 输出「jar 已验证」，`apksigner`（Android build-tools 34）对客户端签名的 APK 同时验证 v2 与 v3 通过（`MANIFEST.MF` 已放在 JAR 首位以兼容 `JarInputStream`）。随后用 v1.5 CLI 对线上服务签名真实 JAR / APK 成功，`jarsigner` 验证 JAR 签名与证书链有效（含 DigiCert 时间戳），`apksigner` 验证 APK v2 + v3 通过；旧版 v1.3.1 客户端在同一 Worker 上签名 PE 仍通过 `WinVerifyTrust`（输出「签名有效」），确认严格模式默认关闭时旧客户端保持兼容。
 - GitHub Actions：4 个平台任务全部 success，8 个产物文件名与主页下载链接一致。Linux GTK3 GUI 在 CI 上真实编译通过，运行时交互未逐一实测。
 

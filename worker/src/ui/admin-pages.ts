@@ -1068,17 +1068,51 @@ export interface SettingsPageData extends AdminNavData {
   adminUsername?: string;
 }
 
-function toggle(name: string, label: string, hint: string, checked: boolean): string {
-  return `<div class="field" style="margin-bottom:14px">
+const INFO_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.6" r="1.1" fill="currentColor" stroke="none"/></svg>';
+
+/** 说明图标：点击后展开气泡，避免设置页被大段说明文字撑满 */
+function hintTip(t: Translate, text: string): string {
+  if (!text) return "";
+  const label = escapeHtml(t("settings.tip"));
+  return `<details class="tip">
+    <summary aria-label="${label}" title="${label}">${INFO_ICON}</summary>
+    <div class="tip__body">${escapeHtml(text)}</div>
+  </details>`;
+}
+
+function settingField(
+  t: Translate,
+  options: {
+    name: string;
+    label: string;
+    hint: string;
+    control: (id: string) => string;
+    wide?: boolean;
+  },
+): string {
+  const id = `set-${options.name}`;
+  return `<div class="field${options.wide ? " wide" : ""}">
+    <div class="field__label"><label for="${escapeHtml(id)}">${escapeHtml(options.label)}</label>${hintTip(t, options.hint)}</div>
+    ${options.control(id)}
+  </div>`;
+}
+
+function toggle(t: Translate, name: string, label: string, hint: string, checked: boolean): string {
+  return `<div class="check-row">
     <div class="checks">
-      <label><input type="checkbox" name="${name}" value="1" ${checked ? "checked" : ""}> ${escapeHtml(label)}</label>
+      <label><input type="checkbox" name="${escapeHtml(name)}" value="1" ${checked ? "checked" : ""}> ${escapeHtml(label)}</label>
     </div>
-    <p class="small muted" style="margin:0">${escapeHtml(hint)}</p>
+    ${hintTip(t, hint)}
   </div>`;
 }
 
 export function adminSettingsPage(data: SettingsPageData): string {
-  const { t, settings } = data;
+  const { t, settings, config } = data;
+  const emailTip = `${t("settings.emailHint")}\n\n${data.mailReady ? t("settings.mailReadyHint") : t("settings.mailMissing")}`;
+  const scanTip = `${t("settings.scanHint")}\n\n${t("settings.scanTerms")}`;
+  const mailPill = data.mailReady ? pill(t("settings.mailReady"), "ok") : pill(t("settings.mailOff"), "warn");
+  const scanPill = data.hasScanApiKey ? pill(t("settings.scanReady"), "ok") : pill(t("settings.scanOff"), "warn");
 
   return page(
     "/admin/settings",
@@ -1087,12 +1121,13 @@ export function adminSettingsPage(data: SettingsPageData): string {
     data,
     `<form method="post" action="/admin/settings">
       <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
+      <input type="hidden" name="scanModeForm" value="1">
       <div class="grid cols-2" style="margin-bottom:16px">
         <div class="card">
           <h2>${escapeHtml(t("settings.accounts"))}</h2>
-          ${toggle("loginCaptcha", t("settings.loginCaptcha"), t("settings.loginCaptchaHint"), settings.captchaMode !== "off")}
+          ${toggle(t, "loginCaptcha", t("settings.loginCaptcha"), t("settings.loginCaptchaHint"), settings.captchaMode !== "off")}
           <div class="field" style="margin-bottom:14px">
-            <span>${escapeHtml(t("settings.captchaType"))}</span>
+            <div class="field__label"><span>${escapeHtml(t("settings.captchaType"))}</span>${hintTip(t, t("settings.captchaTypeHint"))}</div>
             <div class="checks">
               <label><input type="radio" name="captchaProvider" value="svg" ${
                 settings.captchaMode === "turnstile" ? "" : "checked"
@@ -1101,21 +1136,24 @@ export function adminSettingsPage(data: SettingsPageData): string {
                 settings.captchaMode === "turnstile" ? "checked" : ""
               }> ${escapeHtml(t("settings.captchaTurnstile"))}</label>
             </div>
-            <span class="small muted">${escapeHtml(t("settings.captchaTypeHint"))}</span>
           </div>
-          <div class="form-grid" style="margin-bottom:14px">
-            <label class="field">${escapeHtml(t("settings.turnstileSiteKey"))}
-              <input type="text" name="turnstileSiteKey" value="${escapeHtml(data.config.turnstileSiteKey)}"
-                placeholder="0x4AAAAAAA…" spellcheck="false">
-              <span class="small muted">${escapeHtml(t("settings.turnstileSiteKeyHint"))}</span>
-            </label>
-            <label class="field">${escapeHtml(t("settings.turnstileSecretKey"))}
-              <input type="password" name="turnstileSecretKey" autocomplete="new-password" spellcheck="false"
+          <div class="form-grid" style="margin-bottom:10px">
+            ${settingField(t, {
+              name: "turnstileSiteKey",
+              label: t("settings.turnstileSiteKey"),
+              hint: t("settings.turnstileSiteKeyHint"),
+              control: (id) => `<input id="${id}" type="text" name="turnstileSiteKey" value="${escapeHtml(config.turnstileSiteKey)}"
+                placeholder="0x4AAAAAAA…" spellcheck="false">`,
+            })}
+            ${settingField(t, {
+              name: "turnstileSecretKey",
+              label: t("settings.turnstileSecretKey"),
+              hint: t("settings.turnstileSecretKeyHint"),
+              control: (id) => `<input id="${id}" type="password" name="turnstileSecretKey" autocomplete="new-password" spellcheck="false"
                 placeholder="${escapeHtml(
                   data.hasTurnstileSecret ? t("settings.turnstileSecretKeySet") : "0x4AAAAAAA…",
-                )}">
-              <span class="small muted">${escapeHtml(t("settings.turnstileSecretKeyHint"))}</span>
-            </label>
+                )}">`,
+            })}
           </div>
           ${
             data.hasTurnstileSecret
@@ -1126,30 +1164,34 @@ export function adminSettingsPage(data: SettingsPageData): string {
                 </div>`
               : ""
           }
-          ${toggle("registerEnabled", t("settings.register"), t("settings.registerHint"), settings.registerEnabled)}
-          ${toggle("resetEnabled", t("settings.reset"), t("settings.resetHint"), settings.resetEnabled)}
+          ${toggle(t, "registerEnabled", t("settings.register"), t("settings.registerHint"), settings.registerEnabled)}
+          ${toggle(t, "resetEnabled", t("settings.reset"), t("settings.resetHint"), settings.resetEnabled)}
         </div>
         <div class="card">
-          <h2>${escapeHtml(t("settings.email"))} ${
-            data.mailReady ? pill(t("settings.mailReady"), "ok") : pill(t("settings.mailOff"), "warn")
-          }</h2>
-          <p class="small muted" style="margin:0 0 12px">${escapeHtml(t("settings.emailHint"))}</p>
+          <h2 class="h2row">${escapeHtml(t("settings.email"))} ${mailPill} ${hintTip(t, emailTip)}</h2>
           <div class="form-grid">
-            <label class="field">${escapeHtml(t("settings.publicBaseUrl"))}
-              <input type="url" name="publicBaseUrl" value="${escapeHtml(data.config.publicBaseUrl)}"
-                placeholder="https://certum.example.com">
-              <span class="small muted">${escapeHtml(t("settings.publicBaseUrlHint"))}</span>
-            </label>
-            <label class="field">${escapeHtml(t("settings.resendFrom"))}
-              <input type="text" name="resendFrom" value="${escapeHtml(data.config.resendFrom)}"
-                placeholder="CertumSigner &lt;noreply@example.com&gt;">
-              <span class="small muted">${escapeHtml(t("settings.resendFromHint"))}</span>
-            </label>
-            <label class="field wide">${escapeHtml(t("settings.resendApiKey"))}
-              <input type="password" name="resendApiKey" autocomplete="new-password" spellcheck="false"
-                placeholder="${escapeHtml(data.hasResendApiKey ? t("settings.resendApiKeySet") : "re_…")}">
-              <span class="small muted">${escapeHtml(t("settings.resendApiKeyHint"))}</span>
-            </label>
+            ${settingField(t, {
+              name: "publicBaseUrl",
+              label: t("settings.publicBaseUrl"),
+              hint: t("settings.publicBaseUrlHint"),
+              control: (id) => `<input id="${id}" type="url" name="publicBaseUrl" value="${escapeHtml(config.publicBaseUrl)}"
+                placeholder="https://certum.example.com">`,
+            })}
+            ${settingField(t, {
+              name: "resendFrom",
+              label: t("settings.resendFrom"),
+              hint: t("settings.resendFromHint"),
+              control: (id) => `<input id="${id}" type="text" name="resendFrom" value="${escapeHtml(config.resendFrom)}"
+                placeholder="CertumSigner &lt;noreply@example.com&gt;">`,
+            })}
+            ${settingField(t, {
+              name: "resendApiKey",
+              label: t("settings.resendApiKey"),
+              hint: t("settings.resendApiKeyHint"),
+              wide: true,
+              control: (id) => `<input id="${id}" type="password" name="resendApiKey" autocomplete="new-password" spellcheck="false"
+                placeholder="${escapeHtml(data.hasResendApiKey ? t("settings.resendApiKeySet") : "re_…")}">`,
+            })}
           </div>
           ${
             data.hasResendApiKey
@@ -1160,40 +1202,40 @@ export function adminSettingsPage(data: SettingsPageData): string {
                 </div>`
               : ""
           }
-          <p class="small muted" style="margin:10px 0 0">${escapeHtml(
-            data.mailReady ? t("settings.mailReadyHint") : t("settings.mailMissing"),
-          )}</p>
           <div style="margin-top:14px">
-            ${toggle("emailCaptcha", t("settings.emailCaptcha"), t("settings.emailCaptchaHint"), settings.emailCaptcha)}
+            ${toggle(t, "emailCaptcha", t("settings.emailCaptcha"), t("settings.emailCaptchaHint"), settings.emailCaptcha)}
           </div>
         </div>
       </div>
       <div class="card" style="margin-bottom:16px">
-        <h2>${escapeHtml(t("settings.services"))}</h2>
-        <p class="small muted" style="margin:0 0 12px">${escapeHtml(t("settings.servicesHint"))}</p>
+        <h2 class="h2row">${escapeHtml(t("settings.services"))} ${hintTip(t, t("settings.servicesHint"))}</h2>
         <div class="form-grid">
-          <label class="field">${escapeHtml(t("settings.certumApiBase"))}
-            <input type="url" name="certumApiBase" value="${escapeHtml(data.config.certumApiBase)}"
-              placeholder="https://cloudsign.webnotarius.pl">
-            <span class="small muted">${escapeHtml(t("settings.certumApiBaseHint"))}</span>
-          </label>
-          <label class="field">${escapeHtml(t("settings.tsaUpstream"))}
-            <input type="url" name="tsaUpstream" value="${escapeHtml(data.config.tsaUpstream)}"
-              placeholder="http://time.certum.pl/">
-            <span class="small muted">${escapeHtml(t("settings.tsaUpstreamHint"))}</span>
-          </label>
-          <label class="field wide">${escapeHtml(t("settings.chainPem"))}
-            <textarea name="certumChainPem" rows="4" spellcheck="false"
-              placeholder="-----BEGIN CERTIFICATE-----">${escapeHtml(data.config.certumChainPem)}</textarea>
-            <span class="small muted">${escapeHtml(t("settings.chainPemHint"))}</span>
-          </label>
+          ${settingField(t, {
+            name: "certumApiBase",
+            label: t("settings.certumApiBase"),
+            hint: t("settings.certumApiBaseHint"),
+            control: (id) => `<input id="${id}" type="url" name="certumApiBase" value="${escapeHtml(config.certumApiBase)}"
+              placeholder="https://cloudsign.webnotarius.pl">`,
+          })}
+          ${settingField(t, {
+            name: "tsaUpstream",
+            label: t("settings.tsaUpstream"),
+            hint: t("settings.tsaUpstreamHint"),
+            control: (id) => `<input id="${id}" type="url" name="tsaUpstream" value="${escapeHtml(config.tsaUpstream)}"
+              placeholder="http://time.certum.pl/">`,
+          })}
+          ${settingField(t, {
+            name: "certumChainPem",
+            label: t("settings.chainPem"),
+            hint: t("settings.chainPemHint"),
+            wide: true,
+            control: (id) => `<textarea id="${id}" name="certumChainPem" rows="4" spellcheck="false"
+              placeholder="-----BEGIN CERTIFICATE-----">${escapeHtml(config.certumChainPem)}</textarea>`,
+          })}
         </div>
-        <div class="checks" style="margin-top:6px">
-          <label><input type="checkbox" name="logSignatures" value="1" ${
-            data.config.logSignatures ? "checked" : ""
-          }> ${escapeHtml(t("settings.logSignatures"))}</label>
+        <div style="margin-top:12px">
+          ${toggle(t, "logSignatures", t("settings.logSignatures"), t("settings.logSignaturesHint"), config.logSignatures)}
         </div>
-        <p class="small muted" style="margin:6px 0 0">${escapeHtml(t("settings.logSignaturesHint"))}</p>
         ${
           settings.updatedAt
             ? `<p class="small muted" style="margin:8px 0 0">${escapeHtml(t("settings.updatedAt"))}：${fmtTime(
@@ -1203,54 +1245,49 @@ export function adminSettingsPage(data: SettingsPageData): string {
         }
       </div>
       <div class="card" style="margin-bottom:16px">
-        <h2>${escapeHtml(t("settings.scan"))} ${
-          data.hasScanApiKey ? pill(t("settings.scanReady"), "ok") : pill(t("settings.scanOff"), "warn")
-        }</h2>
-        <p class="small muted" style="margin:0 0 12px">${escapeHtml(t("settings.scanHint"))}</p>
+        <h2 class="h2row">${escapeHtml(t("settings.scan"))} ${scanPill} ${hintTip(t, scanTip)}</h2>
         <div class="form-grid">
-          <label class="field">${escapeHtml(t("settings.scanProvider"))}
-            <select name="scanProvider">
-              <option value="virustotal" ${
-                data.config.scanProvider === "metadefender" ? "" : "selected"
-              }>VirusTotal</option>
-              <option value="metadefender" ${
-                data.config.scanProvider === "metadefender" ? "selected" : ""
-              }>MetaDefender Cloud</option>
-            </select>
-            <span class="small muted">${escapeHtml(t("settings.scanProviderHint"))}</span>
-          </label>
-          <label class="field">${escapeHtml(t("settings.scanApiKey"))}
-            <input type="password" name="scanApiKey" autocomplete="new-password" spellcheck="false"
-              placeholder="${escapeHtml(data.hasScanApiKey ? t("settings.scanApiKeySet") : "vt_… / md_…")}">
-            <span class="small muted">${escapeHtml(t("settings.scanApiKeyHint"))}</span>
-          </label>
-          <label class="field">${escapeHtml(t("settings.scanBaseUrl"))}
-            <input type="url" name="scanBaseUrl" value="${escapeHtml(data.config.scanBaseUrl)}"
-              placeholder="https://www.virustotal.com/api/v3">
-            <span class="small muted">${escapeHtml(t("settings.scanBaseUrlHint"))}</span>
-          </label>
-          <label class="field">${escapeHtml(t("settings.scanMaxUploadMb"))}
-            <input type="number" name="scanMaxUploadMb" min="1" max="650" step="1"
-              value="${data.config.scanMaxUploadMb}">
-            <span class="small muted">${escapeHtml(t("settings.scanMaxUploadMbHint"))}</span>
-          </label>
-          <label class="field">${escapeHtml(t("settings.scanCacheMinutes"))}
-            <input type="number" name="scanCacheMinutes" min="1" max="10080" step="1"
-              value="${data.config.scanCacheMinutes}">
-            <span class="small muted">${escapeHtml(t("settings.scanCacheMinutesHint"))}</span>
-          </label>
-          ${toggle(
-            "scanDirectUpload",
-            t("settings.scanDirectUpload"),
-            t("settings.scanDirectUploadHint"),
-            data.config.scanDirectUpload,
-          )}
-          ${toggle(
-            "strictSigning",
-            t("settings.strictSigning"),
-            t("settings.strictSigningHint"),
-            data.config.strictSigning,
-          )}
+          ${settingField(t, {
+            name: "scanProvider",
+            label: t("settings.scanProvider"),
+            hint: t("settings.scanProviderHint"),
+            control: (id) => `<select id="${id}" name="scanProvider">
+              <option value="virustotal" ${config.scanProvider === "metadefender" ? "" : "selected"}>VirusTotal</option>
+              <option value="metadefender" ${config.scanProvider === "metadefender" ? "selected" : ""}>MetaDefender Cloud</option>
+            </select>`,
+          })}
+          ${settingField(t, {
+            name: "scanApiKey",
+            label: t("settings.scanApiKey"),
+            hint: t("settings.scanApiKeyHint"),
+            control: (id) => `<input id="${id}" type="password" name="scanApiKey" autocomplete="new-password" spellcheck="false"
+              placeholder="${escapeHtml(data.hasScanApiKey ? t("settings.scanApiKeySet") : "vt_… / md_…")}">`,
+          })}
+          ${settingField(t, {
+            name: "scanBaseUrl",
+            label: t("settings.scanBaseUrl"),
+            hint: t("settings.scanBaseUrlHint"),
+            control: (id) => `<input id="${id}" type="url" name="scanBaseUrl" value="${escapeHtml(config.scanBaseUrl)}"
+              placeholder="https://www.virustotal.com/api/v3">`,
+          })}
+          ${settingField(t, {
+            name: "scanMaxUploadMb",
+            label: t("settings.scanMaxUploadMb"),
+            hint: t("settings.scanMaxUploadMbHint"),
+            control: (id) => `<input id="${id}" type="number" name="scanMaxUploadMb" min="1" max="650" step="1"
+              value="${config.scanMaxUploadMb}">`,
+          })}
+          ${settingField(t, {
+            name: "scanCacheMinutes",
+            label: t("settings.scanCacheMinutes"),
+            hint: t("settings.scanCacheMinutesHint"),
+            control: (id) => `<input id="${id}" type="number" name="scanCacheMinutes" min="1" max="10080" step="1"
+              value="${config.scanCacheMinutes}">`,
+          })}
+        </div>
+        <div style="margin-top:14px">
+          ${toggle(t, "scanDirectUpload", t("settings.scanDirectUpload"), t("settings.scanDirectUploadHint"), config.scanDirectUpload)}
+          ${toggle(t, "strictSigning", t("settings.strictSigning"), t("settings.strictSigningHint"), config.strictSigning)}
         </div>
         ${
           data.hasScanApiKey
@@ -1261,7 +1298,6 @@ export function adminSettingsPage(data: SettingsPageData): string {
               </div>`
             : ""
         }
-        <p class="small muted" style="margin:10px 0 0">${escapeHtml(t("settings.scanTerms"))}</p>
       </div>
       <div class="row row--end">
         <button class="btn btn--primary" type="submit">${escapeHtml(t("settings.save"))}</button>

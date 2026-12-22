@@ -807,6 +807,7 @@ secure.post("/settings", async (c) => {
 
   const on = (name: string) => one(form, name) === "1";
   const fail = (message: string) => backWith(c, "/admin/settings", "error", message);
+  const current = await readConfig(c.env);
 
   const publicBaseUrl = one(form, "publicBaseUrl");
   const certumApiBase = one(form, "certumApiBase");
@@ -823,6 +824,14 @@ secure.post("/settings", async (c) => {
   }
   const certumChainPem = one(form, "certumChainPem");
   if (certumChainPem && !certumChainPem.includes("BEGIN CERTIFICATE")) return fail(tr(c)("settings.badPem"));
+
+  // 新版设置页带 scanModeForm 标记：勾选框未提交即为关闭；旧页面不含这两个字段时保留原值
+  const hasScanModeForm = one(form, "scanModeForm") === "1";
+  const hasLegacyScanFields = form["scanDirectUpload"] !== undefined || form["strictSigning"] !== undefined;
+  const useScanModeFields = hasScanModeForm || hasLegacyScanFields;
+  const scanDirectUpload = useScanModeFields ? on("scanDirectUpload") : current.scanDirectUpload;
+  const strictSigning = useScanModeFields ? on("strictSigning") : current.strictSigning;
+  if (scanDirectUpload && strictSigning) return fail(tr(c)("settings.exclusive"));
 
   // 验证码：新表单是「勾选框 + 类型单选」；captchaMode 只为兼容还开着旧设置页的浏览器
   const legacyMode = one(form, "captchaMode");
@@ -848,8 +857,7 @@ secure.post("/settings", async (c) => {
     ...(scanProvider ? { scanProvider } : {}),
     ...(scanMaxRaw ? { scanMaxUploadMb: Number(scanMaxRaw) } : {}),
     ...(scanCacheRaw ? { scanCacheMinutes: Number(scanCacheRaw) } : {}),
-    ...(form["scanDirectUpload"] !== undefined ? { scanDirectUpload: on("scanDirectUpload") } : {}),
-    ...(form["strictSigning"] !== undefined ? { strictSigning: on("strictSigning") } : {}),
+    ...(hasScanModeForm ? { scanDirectUpload, strictSigning } : {}),
     resendFrom: one(form, "resendFrom"),
     turnstileSiteKey: one(form, "turnstileSiteKey"),
     certumChainPem,

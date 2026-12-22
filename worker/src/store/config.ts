@@ -69,6 +69,7 @@ export const DEFAULT_SCAN_MAX_UPLOAD_MB = 100;
 /** KV 里的值优先，缺失时用默认值 */
 export async function readConfig(env: Env): Promise<RuntimeConfig> {
   const stored = (await env.CERTUM_KV.get<StoredConfig>(CONFIG_KEY, "json")) ?? {};
+  const strictSigning = stored.strictSigning === true;
   return {
     publicBaseUrl: text(stored.publicBaseUrl).replace(/\/+$/, ""),
     certumApiBase: (text(stored.certumApiBase) || DEFAULT_API_BASE).replace(/\/+$/, ""),
@@ -83,8 +84,9 @@ export async function readConfig(env: Env): Promise<RuntimeConfig> {
     scanBaseUrl: text(stored.scanBaseUrl).replace(/\/+$/, ""),
     scanMaxUploadMb: clampInt(stored.scanMaxUploadMb, DEFAULT_SCAN_MAX_UPLOAD_MB, 1, 650),
     scanCacheMinutes: clampInt(stored.scanCacheMinutes, 1440, 1, 10080),
-    scanDirectUpload: stored.scanDirectUpload === true,
-    strictSigning: stored.strictSigning === true,
+    // 与严格签名模式互斥：严格模式下必须由 Worker 接收完整文件，直传一律视为关闭
+    scanDirectUpload: !strictSigning && stored.scanDirectUpload === true,
+    strictSigning,
     logSignatures: typeof stored.logSignatures === "boolean" ? stored.logSignatures : true,
     updatedAt: stored.updatedAt,
   };
@@ -112,6 +114,8 @@ export async function writeConfig(env: Env, patch: Partial<Omit<RuntimeConfig, "
   next.scanProvider = normalizeProvider(next.scanProvider);
   if (next.scanMaxUploadMb !== undefined) next.scanMaxUploadMb = clampInt(next.scanMaxUploadMb, DEFAULT_SCAN_MAX_UPLOAD_MB, 1, 650);
   if (next.scanCacheMinutes !== undefined) next.scanCacheMinutes = clampInt(next.scanCacheMinutes, 1440, 1, 10080);
+  // 严格签名模式与客户端直传互斥：严格模式优先，不能同时保留两个开关
+  if (next.strictSigning === true && next.scanDirectUpload === true) next.scanDirectUpload = false;
   await env.CERTUM_KV.put(CONFIG_KEY, JSON.stringify(next));
   return readConfig(env);
 }

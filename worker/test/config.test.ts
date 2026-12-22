@@ -60,6 +60,20 @@ test("客户端直传开关默认关闭，开启后可读回", async () => {
   assert.equal((await readConfig(env)).scanDirectUpload, false);
 });
 
+test("严格签名模式与客户端直传互斥", async () => {
+  const { env } = makeEnv();
+  await writeConfig(env, { scanDirectUpload: true });
+  const strict = await writeConfig(env, { strictSigning: true });
+  assert.equal(strict.strictSigning, true);
+  assert.equal(strict.scanDirectUpload, false);
+  const direct = await writeConfig(env, { strictSigning: false, scanDirectUpload: true });
+  assert.equal(direct.scanDirectUpload, true);
+  assert.equal(direct.strictSigning, false);
+  const both = await writeConfig(env, { strictSigning: true, scanDirectUpload: true });
+  assert.equal(both.strictSigning, true);
+  assert.equal(both.scanDirectUpload, false);
+});
+
 test("保存后读回 KV 配置并去掉尾部斜杠", async () => {
   const { env } = makeEnv();
   await writeConfig(env, {

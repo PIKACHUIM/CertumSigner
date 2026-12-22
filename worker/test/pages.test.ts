@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ApiKeyRecord, CredentialRecord, StatsBucket, UserRecord } from "../src/types.ts";
-import { adminKeysPage, adminUserPage } from "../src/ui/admin-pages.ts";
+import { adminKeysPage, adminSettingsPage, adminUserPage } from "../src/ui/admin-pages.ts";
+import { DEFAULT_SETTINGS } from "../src/store/settings.ts";
+import type { RuntimeConfig } from "../src/store/config.ts";
 import { userDashboardPage } from "../src/ui/user-pages.ts";
 import { translator } from "../src/ui/i18n.ts";
 import type { Prefs } from "../src/ui/prefs.ts";
@@ -165,4 +167,54 @@ test("用户门户展示账号总配额，且不再暴露 Key 级额度输入", 
   });
   assert.ok(html.includes("总配额: 8/50"), "门户要能看到总配额进度");
   assert.ok(!html.includes('name="dailyQuota"'), "用户不能自己设置 Key 级额度");
+});
+
+const baseConfig: RuntimeConfig = {
+  publicBaseUrl: "",
+  certumApiBase: "https://cloudsign.webnotarius.pl",
+  certumChainPem: "",
+  resendApiKey: "",
+  resendFrom: "",
+  turnstileSiteKey: "",
+  turnstileSecretKey: "",
+  tsaUpstream: "http://time.certum.pl/",
+  scanProvider: "virustotal",
+  scanApiKey: "",
+  scanBaseUrl: "",
+  scanMaxUploadMb: 100,
+  scanCacheMinutes: 1440,
+  scanDirectUpload: false,
+  strictSigning: false,
+  logSignatures: true,
+};
+
+test("系统设置页把说明文字收进信息图标气泡", () => {
+  const html = adminSettingsPage({
+    csrf,
+    prefs,
+    t,
+    self: "/admin/settings",
+    settings: DEFAULT_SETTINGS,
+    config: { ...baseConfig, strictSigning: true },
+    hasResendApiKey: false,
+    hasTurnstileSecret: false,
+    hasScanApiKey: false,
+    mailReady: false,
+  });
+  assert.ok(html.includes('name="scanModeForm" value="1"'), "表单要带开关分组标记，未勾选才能表示关闭");
+  assert.ok(html.includes('class="tip__body"'), "长说明应放进点击展开的气泡");
+  const tipBodies = [...html.matchAll(/<div class="tip__body">([\s\S]*?)<\/div>/g)].map((m) => m[1]);
+  assert.ok(tipBodies.some((body) => body.includes("与严格签名模式互斥")), "直传说明要在气泡里");
+  assert.ok(tipBodies.some((body) => body.includes("与允许客户端直传互斥")), "严格模式说明要在气泡里");
+  const outsideTips = html.replace(/<details class="tip">[\s\S]*?<\/details>/g, "");
+  assert.ok(!outsideTips.includes(t("settings.scanDirectUploadHint")), "说明文字不应再铺在页面上");
+  assert.ok(!outsideTips.includes(t("settings.strictSigningHint")), "说明文字不应再铺在页面上");
+  assert.ok(
+    /<input type="checkbox" name="strictSigning" value="1" checked>/.test(html),
+    "严格模式开启时勾选 strictSigning",
+  );
+  assert.ok(
+    !/<input type="checkbox" name="scanDirectUpload" value="1" checked>/.test(html),
+    "严格模式下不再勾选客户端直传",
+  );
 });

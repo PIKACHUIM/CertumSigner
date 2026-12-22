@@ -257,6 +257,7 @@ html[data-mode="dark"] .side { border-right-color: var(--line); }
   box-shadow: var(--shadow); padding: 18px 20px; min-width: 0;
 }
 .card h2 { margin: 0 0 14px; font-size: 15px; letter-spacing: -.1px; }
+.card h2.h2row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .card .hint { color: var(--muted); font-size: 12.5px; margin: -8px 0 14px; }
 .stat { position: relative; overflow: hidden; }
 .stat::after {
@@ -313,6 +314,25 @@ html[data-mode="dark"] .side { border-right-color: var(--line); }
 }
 .iconbtn:hover { background: var(--neutral-soft); color: var(--ink); }
 
+/* 点击展开的说明气泡：把长提示收进小图标里 */
+.tip { position: relative; display: inline-flex; vertical-align: middle; font-weight: 500; }
+.tip > summary {
+  list-style: none; cursor: pointer; user-select: none; width: 18px; height: 18px; border-radius: 50%;
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+  display: inline-grid; place-items: center; flex: none; transition: background-color .15s ease, color .15s ease, border-color .15s ease;
+}
+.tip > summary::-webkit-details-marker { display: none; }
+.tip > summary svg { width: 12px; height: 12px; display: block; }
+.tip > summary:hover, .tip[open] > summary { color: var(--brand); border-color: var(--brand); background: var(--brand-soft); }
+.tip__body {
+  position: absolute; left: 0; top: calc(100% + 7px); z-index: 50;
+  width: max-content; max-width: min(320px, calc(100vw - 40px));
+  padding: 10px 12px; border-radius: 11px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--muted); box-shadow: var(--shadow-lg);
+  font-size: 12px; font-weight: 500; line-height: 1.6; white-space: pre-line; text-align: left;
+  animation: pop .12s ease-out;
+}
+
 /* --------------------------------- 表单 --------------------------------- */
 form.inline { display: inline; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
@@ -320,7 +340,12 @@ form.inline { display: inline; }
 .stack { display: grid; gap: 12px; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
 .form-grid .wide { grid-column: 1 / -1; }
-label.field { display: grid; gap: 7px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+label.field, .field { display: grid; gap: 7px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.field__label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 18px; }
+.field__label label { cursor: pointer; }
+.check-row { display: flex; align-items: center; gap: 7px; margin-bottom: 11px; }
+.check-row .checks { min-width: 0; }
+.check-row:last-child { margin-bottom: 0; }
 /* 文本类控件统一外观：所有 input 类型都覆盖，避免 email/url 掉回浏览器原生样式 */
 input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=file]):not([type=range]):not([type=color]),
 select, textarea {
@@ -550,6 +575,8 @@ textarea { min-height: 82px; resize: vertical; font-family: ui-monospace, Menlo,
   .hide-xs { display: none; }
   .modal__card { padding: 16px 14px 14px; border-radius: 16px; }
   .modal { max-width: calc(100vw - 16px); }
+  /* 手机：说明气泡改成底部浮层，避免贴着右侧的图标把气泡顶出屏幕 */
+  .tip__body { position: fixed; left: 12px; right: 12px; top: auto; bottom: 16px; width: auto; max-width: none; z-index: 60; }
 }
 `;
 
@@ -649,6 +676,9 @@ const SCRIPT = `<script>
   const closeAll = (except) => {
     document.querySelectorAll('details.menu[open]').forEach((node) => { if (node !== except) node.open = false; });
   };
+  const closeTips = (except) => {
+    document.querySelectorAll('details.tip[open]').forEach((node) => { if (node !== except) node.open = false; });
+  };
   document.addEventListener('click', (event) => {
     const opener = event.target.closest('[data-open]');
     if (opener) {
@@ -665,7 +695,22 @@ const SCRIPT = `<script>
       return;
     }
     if (event.target.tagName === 'DIALOG') { event.target.close(); return; }
+    const tip = event.target.closest('details.tip');
+    if (tip) {
+      closeAll(null);
+      closeTips(tip);
+    } else {
+      closeTips(null);
+    }
     if (!event.target.closest('details.menu')) closeAll(null);
+  });
+  // 互斥开关：允许客户端直传 与 严格签名模式 只能选中一个
+  document.addEventListener('change', (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || input.type !== 'checkbox' || !input.checked) return;
+    const peer = input.name === 'scanDirectUpload' ? 'strictSigning' : input.name === 'strictSigning' ? 'scanDirectUpload' : '';
+    if (!peer || !input.form) return;
+    input.form.querySelectorAll('input[type=checkbox][name="' + peer + '"]').forEach((node) => { node.checked = false; });
   });
   document.querySelectorAll('dialog').forEach((dialog) => {
     dialog.addEventListener('close', () => { dialog.removeAttribute('open'); });
