@@ -2,6 +2,7 @@
 // 签名流程编排：摘要 → 病毒查杀 → 云端签名 → PKCS#7 → 写入 PE
 #include "api.h"
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -19,6 +20,8 @@ struct SignOptions {
     /** 文件已经带签名时直接跳过（图形界面的签名页默认勾选；命令行默认不跳过） */
     bool skip_signed = false;
     bool self_check = true;
+    /** 为任意文件生成分离式签名 <文件>.p7s，而不是原地嵌入 */
+    bool detached = false;
 
     bool wants(const std::string &algorithm) const;
 };
@@ -45,6 +48,8 @@ public:
     const std::string &certificate_subject() const { return subject_; }
     const std::string &certificate_fingerprint() const { return fingerprint_; }
     const std::string &card_serial() const { return card_serial_; }
+    const std::string &credential_kind() const { return kind_; }
+    const std::string &credential_usage() const { return usage_; }
     const ScanPolicy &scan_policy() const { return scan_policy_; }
 
 private:
@@ -54,21 +59,42 @@ private:
     bool adopt_certificate(const std::string &pem, const std::vector<std::string> &chain,
                            const std::string &serial, std::string &err);
     bool adopt_remote(const RemoteCertificate &remote, std::string &err);
+    bool request_signature(const std::string &format, const std::string &meta_json, const std::string &upload_path,
+                           const std::string &digest_hex, const std::string &file_sha256, ApiClient &api,
+                           std::string &signature_hex, std::string &err);
     void backup_original(const std::string &path);
     std::string fetch_timestamp_token(const std::string &signature);
-    bool sign_pe_file(const std::string &path, const std::string &name,
+    bool sign_pe_file(const std::string &path, const std::string &name, const std::string &format,
                       const std::vector<std::string> &requested_algorithms, const std::string &file_sha256,
                       ApiClient &api, std::string &err);
     bool sign_jar_file(const std::string &path, const std::string &name, const std::string &file_sha256,
                        ApiClient &api, std::string &err);
     bool sign_apk_file(const std::string &path, const std::string &name, const std::string &file_sha256,
                        ApiClient &api, std::string &err);
+    bool sign_pdf_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                       ApiClient &api, std::string &err);
+    bool sign_detached_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                            ApiClient &api, std::string &err);
+    bool sign_ko_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                      ApiClient &api, std::string &err);
+    bool sign_deb_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                       ApiClient &api, std::string &err);
+    bool sign_rpm_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                       ApiClient &api, std::string &err);
+    bool sign_appimage_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                            ApiClient &api, std::string &err);
+    bool sign_openpgp_bytes(const std::string &data, uint8_t sig_type, const std::string &format,
+                            const std::string &upload_path, const std::string &file_sha256, ApiClient &api,
+                            std::string &signature_packet, std::string &err);
 
     std::string certificate_pem_;
     std::vector<std::string> chain_pem_;
     std::string subject_;
     std::string fingerprint_;
     std::string card_serial_;
+    std::string kind_ = "certum";
+    std::string usage_ = "code";
+    OpenPgpIdentity openpgp_;
     ScanPolicy scan_policy_;
 };
 

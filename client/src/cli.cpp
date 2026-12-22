@@ -3,8 +3,11 @@
 #include "api.h"
 #include "digest.h"
 #include "gui.h"
+#include "ko.h"
+#include "pdf.h"
 #include "pe.h"
 #include "pkcs7.h"
+#include "proxy_server.h"
 #include "scan.h"
 #include "settings.h"
 #include "signer.h"
@@ -25,7 +28,7 @@ namespace cs {
 
 namespace {
 
-const char *kVersion = "1.5.0";
+const char *kVersion = "2.0.0";
 
 #if defined(_WIN32)
 std::wstring widen_utf8(const std::string &text) {
@@ -63,15 +66,21 @@ void print_usage() {
         << "  certumsigner scan <文件>            手动上传并等待病毒查杀结果\n"
         << "  certumsigner cert [--save <证书路径>]\n"
         << "  certumsigner hash <文件> [--sha1|--sha256|--sha384|--sha512]\n"
-        << "  certumsigner verify <文件>\n"
+        << "  certumsigner verify <文件> [--sig <分离式签名>]\n"
         << "  certumsigner config [--server URL] [--api-key KEY] [--tsa URL] [--show]\n"
+        << "  certumsigner proxy [--port 8443] [--bind 0.0.0.0] [--cert <SHA-256或序列号>]\n"
+        << "                     [--tls-cert <pem>] [--tls-key <pem>] [--print-key]\n"
         << "  certumsigner --gui\n\n"
         << "签名选项：\n"
-        << "  支持 PE（.exe/.dll/.sys 等）、JAR（.jar）、APK（.apk，v2 + v3）\n"
+        << "  支持 PE（.exe/.dll/.efi/.sys 等）、PDF、JAR（.jar）、APK（.apk，v2 + v3）\n"
+        << "  Office（.docx/.xlsx/.pptx）、内核模块（.ko）、分离式签名（--detached → .p7s）\n"
+        << "  RPM / DEB / AppImage / Flatpak（需要导入 OpenPGP 凭据）\n"
         << "  --server <URL>       Worker 地址（默认取配置，例如 https://sign.example.com）\n"
         << "  --api-key <KEY>      Worker 后台创建的 csk_… Key\n"
         << "  --sha1|--sha256|--sha384|--sha512\n"
         << "                      摘要算法，可叠加使用（默认 sha256）；每种算法各生成一个签名\n"
+        << "  --detached, -p       生成分离式 CMS 签名 <文件>.p7s，不修改原文件\n"
+        << "  --sig <文件>         校验时指定分离式签名文件（默认找 <文件>.p7s / .sig）\n"
         << "  --no-timestamp       不请求 RFC3161 时间戳\n"
         << "  --tsa <URL>          时间戳服务（默认取配置，未配置时用 http://time.certum.pl/）\n"
         << "  --backup             修改前保留 <文件>.orig\n"
@@ -79,6 +88,14 @@ void print_usage() {
         << "  --recursive          目录递归处理\n"
         << "  --yes                目录批量签名时跳过确认\n"
         << "  --quiet              只输出错误\n"
+        << "\n"
+        << "代理签名服务（proxy）：\n"
+        << "  在装有智能卡证书的 Windows PC 上启动 HTTPS 服务，供 Worker 远程调用实体智能卡签名\n"
+        << "  --port <端口>        监听端口（默认 8443）\n"
+        << "  --bind <地址>        监听地址（默认 0.0.0.0）\n"
+        << "  --cert <值>          智能卡证书 SHA-256 或序列号；仅一张可用证书时可省略\n"
+        << "  --tls-cert/--tls-key 使用已有 TLS 证书/私钥（默认自动在配置目录生成自签证书）\n"
+        << "  --print-key          只显示本机 X25519 公钥（后台“API 公钥”填写）后退出\n"
         << "\n"
         << "配置文件：" << config_file() << "\n"
         << "环境变量：CERTUM_SIGNER_SERVER / CERTUM_SIGNER_API_KEY / CERTUM_SIGNER_TSA（覆盖配置文件）\n";
@@ -91,7 +108,9 @@ struct ParsedArgs {
     std::string api_key;
     std::string tsa_url;
     std::string save_path;
+    std::string sig_path;
     std::vector<std::string> algorithms;
+    bool detached = false;
     bool no_timestamp = false;
     bool backup = false;
     bool skip_signed = false;
@@ -101,6 +120,12 @@ struct ParsedArgs {
     bool show = false;
     bool gui = false;
     bool help = false;
+    int port = 8443;
+    std::string bind;
+    std::string cert_filter;
+    std::string tls_cert;
+    std::string tls_key;
+    bool print_key = false;
 };
 
 bool parse_args(int argc, char **argv, ParsedArgs &out, std::string &err) {
@@ -155,6 +180,10 @@ bool parse_args(int argc, char **argv, ParsedArgs &out, std::string &err) {
             out.tsa_url = value;
         } else if (take_value("--save", value)) {
             out.save_path = value;
+        } else if (take_value("--sig", value)) {
+            out.sig_path = value;
+        } else if (arg == "--detached" || arg == "-p") {
+            out.detached = true;
         } else if (arg == "--sha1") {
             out.algorithms.push_back("sha1");
         } else if (arg == "--sha256") {
@@ -188,6 +217,24 @@ bool parse_args(int argc, char **argv, ParsedArgs &out, std::string &err) {
             out.quiet = true;
         } else if (arg == "--show") {
             out.show = true;
+        } else if (take_value("--port", value)) {
+            char *tail = nullptr;
+            const long port = std::strtol(value.c_str(), &tail, 10);
+            if (!tail || *tail != '\0' || port < 1 || port > 65535) {
+                err = "--port 必须是 1-65535 之间的端口号";
+                return false;
+            }
+            out.port = static_cast<int>(port);
+        } else if (take_value("--bind", value)) {
+            out.bind = value;
+        } else if (take_value("--cert", value)) {
+            out.cert_filter = value;
+        } else if (take_value("--tls-cert", value)) {
+            out.tls_cert = value;
+        } else if (take_value("--tls-key", value)) {
+            out.tls_key = value;
+        } else if (arg == "--print-key") {
+            out.print_key = true;
         } else if (arg == "--gui") {
             out.gui = true;
         } else if (arg == "--help" || arg == "-h") {
@@ -201,7 +248,7 @@ bool parse_args(int argc, char **argv, ParsedArgs &out, std::string &err) {
     }
 
     if (out.command.empty() && !out.gui && !out.help) {
-        err = "缺少子命令（sign / scan / cert / hash / verify / config）";
+        err = "缺少子命令（sign / scan / cert / hash / verify / config / proxy）";
         return false;
     }
     return true;
@@ -209,7 +256,9 @@ bool parse_args(int argc, char **argv, ParsedArgs &out, std::string &err) {
 
 bool is_signable_extension(const std::string &path) {
     const std::string lower = to_lower(path);
-    const char *extensions[] = {".exe", ".dll", ".sys", ".ocx", ".cpl", ".efi", ".scr", ".node", ".jar", ".apk"};
+    const char *extensions[] = {".exe", ".dll", ".sys", ".ocx", ".cpl", ".efi", ".scr", ".node",
+                                ".jar", ".apk", ".pdf", ".ko", ".docx", ".xlsx", ".pptx",
+                                ".rpm", ".deb", ".appimage", ".flatpak"};
     for (const char *ext : extensions) {
         if (ends_with(lower, ext)) return true;
     }
@@ -252,6 +301,29 @@ int run_config(const ParsedArgs &args) {
     return 0;
 }
 
+int run_proxy(const ParsedArgs &args) {
+    if (args.print_key) {
+        ProxyIdentity identity;
+        std::string err;
+        if (!proxy_load_or_create_identity(identity, err)) {
+            std::cerr << err << "\n";
+            return 1;
+        }
+        std::cout << "X25519 公钥: " << identity.public_key_base64url << "\n";
+        return 0;
+    }
+    ProxyServerOptions options;
+    if (!args.bind.empty()) options.bind = args.bind;
+    options.port = args.port;
+    options.cert_filter = args.cert_filter;
+    options.tls_cert_path = args.tls_cert;
+    options.tls_key_path = args.tls_key;
+    std::string err;
+    const int rc = run_proxy_server(options, err);
+    if (!err.empty()) std::cerr << err << "\n";
+    return rc;
+}
+
 int run_cert(const ParsedArgs &args) {
     Settings settings;
     std::string err;
@@ -271,6 +343,21 @@ int run_cert(const ParsedArgs &args) {
     if (!api.fetch_certificate(remote, err)) {
         std::cerr << err << "\n";
         return 1;
+    }
+
+    if (remote.kind == "openpgp") {
+        std::cout << "类型      : OpenPGP\n"
+                  << "Key ID    : " << remote.openpgp.key_id << "\n"
+                  << "指纹      : " << remote.openpgp.fingerprint << "\n\n"
+                  << remote.openpgp.public_key;
+        if (!args.save_path.empty()) {
+            if (!write_file(args.save_path, remote.openpgp.public_key, err)) {
+                std::cerr << "保存公钥失败：" << err << "\n";
+                return 1;
+            }
+            std::cout << "\n已保存到 " << args.save_path << "\n";
+        }
+        return 0;
     }
 
     CertificateBlob blob;
@@ -377,7 +464,7 @@ int run_scan(const ParsedArgs &args) {
 
 int run_verify(const ParsedArgs &args) {
     if (args.positionals.empty()) {
-        std::cerr << "用法：certumsigner verify <文件>\n";
+        std::cerr << "用法：certumsigner verify <文件> [--sig <分离式签名>]\n";
         return 1;
     }
     const std::string &path = args.positionals[0];
@@ -385,6 +472,81 @@ int run_verify(const ParsedArgs &args) {
         std::cerr << "文件不存在：" << path << "\n";
         return 1;
     }
+    const std::string lower = to_lower(path);
+
+    if (ends_with(lower, ".pdf")) {
+        std::string data;
+        std::string err;
+        if (!read_file(path, data, err)) {
+            std::cerr << err << "\n";
+            return 1;
+        }
+        std::string summary;
+        if (!pdf::verify_last_signature(data, summary, err)) {
+            std::cerr << "校验未通过：" << err << "\n";
+            return 1;
+        }
+        std::cout << "签名有效" << (summary.empty() ? "" : "（" + summary + "）") << "\n";
+        return 0;
+    }
+
+    if (ends_with(lower, ".ko")) {
+        std::string data;
+        std::string err;
+        if (!read_file(path, data, err)) {
+            std::cerr << err << "\n";
+            return 1;
+        }
+        std::string content;
+        std::string signature;
+        if (!ko::split_signed(data, content, signature, err)) {
+            std::cerr << "校验未通过：" << err << "\n";
+            return 1;
+        }
+        std::cout << "签名结构有效（内核模块 PKCS#7 签名 " << signature.size()
+                  << " 字节；实际信任校验由内核按信任密钥环完成，可用 modinfo -F signer / insmod 验证）\n";
+        return 0;
+    }
+
+    const bool is_sig_file = ends_with(lower, ".p7s") || ends_with(lower, ".sig");
+    if (is_sig_file || !args.sig_path.empty() || file_exists(path + ".p7s") || file_exists(path + ".sig")) {
+        std::string sig_path = args.sig_path;
+        std::string target = path;
+        if (sig_path.empty()) {
+            if (is_sig_file) {
+                sig_path = path;
+                target = path.substr(0, path.size() - (ends_with(lower, ".p7s") ? 4 : 4));
+            } else if (file_exists(path + ".p7s")) {
+                sig_path = path + ".p7s";
+            } else {
+                sig_path = path + ".sig";
+            }
+        }
+        std::string sig;
+        std::string content;
+        std::string err;
+        if (!read_file(sig_path, sig, err)) {
+            std::cerr << err << "\n";
+            return 1;
+        }
+        if (!read_file(target, content, err)) {
+            std::cerr << "找不到被签名的原始文件：" << target << "\n";
+            return 1;
+        }
+        if (sig.find("-----BEGIN PGP SIGNATURE-----") != std::string::npos) {
+            std::cerr << "暂不支持在客户端直接校验 OpenPGP 签名，请使用 gpg --verify " << sig_path << " " << target
+                      << "\n";
+            return 2;
+        }
+        std::string summary;
+        if (!verify_cms_detached(sig, content, "sha256", summary, err)) {
+            std::cerr << "校验未通过：" << err << "\n";
+            return 1;
+        }
+        std::cout << "签名有效" << (summary.empty() ? "" : "（" + summary + "）") << "\n";
+        return 0;
+    }
+
 #if defined(_WIN32)
     std::wstring wide = widen_utf8(path);
     WINTRUST_FILE_INFO file_info{};
@@ -471,6 +633,7 @@ int run_sign(const ParsedArgs &args) {
     signer.options.timestamp = !args.no_timestamp;
     signer.options.backup = args.backup;
     signer.options.skip_signed = args.skip_signed;
+    signer.options.detached = args.detached;
     // 优先级：命令行 --tsa > 配置文件 tsa_url > 内置时间戳服务（默认 DigiCert）
     signer.options.tsa_url = args.tsa_url.empty() ? effective_tsa(settings) : args.tsa_url;
     signer.log = [&args](const std::string &message) {
@@ -540,6 +703,7 @@ int cli_main(int argc, char **argv) {
         return 0;
     }
     if (args.command == "config") return run_config(args);
+    if (args.command == "proxy") return run_proxy(args);
     if (args.command == "cert") return run_cert(args);
     if (args.command == "hash") return run_hash(args);
     if (args.command == "scan") return run_scan(args);

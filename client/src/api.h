@@ -5,11 +5,24 @@
 
 namespace cs {
 
+struct OpenPgpIdentity {
+    std::string public_key;
+    std::string public_key_packet;  // base64，指纹/签名包用
+    std::string key_id;
+    std::string fingerprint;
+};
+
 struct RemoteCertificate {
     std::string pem;
     std::vector<std::string> chain;
     std::string serial;
     std::string fingerprint256;
+    /** certum | x509 | openpgp | proxy；旧版 Worker 不返回时按 certum */
+    std::string kind = "certum";
+    /** code | document | digest | kernel | kernel_cross */
+    std::string usage = "code";
+    bool has_openpgp = false;
+    OpenPgpIdentity openpgp;
 };
 
 /** 服务端按证书配置的病毒查杀策略 */
@@ -50,7 +63,8 @@ public:
     bool fetch_certificate(RemoteCertificate &out, std::string &err);
     bool sign_digest(const std::string &digest_hex, const std::string &algorithm,
                      std::string &signature_hex, RemoteCertificate &certificate, std::string &err,
-                     const std::string &file_sha256 = std::string());
+                     const std::string &file_sha256 = std::string(),
+                     const std::string &format = std::string());
 
     /**
      * 严格模式签名：multipart 上传原始待签文件与 meta JSON 到 /v1/sign/file。

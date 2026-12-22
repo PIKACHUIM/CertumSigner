@@ -5,6 +5,7 @@
 #include "util.h"
 
 #include <openssl/bio.h>
+#include <openssl/cms.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <openssl/x509.h>
@@ -43,6 +44,25 @@ const EVP_MD *md_for(const std::string &algorithm) {
     if (name == "sha384") return EVP_sha384();
     if (name == "sha512") return EVP_sha512();
     return nullptr;
+}
+
+/** 接受 DER 或 PEM（OpenSSL 3.5 不再提供 PEM_read_bio_CMS，这里自己剥掉 armor） */
+std::string decode_cms_input(const std::string &input) {
+    const size_t begin = input.find("-----BEGIN");
+    if (begin == std::string::npos) return input;
+    const size_t head_end = input.find('\n', begin);
+    if (head_end == std::string::npos) return {};
+    const size_t end = input.find("-----END", head_end);
+    if (end == std::string::npos) return {};
+    std::string body;
+    for (size_t i = head_end + 1; i < end; i++) {
+        const char c = input[i];
+        if (c == '\r' || c == '\n' || c == ' ' || c == '\t') continue;
+        body.push_back(c);
+    }
+    std::vector<uint8_t> bytes = base64_decode(body);
+    if (bytes.empty()) return {};
+    return std::string(reinterpret_cast<const char *>(bytes.data()), bytes.size());
 }
 
 } // namespace
@@ -240,9 +260,13 @@ std::string build_pkcs7(const Pkcs7Request &request, std::string &err) {
 std::string build_data_signed_attributes(const std::string &content, const std::string &algorithm) {
     const std::string content_digest = hash_bytes(content, algorithm);
     if (content_digest.empty()) return {};
+    return build_data_signed_attributes_from_digest(content_digest, algorithm);
+}
 
+std::string build_data_signed_attributes_from_digest(const std::string &digest, const std::string &algorithm) {
+    if (digest.empty() || digest.size() != digest::byte_length(algorithm)) return {};
     std::string content_type = attribute(kContentTypeOid, der::oid(kDataOid));
-    std::string message_digest = attribute(kMessageDigestOid, der::octet_string(content_digest));
+    std::string message_digest = attribute(kMessageDigestOid, der::octet_string(digest));
 
     // SET OF 必须按 DER 字节序排序（与 Worker 端 buildJarSignedAttrsDigest 一致）
     if (content_type > message_digest) std::swap(content_type, message_digest);
@@ -268,14 +292,17 @@ std::string build_cms_pkcs7(const CmsRequest &request, std::string &err) {
         err = "不支持的摘要算法：" + request.algorithm;
         return {};
     }
-    if (request.signed_attrs.empty()) {
+    if (!request.omit_signed_attrs && request.signed_attrs.empty()) {
         err = "缺少 authenticatedAttributes";
         return {};
     }
 
-    std::string attrs_implicit = request.signed_attrs;
-    // SignerInfo 里的 authenticatedAttributes 是 [0] IMPLICIT，内容与 SET 完全一致
-    attrs_implicit[0] = static_cast<char>(0xA0);
+    std::string attrs_implicit;
+    if (!request.omit_signed_attrs) {
+        attrs_implicit = request.signed_attrs;
+        // SignerInfo 里的 authenticatedAttributes 是 [0] IMPLICIT，内容与 SET 完全一致
+        attrs_implicit[0] = static_cast<char>(0xA0);
+    }
 
     std::string unsigned_attrs;
     if (!request.timestamp_token.empty()) {
@@ -288,15 +315,23 @@ std::string build_cms_pkcs7(const CmsRequest &request, std::string &err) {
         der::integer(1) + issuer_and_serial + der::algorithm_identifier(digest_oid) + attrs_implicit +
         der::algorithm_identifier(kRsaEncryptionOid) + der::octet_string(request.signature) + unsigned_attrs);
 
-    std::string certificates = request.certificate.der;
-    for (const auto &chain : request.chain_der) {
-        if (!chain.empty() && chain != request.certificate.der) certificates += chain;
+    std::string certificate_set;
+    if (request.include_certs) {
+        std::string certificates = request.certificate.der;
+        for (const auto &chain : request.chain_der) {
+            if (!chain.empty() && chain != request.certificate.der) certificates += chain;
+        }
+        certificate_set = der::context(0, certificates);
     }
-    std::string certificate_set = der::context(0, certificates);
 
-    // 通用 CMS：eContentType 是 id-data，eContent 是 OCTET STRING 包装的 .SF 内容
-    std::string encapsulated =
-        der::sequence(der::oid(kDataOid) + der::context(0, der::octet_string(request.content)));
+    std::string encapsulated;
+    if (request.detached) {
+        encapsulated = der::sequence(der::oid(kDataOid));
+    } else {
+        // 通用 CMS：eContentType 是 id-data，eContent 是 OCTET STRING 包装的 .SF 内容
+        encapsulated =
+            der::sequence(der::oid(kDataOid) + der::context(0, der::octet_string(request.content)));
+    }
 
     std::string signed_data = der::sequence(
         der::integer(1) + der::set(der::algorithm_identifier(digest_oid)) + encapsulated + certificate_set +
@@ -308,6 +343,63 @@ std::string build_cms_pkcs7(const CmsRequest &request, std::string &err) {
         return {};
     }
     return content_info;
+}
+
+bool verify_cms_detached(const std::string &p7s, const std::string &content, const std::string &algorithm,
+                         std::string &summary, std::string &err) {
+    err.clear();
+    summary.clear();
+    if (p7s.empty()) {
+        err = "签名数据为空";
+        return false;
+    }
+    const std::string raw = decode_cms_input(p7s);
+    if (raw.empty()) {
+        err = "无法解析 CMS/PKCS#7 签名";
+        return false;
+    }
+    const unsigned char *cursor = reinterpret_cast<const unsigned char *>(raw.data());
+    CMS_ContentInfo *cms = d2i_CMS_ContentInfo(nullptr, &cursor, static_cast<long>(raw.size()));
+    if (!cms) {
+        err = "无法解析 CMS/PKCS#7 签名";
+        return false;
+    }
+    const EVP_MD *md = md_for(algorithm);
+    if (!md) {
+        CMS_ContentInfo_free(cms);
+        err = "不支持的摘要算法：" + algorithm;
+        return false;
+    }
+    BIO *data = BIO_new_mem_buf(content.data(), static_cast<int>(content.size()));
+    if (!data) {
+        CMS_ContentInfo_free(cms);
+        err = "无法读取被签内容";
+        return false;
+    }
+    STACK_OF(X509) *signers = nullptr;
+    unsigned int flags = CMS_BINARY | CMS_NO_SIGNER_CERT_VERIFY;
+    int ok = CMS_verify(cms, nullptr, nullptr, data, nullptr, flags);
+    BIO_free(data);
+    if (ok != 1) {
+        CMS_ContentInfo_free(cms);
+        err = "CMS 签名校验失败（摘要或签名不匹配）";
+        return false;
+    }
+    signers = CMS_get0_signers(cms);
+    if (signers && sk_X509_num(signers) > 0) {
+        X509 *cert = sk_X509_value(signers, 0);
+        BIO *out = BIO_new(BIO_s_mem());
+        if (out) {
+            X509_NAME_print_ex(out, X509_get_subject_name(cert), 0, XN_FLAG_ONELINE);
+            char *text_data = nullptr;
+            long length = BIO_get_mem_data(out, &text_data);
+            if (text_data && length > 0) summary = "签名者：" + std::string(text_data, static_cast<size_t>(length));
+            BIO_free(out);
+        }
+        sk_X509_free(signers);
+    }
+    CMS_ContentInfo_free(cms);
+    return true;
 }
 
 std::string certificate_spki_der(const std::string &cert_der, std::string &err) {

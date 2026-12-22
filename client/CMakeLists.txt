@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(CertumSigner
-    VERSION 1.5.0
+    VERSION 2.0.0
     DESCRIPTION "Cloud code signing client for Certum SimplySign via Cloudflare Workers"
     HOMEPAGE_URL "https://github.com/PIKACHUIM/CertumSigner"
     LANGUAGES CXX
@@ -27,6 +27,11 @@ add_executable(certumsigner
     src/pe.cpp
     src/spc.cpp
     src/pkcs7.cpp
+    src/pdf.cpp
+    src/ko.cpp
+    src/openpgp.cpp
+    src/linuxpkg.cpp
+    src/proxy_server.cpp
     src/tsa.cpp
     src/zipfmt.cpp
     src/jar.cpp
@@ -39,11 +44,11 @@ add_executable(certumsigner
 )
 
 target_include_directories(certumsigner PRIVATE src)
-target_link_libraries(certumsigner PRIVATE OpenSSL::Crypto ZLIB::ZLIB Threads::Threads)
+target_link_libraries(certumsigner PRIVATE OpenSSL::Crypto OpenSSL::SSL ZLIB::ZLIB Threads::Threads)
 
 if(WIN32)
     target_sources(certumsigner PRIVATE src/http_win.cpp src/signature_info.cpp res/app.rc)
-    target_link_libraries(certumsigner PRIVATE winhttp wintrust crypt32)
+    target_link_libraries(certumsigner PRIVATE winhttp wintrust crypt32 advapi32 ncrypt ws2_32)
     target_compile_definitions(certumsigner PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
     if(CS_BUILD_GUI)
         target_sources(certumsigner PRIVATE src/gui_win.cpp)

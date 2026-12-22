@@ -53,6 +53,32 @@ void read_verdict(const Json &node, ScanVerdict &out) {
     out.permalink = node.get_string("permalink");
 }
 
+void read_identity(const Json &root, RemoteCertificate &out) {
+    const std::string kind = root.get_string("kind");
+    if (!kind.empty()) out.kind = kind;
+    const std::string usage = root.get_string("usage");
+    if (!usage.empty()) out.usage = usage;
+    const Json *pgp = root.find("openpgp");
+    if (pgp && pgp->type == Json::Type::Object) {
+        out.openpgp.public_key = pgp->get_string("publicKey");
+        out.openpgp.public_key_packet = pgp->get_string("publicKeyPacket");
+        out.openpgp.key_id = pgp->get_string("keyId");
+        out.openpgp.fingerprint = pgp->get_string("fingerprint");
+        out.has_openpgp = !out.openpgp.fingerprint.empty() || !out.openpgp.key_id.empty();
+    }
+}
+
+void read_certificate_fields(const Json *certificate, RemoteCertificate &out) {
+    if (!certificate || certificate->type != Json::Type::Object) return;
+    const std::string pem = certificate->get_string("pem");
+    if (!pem.empty()) {
+        out.pem = pem;
+        out.chain = certificate->get_strings("chain");
+        out.serial = certificate->get_string("serial");
+        out.fingerprint256 = certificate->get_string("fingerprint256");
+    }
+}
+
 } // namespace
 
 ApiClient::ApiClient(std::string base_url, std::string api_key)
@@ -68,7 +94,7 @@ bool ApiClient::fetch_certificate(RemoteCertificate &out, std::string &err) {
     HttpHeaders headers;
     headers.emplace_back("Authorization", "Bearer " + api_key_);
     headers.emplace_back("Accept", "application/json");
-    headers.emplace_back("X-Client", "certumsigner/1.0");
+    headers.emplace_back("X-Client", "certumsigner/2.0");
 
     HttpResponse response = http_get(url_for("/v1/certificate"), headers);
     if (!response.error.empty()) {
@@ -87,15 +113,15 @@ bool ApiClient::fetch_certificate(RemoteCertificate &out, std::string &err) {
     }
 
     const Json *certificate = root.find("certificate");
-    if (!certificate || certificate->type != Json::Type::Object) {
-        err = "响应里没有 certificate 字段";
-        return false;
+    read_identity(root, out);
+    read_certificate_fields(certificate, out);
+    if (out.kind == "openpgp") {
+        if (!out.has_openpgp) {
+            err = "响应里缺少 OpenPGP 密钥信息";
+            return false;
+        }
+        return true;
     }
-
-    out.pem = certificate->get_string("pem");
-    out.chain = certificate->get_strings("chain");
-    out.serial = certificate->get_string("serial");
-    out.fingerprint256 = certificate->get_string("fingerprint256");
     if (out.pem.empty()) {
         err = "证书 PEM 为空";
         return false;
@@ -105,17 +131,18 @@ bool ApiClient::fetch_certificate(RemoteCertificate &out, std::string &err) {
 
 bool ApiClient::sign_digest(const std::string &digest_hex, const std::string &algorithm,
                             std::string &signature_hex, RemoteCertificate &certificate, std::string &err,
-                            const std::string &file_sha256) {
+                            const std::string &file_sha256, const std::string &format) {
     std::string body = "{\"hash\":\"" + digest_hex + "\",\"algorithm\":\"" + algorithm + "\"";
     // 开启病毒查杀的证书：服务端按原始文件 SHA-256 复核扫描结果
     if (!file_sha256.empty()) body += ",\"file\":{\"sha256\":\"" + file_sha256 + "\"}";
+    if (!format.empty()) body += ",\"format\":\"" + format + "\"";
     body += "}";
 
     HttpHeaders headers;
     headers.emplace_back("Authorization", "Bearer " + api_key_);
     headers.emplace_back("Content-Type", "application/json");
     headers.emplace_back("Accept", "application/json");
-    headers.emplace_back("X-Client", "certumsigner/1.0");
+    headers.emplace_back("X-Client", "certumsigner/2.0");
 
     HttpResponse response = http_post(url_for("/v1/sign"), headers, body);
     if (!response.error.empty()) {
@@ -160,7 +187,7 @@ bool ApiClient::sign_uploaded_file(const std::string &path, const std::string &m
     HttpHeaders headers;
     headers.emplace_back("Authorization", "Bearer " + api_key_);
     headers.emplace_back("Accept", "application/json");
-    headers.emplace_back("X-Client", "certumsigner/1.0");
+    headers.emplace_back("X-Client", "certumsigner/2.0");
 
     std::vector<std::pair<std::string, std::string>> fields;
     fields.emplace_back("meta", meta_json);
@@ -194,16 +221,8 @@ bool ApiClient::sign_uploaded_file(const std::string &path, const std::string &m
     signatures_hex.clear();
     for (const std::string &sig : signatures) signatures_hex.push_back(to_lower(sig));
 
-    const Json *cert = root.find("certificate");
-    if (cert && cert->type == Json::Type::Object) {
-        std::string pem = cert->get_string("pem");
-        if (!pem.empty()) {
-            certificate.pem = pem;
-            certificate.chain = cert->get_strings("chain");
-            certificate.serial = cert->get_string("serial");
-            certificate.fingerprint256 = cert->get_string("fingerprint256");
-        }
-    }
+    read_identity(root, certificate);
+    read_certificate_fields(root.find("certificate"), certificate);
     return true;
 }
 
@@ -211,7 +230,7 @@ bool ApiClient::fetch_scan_policy(ScanPolicy &out, std::string &err) {
     HttpHeaders headers;
     headers.emplace_back("Authorization", "Bearer " + api_key_);
     headers.emplace_back("Accept", "application/json");
-    headers.emplace_back("X-Client", "certumsigner/1.0");
+    headers.emplace_back("X-Client", "certumsigner/2.0");
 
     HttpResponse response = http_get(url_for("/v1/scan/policy"), headers);
     if (!response.error.empty()) {
@@ -249,7 +268,7 @@ bool ApiClient::check_scan(const std::string &sha256, ScanVerdict &out, std::str
     HttpHeaders headers;
     headers.emplace_back("Authorization", "Bearer " + api_key_);
     headers.emplace_back("Accept", "application/json");
-    headers.emplace_back("X-Client", "certumsigner/1.0");
+    headers.emplace_back("X-Client", "certumsigner/2.0");
 
     HttpResponse response = http_get(url_for("/v1/scan/check?sha256=" + url_encode(sha256)), headers);
     if (!response.error.empty()) {
@@ -289,7 +308,7 @@ bool ApiClient::upload_scan(const std::string &path, const std::string &sha256, 
     headers.emplace_back("Authorization", "Bearer " + api_key_);
     headers.emplace_back("Content-Type", "application/octet-stream");
     headers.emplace_back("Accept", "application/json");
-    headers.emplace_back("X-Client", "certumsigner/1.0");
+    headers.emplace_back("X-Client", "certumsigner/2.0");
 
     const std::string url = url_for("/v1/scan/upload?sha256=" + url_encode(sha256) +
                                     "&name=" + url_encode(file_name(path)));
@@ -329,7 +348,7 @@ bool ApiClient::fetch_upload_target(std::string &upload_url, std::string &api_ke
     headers.emplace_back("Authorization", "Bearer " + api_key_);
     headers.emplace_back("Content-Type", "application/json");
     headers.emplace_back("Accept", "application/json");
-    headers.emplace_back("X-Client", "certumsigner/1.0");
+    headers.emplace_back("X-Client", "certumsigner/2.0");
 
     HttpResponse response = http_post(url_for("/v1/scan/upload-target"), headers, "{}", 60);
     if (!response.error.empty()) {
@@ -362,7 +381,7 @@ bool ApiClient::register_analysis(const std::string &analysis_id, const std::str
     headers.emplace_back("Authorization", "Bearer " + api_key_);
     headers.emplace_back("Content-Type", "application/json");
     headers.emplace_back("Accept", "application/json");
-    headers.emplace_back("X-Client", "certumsigner/1.0");
+    headers.emplace_back("X-Client", "certumsigner/2.0");
 
     const std::string body = "{\"analysisId\":\"" + analysis_id + "\",\"sha256\":\"" + sha256 + "\"}";
     HttpResponse response = http_post(url_for("/v1/scan/analysis"), headers, body, 60);
@@ -387,7 +406,7 @@ bool ApiClient::poll_scan(const std::string &analysis_id, ScanVerdict &out, bool
     HttpHeaders headers;
     headers.emplace_back("Authorization", "Bearer " + api_key_);
     headers.emplace_back("Accept", "application/json");
-    headers.emplace_back("X-Client", "certumsigner/1.0");
+    headers.emplace_back("X-Client", "certumsigner/2.0");
 
     HttpResponse response = http_get(url_for("/v1/scan/analysis/" + url_encode(analysis_id)), headers);
     if (!response.error.empty()) {
