@@ -128,11 +128,12 @@ bool load_settings(Settings &out, std::string &err) {
         }
     }
 
-    const std::string env_server = getenv_string("CERTUM_SIGNER_SERVER");
+    const std::string env_server = trim(getenv_string("CERTUM_SIGNER_SERVER"));
     if (!env_server.empty()) out.server = env_server;
-    const std::string env_key = getenv_string("CERTUM_SIGNER_API_KEY");
+    // 环境变量来自 CI Secret 时可能带首尾空白/换行，直接拼进请求头会被服务端判为无效或发送失败
+    const std::string env_key = trim(getenv_string("CERTUM_SIGNER_API_KEY"));
     if (!env_key.empty()) out.api_key = env_key;
-    const std::string env_tsa = getenv_string("CERTUM_SIGNER_TSA");
+    const std::string env_tsa = trim(getenv_string("CERTUM_SIGNER_TSA"));
     if (!env_tsa.empty()) out.tsa_url = env_tsa;
 
     return true;
