@@ -166,7 +166,7 @@ async function loginOnce(
     const bodyText = await afterLogin.res.text().catch(() => "");
     throw new CertumError(
       "login_rejected",
-      `登录没有拿到授权码：邮箱或 TOTP 密码不对（也可能是本机时间偏差超过 30 秒）`,
+      `Certum 拒绝登录：邮箱或 TOTP 密码不对，或该时间片的验证码已被使用/登录被临时限制，请稍后重试`,
       401,
       snippet(bodyText),
     );

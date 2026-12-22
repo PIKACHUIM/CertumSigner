@@ -18,6 +18,8 @@ import { normalizeHex, sha1Hex, sha256Hex } from "../lib/encoding";
 
 const SESSION_SKEW_MS = 120_000;
 const CARD_TTL_MS = 12 * 60 * 60 * 1000;
+/** 带 refresh_token 的会话在 KV 里保留 7 天：access token 过期后优先续期，避免反复跑 OTP 登录 */
+const REFRESH_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 const memorySessions = new Map<string, CertumSession>();
 const pendingLogins = new Map<string, Promise<CertumSession>>();
@@ -44,7 +46,8 @@ function requireEnabled(cred: CredentialRecord): void {
 
 async function saveSession(env: Env, cred: CredentialRecord, session: CertumSession): Promise<void> {
   memorySessions.set(cred.id, session);
-  const ttl = Math.max(60, Math.floor((session.expiresAt - Date.now()) / 1000));
+  const accessTtl = Math.max(60, Math.floor((session.expiresAt - Date.now()) / 1000));
+  const ttl = session.refreshToken ? Math.max(accessTtl, REFRESH_SESSION_TTL_SECONDS) : accessTtl;
   await env.CERTUM_KV.put(sessionKey(cred), JSON.stringify(session), { expirationTtl: ttl });
 }
 
