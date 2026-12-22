@@ -106,8 +106,9 @@ jobs:
         run: |
           set -o pipefail
           if ! { cmake -B build-gui -S client -DCMAKE_BUILD_TYPE=Release -DCS_BUILD_GUI=ON; cmake --build build-gui --parallel; } 2>&1 | tee build-gui.log; then
-            msg=$(tail -n 40 build-gui.log | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\r/%0D/g;s/\n/%0A/g')
-            echo "::error::Linux GUI build failed: $msg"
+            errs=$(grep -nE "(^|: )(error|fatal error):|cc1plus: |Error [0-9]+" build-gui.log | head -n 15 | sed 's/%/%25/g')
+            msg=$(tail -n 25 build-gui.log | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error::Linux GUI build failed: $errs%0A$msg"
             exit 1
           fi
 
@@ -116,8 +117,9 @@ jobs:
         run: |
           set -o pipefail
           if ! { cmake -B build-cli -S client -DCMAKE_BUILD_TYPE=Release -DCS_BUILD_GUI=OFF; cmake --build build-cli --parallel; } 2>&1 | tee build-cli.log; then
-            msg=$(tail -n 40 build-cli.log | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\r/%0D/g;s/\n/%0A/g')
-            echo "::error::Linux CLI build failed: $msg"
+            errs=$(grep -nE "(^|: )(error|fatal error):|cc1plus: |Error [0-9]+" build-cli.log | head -n 15 | sed 's/%/%25/g')
+            msg=$(tail -n 25 build-cli.log | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error::Linux CLI build failed: $errs%0A$msg"
             exit 1
           fi
 

@@ -51,13 +51,6 @@ void append_u32_be(std::string &out, uint32_t value) {
     out.push_back(static_cast<char>(value & 0xff));
 }
 
-void append_u32_le(std::string &out, uint32_t value) {
-    out.push_back(static_cast<char>(value & 0xff));
-    out.push_back(static_cast<char>((value >> 8) & 0xff));
-    out.push_back(static_cast<char>((value >> 16) & 0xff));
-    out.push_back(static_cast<char>((value >> 24) & 0xff));
-}
-
 std::string pad_field(const std::string &text, size_t width) {
     std::string out = text;
     if (out.size() > width) out.resize(width);

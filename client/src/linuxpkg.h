@@ -1,6 +1,7 @@
 #pragma once
 // Linux 包格式（DEB / RPM / AppImage）的解析与签名写入
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
