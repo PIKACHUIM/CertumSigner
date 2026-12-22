@@ -2,6 +2,7 @@
 
 #include "api.h"
 #include "apk.h"
+#include "catalog.h"
 #include "digest.h"
 #include "jar.h"
 #include "ko.h"
@@ -261,6 +262,7 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
     const bool is_pdf = ends_with(lower, ".pdf");
     const bool is_ko = ends_with(lower, ".ko");
     const bool is_ooxml = ends_with(lower, ".docx") || ends_with(lower, ".xlsx") || ends_with(lower, ".pptx");
+    const bool is_cat = ends_with(lower, ".cat");
     const bool is_openpgp_pkg = ends_with(lower, ".rpm") || ends_with(lower, ".deb") ||
                                 ends_with(lower, ".appimage") || ends_with(lower, ".flatpak");
 
@@ -287,6 +289,10 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
             signed_file = ko::has_signature(path);
         } else if (is_ooxml) {
             signed_file = ooxml::has_signature(path);
+        } else if (is_cat) {
+            std::string data;
+            std::string read_error;
+            signed_file = read_file(path, data, read_error) && catalog::has_signature(data);
         } else if (!options.detached && !is_openpgp_pkg) {
             signed_file = pe::has_signature(path);
         }
@@ -314,11 +320,12 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
     if (is_pdf) return sign_pdf_file(path, name, file_sha256, api, err);
     if (is_ko) return sign_ko_file(path, name, file_sha256, api, err);
     if (is_ooxml) return sign_ooxml_file(path, name, file_sha256, api, err);
+    if (is_cat) return sign_cat_file(path, name, file_sha256, api, err);
     if (is_openpgp_pkg) {
         if (ends_with(lower, ".deb")) return sign_deb_file(path, name, file_sha256, api, err);
         if (ends_with(lower, ".rpm")) return sign_rpm_file(path, name, file_sha256, api, err);
         if (ends_with(lower, ".appimage")) return sign_appimage_file(path, name, file_sha256, api, err);
-        err = "Flatpak 签名暂未实现（Flatpak 需要在 OSTree 仓库提交上签名）";
+        err = "Flatpak 签名暂未实现：Flatpak 需要在打包/构建 OSTree 仓库提交时用 --gpg-sign / --gpg-keys 签名，客户端无法对成品 .flatpak 后补签名";
         return false;
     }
     std::string format = "pe";
@@ -1029,6 +1036,74 @@ bool Signer::sign_ooxml_file(const std::string &path, const std::string &name, c
 
     backup_original(path);
     if (!ooxml::write_signed(path, prepared, signature, certificate.der, chain, err)) return false;
+    write("签名完成：" + name + "（SHA-256）");
+    return true;
+}
+
+bool Signer::sign_cat_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                           ApiClient &api, std::string &err) {
+    const std::vector<std::string> algorithms = effective_algorithms(options.algorithms);
+    if (std::find(algorithms.begin(), algorithms.end(), "sha256") == algorithms.end()) {
+        err = "目录（.cat）签名目前只支持 SHA-256，请改用 --sha256（或移除其他算法）";
+        return false;
+    }
+    if (algorithms.size() > 1) write("目录（.cat）签名固定使用 SHA-256，其他所选算法已忽略");
+    if (scan_policy_.strict_signing) {
+        err = "服务端已启用严格签名模式，暂不支持目录（.cat）签名";
+        return false;
+    }
+
+    std::string data;
+    if (!read_file(path, data, err)) return false;
+    catalog::Catalog parsed;
+    if (!catalog::parse(data, parsed, err)) return false;
+
+    write("生成目录签名数据（SHA-256）：" + name);
+    const std::string signed_attrs = catalog::build_signed_attributes(parsed.ctl, parsed.content_type_oid, "sha256");
+    if (signed_attrs.empty()) {
+        err = "生成目录签名属性失败";
+        return false;
+    }
+    const std::string digest = hash_bytes(signed_attrs, "sha256");
+    if (digest.size() != 32) {
+        err = "计算目录签名输入摘要失败";
+        return false;
+    }
+    const std::string digest_hex = to_hex(digest);
+
+    RemoteCertificate remote;
+    std::string signature_hex;
+    write("请求云端签名（SHA-256）：" + digest_hex.substr(0, 16) + "…");
+    if (!api.sign_digest(digest_hex, "SHA256", signature_hex, remote, err, file_sha256, "cat")) return false;
+    if (!adopt_remote(remote, err)) return false;
+
+    const std::string signature = bytes_from_hex(signature_hex);
+    if (signature.empty()) {
+        err = "云端返回的签名不是合法十六进制";
+        return false;
+    }
+
+    CertificateBlob certificate;
+    if (!load_certificate(certificate_pem_, certificate, err)) return false;
+    const std::vector<std::string> chain = load_certificate_chain(chain_pem_);
+
+    if (options.self_check) {
+        std::string verify_error;
+        if (!verify_signature(certificate.der, signed_attrs, "sha256", signature, verify_error)) {
+            err = verify_error;
+            return false;
+        }
+        write("签名自检通过（SHA-256）");
+    }
+
+    const std::string timestamp_token = fetch_timestamp_token(signature);
+    const std::string signed_catalog = catalog::build_signed(parsed, signed_attrs, certificate.der,
+                                                             certificate.issuer_der, certificate.serial_der, chain,
+                                                             "sha256", signature, timestamp_token, err);
+    if (signed_catalog.empty()) return false;
+
+    backup_original(path);
+    if (!write_file(path, signed_catalog, err)) return false;
     write("签名完成：" + name + "（SHA-256）");
     return true;
 }

@@ -7,9 +7,7 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <shellapi.h>
-#include <softpub.h>
 #include <uxtheme.h>
-#include <wintrust.h>
 
 #include <algorithm>
 #include <chrono>
@@ -30,6 +28,7 @@
 #include "signature_info.h"
 #include "signer.h"
 #include "util.h"
+#include "verify.h"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "comdlg32.lib")
@@ -86,6 +85,7 @@ constexpr int IDC_S_VERIFY = 1307;
 constexpr int IDC_S_LOG = 1308;
 constexpr int IDC_S_LOGCLEAR = 1309;
 constexpr int IDC_S_SKIP = 1310;
+constexpr int IDC_S_DETACHED = 1311;
 
 constexpr int IDC_T_SERVER = 1401;
 constexpr int IDC_T_KEY = 1402;
@@ -238,10 +238,10 @@ const TextRow kTexts[] = {
      L"Saved on this machine. The old secret no longer works — rotate again on your other devices."},
 
     {"sign.title", L"签名", L"Sign"},
-    {"sign.sub", L"拖入文件或点击上传，批量签名后写回 PE", L"Drop files or click to upload, then sign the whole batch"},
+    {"sign.sub", L"拖入文件或点击上传，批量签名后写回原文件", L"Drop files or click to upload, then sign the whole batch"},
     {"sign.drop", L"拖拽文件到这里，或点击上传", L"Drop files here, or click to upload"},
-    {"sign.dropHint", L"支持 .exe / .dll / .sys / .ocx / .jar / .apk，可一次添加多个",
-     L".exe / .dll / .sys / .ocx / .jar / .apk — multiple files at once"},
+    {"sign.dropHint", L"支持 PE / Office / PDF / JAR / APK / .ko / .cat / RPM / DEB / AppImage 等，可一次添加多个",
+     L"PE / Office / PDF / JAR / APK / .ko / .cat / RPM / DEB / AppImage and more; add multiple at once"},
     {"sign.queue", L"待签名", L"Queue"},
     {"sign.add", L"添加", L"Add"},
     {"sign.remove", L"移除", L"Remove"},
@@ -262,6 +262,7 @@ const TextRow kTexts[] = {
     {"sign.log", L"日志", L"Log"},
     {"sign.logClear", L"清空", L"Clear"},
     {"sign.skipSigned", L"跳过已有签名", L"Skip signed files"},
+    {"sign.detached", L"分离式签名（.p7s）", L"Detached signature (.p7s)"},
     {"sign.ready", L"就绪", L"Ready"},
     {"sign.valid", L"签名有效", L"Signature valid"},
     {"sign.invalid", L"签名无效", L"Signature invalid"},
@@ -484,6 +485,7 @@ struct App {
     HWND logBox = nullptr;
     HWND logClear = nullptr;
     HWND skipBtn = nullptr;
+    HWND detachedBtn = nullptr;
 
     HWND stServer = nullptr;
     HWND stKey = nullptr;
@@ -1067,7 +1069,7 @@ ControlSet keys_controls() {
 
 ControlSet sign_controls() {
     App *a = g_app;
-    return {{a->drop, a->list, a->addBtn, a->removeBtn, a->clearBtn, a->signBtn, a->verifyBtn, a->skipBtn}};
+    return {{a->drop, a->list, a->addBtn, a->removeBtn, a->clearBtn, a->signBtn, a->verifyBtn, a->skipBtn, a->detachedBtn}};
 }
 
 ControlSet log_controls() {
@@ -1369,7 +1371,9 @@ void pick_files() {
     dialog.lpstrFile = buffer;
     dialog.nMaxFile = 8192;
     dialog.lpstrFilter =
-        L"可签名文件 (*.exe;*.dll;*.sys;*.ocx;*.jar;*.apk)\0*.exe;*.dll;*.sys;*.ocx;*.jar;*.apk\0所有文件\0*.*\0";
+        L"可签名文件 (*.exe;*.dll;*.sys;*.efi;*.ocx;*.cat;*.jar;*.apk;*.pdf;*.ko;*.docx;*.xlsx;*.pptx;*.rpm;*.deb;*.appimage;*.flatpak)\0"
+        L"*.exe;*.dll;*.sys;*.efi;*.ocx;*.cpl;*.scr;*.node;*.cat;*.jar;*.apk;*.pdf;*.ko;*.docx;*.xlsx;*.pptx;*.rpm;*.deb;*.appimage;*.flatpak\0"
+        L"所有文件\0*.*\0";
     dialog.nFilterIndex = 1;
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
 
@@ -1446,6 +1450,7 @@ void start_batch_sign() {
         bool timestamp = true;
         bool backup = false;
         bool skip_signed = true;
+        bool detached = false;
         std::vector<std::string> paths;
         std::vector<size_t> indices;
     };
@@ -1458,6 +1463,7 @@ void start_batch_sign() {
     job->timestamp = a->settings.timestamp;
     job->backup = a->settings.backup;
     job->skip_signed = a->settings.skip_signed;
+    job->detached = a->settings.detached;
     for (size_t index : pending) {
         job->paths.push_back(a->files[index].path);
         job->indices.push_back(index);
@@ -1476,6 +1482,7 @@ void start_batch_sign() {
         signer.options.timestamp = job->timestamp;
         signer.options.backup = job->backup;
         signer.options.skip_signed = job->skip_signed;
+        signer.options.detached = job->detached;
         if (!job->tsa.empty()) signer.options.tsa_url = job->tsa;
         signer.log = [window](const std::string &message) { post_log(window, message); };
 
@@ -1535,21 +1542,6 @@ void start_batch_sign() {
     }).detach();
 }
 
-const wchar_t *verify_hint(LONG status) {
-    switch (static_cast<unsigned long>(status)) {
-    case 0x800B0100UL:
-        return L"文件没有 Authenticode 签名";
-    case 0x800B0109UL:
-        return L"签名结构有效，但根证书不在受信任列表";
-    case 0x800B0101UL:
-        return L"签名证书已过期";
-    case 0x80096010UL:
-        return L"摘要与签名不符（签名后文件被改过）";
-    default:
-        return nullptr;
-    }
-}
-
 void verify_selected() {
     App *a = g_app;
     if (!a) return;
@@ -1564,40 +1556,19 @@ void verify_selected() {
 
     const size_t target = static_cast<size_t>(data);
     const std::string path = a->files[target].path;
-    const std::wstring wide = widen(path);
 
-    WINTRUST_FILE_INFO file_info{};
-    file_info.cbStruct = sizeof(file_info);
-    file_info.pcwszFilePath = wide.c_str();
-
-    WINTRUST_DATA info{};
-    info.cbStruct = sizeof(info);
-    info.dwUIChoice = WTD_UI_NONE;
-    info.fdwRevocationChecks = WTD_REVOKE_NONE;
-    info.dwUnionChoice = WTD_CHOICE_FILE;
-    info.pFile = &file_info;
-    info.dwStateAction = WTD_STATEACTION_VERIFY;
-    info.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
-
-    GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    const LONG result = WinVerifyTrust(nullptr, &policy, &info);
-    info.dwStateAction = WTD_STATEACTION_CLOSE;
-    WinVerifyTrust(nullptr, &policy, &info);
-
+    const VerifyResult result = verify_file(path);
     FileItem &file = a->files[target];
     file.verified = true;
-    file.verify_ok = result == ERROR_SUCCESS;
+    file.verify_ok = result.valid;
     file.verify_note.clear();
 
-    if (file.verify_ok) {
-        append_log("校验通过：" + file_name(path) + " 签名有效。");
+    if (result.valid) {
+        append_log("校验通过：" + file_name(path) + " " + result.message + "。");
         file.state = 2;
         show_toast(tr("sign.valid") + L" · " + widen(file_name(path)), true);
     } else {
-        wchar_t code[32] = {0};
-        swprintf_s(code, L"0x%08lX", static_cast<unsigned long>(result));
-        std::wstring line = L"校验未通过（" + std::wstring(code) + L"）";
-        if (const wchar_t *hint = verify_hint(result)) line += std::wstring(L"：") + hint;
+        const std::wstring line = widen(result.message);
         append_log(narrow(line) + " · " + file_name(path));
         file.verify_note = line;
         file.state = 3;
@@ -3043,6 +3014,7 @@ void layout_controls() {
     if (a->signBtn) MoveWindow(a->signBtn, px(224) + dx, px(634), px(400), px(46), TRUE);
     if (a->verifyBtn) MoveWindow(a->verifyBtn, px(636) + dx, px(634), px(400), px(46), TRUE);
     if (a->skipBtn) MoveWindow(a->skipBtn, px(656) + dx, px(228), px(184), px(28), TRUE);
+    if (a->detachedBtn) MoveWindow(a->detachedBtn, px(400) + dx, px(228), px(244), px(28), TRUE);
 
     // 日志页：正文占满卡片剩余高度，清空按钮在卡片右上角
     if (a->logBox) {
@@ -3788,6 +3760,11 @@ void draw_ownerdraw(const DRAWITEMSTRUCT *item) {
         draw_checkbox(dc, r, a->settings.skip_signed, tr("sign.skipSigned"), a->fontSmall);
         return;
     }
+    if (id == IDC_S_DETACHED) {
+        fill_rect(dc, r, p.card);
+        draw_checkbox(dc, r, a->settings.detached, tr("sign.detached"), a->fontSmall);
+        return;
+    }
 }
 
 /* --------------------------------- 窗口 ---------------------------------- */
@@ -4152,6 +4129,7 @@ void setup_controls(HWND window) {
                              rect(0, 0, 10, 10), IDC_S_LOG, window, a->fontMono);
     a->logClear = make_control(L"BUTTON", L"", button, 0, rect(0, 0, 10, 10), IDC_S_LOGCLEAR, window, a->fontTiny);
     a->skipBtn = make_control(L"BUTTON", L"", button, 0, rect(0, 0, 10, 10), IDC_S_SKIP, window, a->fontSmall);
+    a->detachedBtn = make_control(L"BUTTON", L"", button, 0, rect(0, 0, 10, 10), IDC_S_DETACHED, window, a->fontSmall);
 
     a->stServer = make_control(L"EDIT", L"", edit_style, 0, rect(0, 0, 10, 10), IDC_T_SERVER, window, a->fontBody);
     a->stKey = make_control(L"EDIT", L"", edit_style | ES_PASSWORD, 0, rect(0, 0, 10, 10), IDC_T_KEY, window,
@@ -4324,6 +4302,11 @@ void handle_command(int id, int code) {
         case IDC_S_SKIP:
             a->settings.skip_signed = !a->settings.skip_signed;
             InvalidateRect(a->skipBtn, nullptr, FALSE);
+            save_settings_silent();
+            return;
+        case IDC_S_DETACHED:
+            a->settings.detached = !a->settings.detached;
+            InvalidateRect(a->detachedBtn, nullptr, FALSE);
             save_settings_silent();
             return;
         case IDC_S_VERIFY: verify_selected(); return;

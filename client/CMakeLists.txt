@@ -30,6 +30,8 @@ add_executable(certumsigner
     src/pdf.cpp
     src/ko.cpp
     src/ooxml.cpp
+    src/catalog.cpp
+    src/verify.cpp
     src/openpgp.cpp
     src/linuxpkg.cpp
     src/proxy_server.cpp

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/assets/logo.svg" width="112" height="112" alt="logo" />
 
-  <p><em>把 Certum SimplySign 云签名变成 HTTP 接口，再用一个 C++ 客户端给自己的 PE / JAR / APK 做代码签名</em></p>
+  <p><em>把 Certum SimplySign 云签名变成 HTTP 接口，再用一个 C++ 客户端给 PE / JAR / APK / PDF / Office / 内核模块与 Linux 包做签名</em></p>
   <p>私钥始终留在 Certum 云端 —— 本机不装 SimplySign Desktop，也不需要 signtool</p>
   <p>云端跑在 Cloudflare Workers（Hono + KV），客户端是 C++17：Windows Win32 GUI / Linux GTK3 GUI + CLI</p>
 
@@ -43,7 +43,7 @@ npx wrangler deploy
 
 ## 功能简介
 
-Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名工具（signtool）跑在装了 SimplySign Desktop 的 Windows 上，而且要人工填一次动态口令。本项目把这段链路整个搬到云端：Worker 用邮箱 + TOTP 登录 Certum，拿到卡片和证书，再把「签名」包装成一个带 Bearer Key 的接口；客户端自己算格式摘要、自己组装签名（PE 的 PKCS#7 / JAR 的 CMS / APK v2+v3 签名块）、自己写回文件。
+Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名工具（signtool）跑在装了 SimplySign Desktop 的 Windows 上，而且要人工填一次动态口令。本项目把这段链路整个搬到云端：Worker 用邮箱 + TOTP 登录 Certum，拿到卡片和证书，再把「签名」包装成一个带 Bearer Key 的接口；客户端自己算格式摘要、自己组装签名（PE 的 PKCS#7 / JAR 的 CMS / APK v2+v3 签名块 / PDF / Office OPC / Windows 目录 / Linux 包等）、自己写回文件。2.0 起还支持在后台导入 X.509 私钥、OpenPGP 私钥，或填写代理智能卡（本机 `certumsigner proxy` 提供 HTTPS + X25519 签名服务），按证书用途限制可签格式。
 
 ```
 ┌──────────────────────┐  ① 邮箱 + TOTP 自动登录（CAS/OAuth2）
@@ -53,7 +53,7 @@ Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名
 └───┬───────────┬──────┘
     │           │  Bearer csk_xxx（每把 Key 绑定一套凭据）
     │           ▼
-    │   ┌────────────────────┐  计算格式摘要 → 请求签名 → 组装签名 → 写回 PE / JAR / APK
+    │   ┌────────────────────┐  计算格式摘要 → 请求签名 → 组装签名 → 写回文件
     │   │ C++ 客户端         │  Windows：自绘 Win32 GUI / Linux：GTK3 GUI
     │   └────────────────────┘
     │
@@ -64,10 +64,10 @@ Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名
 
 ### 云端（Worker）
 
-- **多套 Certum 凭据**：邮箱 + TOTP 种子 + 证书 SHA-1 指纹作为一条「凭据」存在 KV，可同时挂多套（不同账号 / 不同卡片），各自独立缓存登录会话与卡片信息。
-- **按哈希代理签名**：`POST /v1/sign` 传一条或一批摘要，`algorithm` 支持 SHA-1 / SHA-256 / SHA-384 / SHA-512，一次云端调用最多 16 条。
+- **四类凭据**：Certum 云端（邮箱 + TOTP 种子 + 证书 SHA-1 指纹）、导入 X.509 私钥、导入 OpenPGP RSA 私钥、代理智能卡（客户端 PC 上跑 `certumsigner proxy`，Worker 通过 HTTPS + X25519 转发摘要）。每套凭据可设证书用途：普通代码、文档、摘要、内核代码、内核交叉，不同用途只允许签对应格式的文件。
+- **多格式签名**：`POST /v1/sign` 支持 `format` 字段做用途校验，格式包括 PE / EFI / SYS、JAR、APK v2+v3、PDF、Office OOXML（DOCX/XLSX/PPTX）、Windows 目录（.cat）、.ko、分离式 CMS（.p7s），以及 OpenPGP 的 RPM / DEB / AppImage / Flatpak（Flatpak 客户端暂不支持后补签名）。摘要算法由客户端决定，`algorithm` 支持 SHA-1 / SHA-256 / SHA-384 / SHA-512，一次云端调用最多 16 条。
 - **病毒查杀（可选，按证书）**：每套证书可设「不扫描 / 手动上传 / 自动上传」和允许签名的最大风险等级；查询与上传都经 Worker 中转，支持 VirusTotal 与 MetaDefender Cloud，结果按原始文件 SHA-256 缓存。单文件上传上限默认 100 MB（与 Cloudflare Free / Pro 入站上限一致）。
-- **严格签名模式**：后台「系统设置 → 病毒查杀」可开启。开启后 `/v1/sign` 只带摘要的请求一律返回 403 `artifact_binding_required`，所有签名必须走 `POST /v1/sign/file` 上传完整待签文件：Worker 在请求内存里重算整文件 SHA-256、强制查杀，再按格式（PE / JAR / APK v2+v3）重算真正送签的摘要并与上传内容核对，核对一致才向 Certum 请求签名；文件不落 R2 / KV 等持久存储。
+- **严格签名模式**：后台「系统设置 → 病毒查杀」可开启。开启后 `/v1/sign` 只带摘要的请求一律返回 403 `artifact_binding_required`，所有签名必须走 `POST /v1/sign/file` 上传完整待签文件：Worker 在请求内存里重算整文件 SHA-256、强制查杀，再按格式（PE / EFI / SYS / JAR / APK v2+v3 / PDF / .ko / 分离式）重算真正送签的摘要并与上传内容核对，核对一致才请求签名；文件不落 R2 / KV 等持久存储。Office、.cat 与 RPM/DEB/AppImage 暂不支持严格模式，客户端会明确提示。
 - **管理员后台**（`/admin`）：请求量 / 成功失败 / 算法分布 / 近 7 天曲线 / 最近签名；用户、凭据、Key 的增删改与停用；完整签名记录（每条可看时间、Key、凭据、摘要前缀、结果、耗时、IP、UA 与错误）。
 - **用户门户**（`/user`）：邮箱 + 密码登录，从管理员分配的证书里挑一套自建 Key，改名称（Key 级额度由管理员控制），查看自己的调用记录；证书要求查杀时可从「病毒扫描」页手动上传未收录的文件。明文只在创建后显示一次，列表里默认只露前几位。
 - **限额**：Key 级每日额度、用户级每日额度与用户级**总限额**同时生效（0 = 不限），`/v1/sign` 在调用云端前就返回 `429 quota_exceeded`。总限额按该账号名下所有 Key 的累计签名数计算，后台可随时「重置总用量」；每账号最多 20 把 Key，Key 级额度只能由管理员设置。
@@ -77,14 +77,21 @@ Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名
 
 ### 桌面客户端
 
-- **一条命令签完**：`certumsigner sign app.exe` 默认 SHA-256 + RFC3161 时间戳；也能签 `.jar` 与 `.apk`，扩展名自动识别格式。
-- **PE / JAR / APK**：
-  - PE（`.exe/.dll/.sys/.ocx` 等）：Authenticode 摘要 + PKCS#7 写回证书表，SHA-1 / SHA-256 / SHA-384 / SHA-512 可多选，第一个算法写进证书表，其余以嵌套签名（`SPC_NESTED_SIGNATURE`）挂在同一条记录里。
+- **一条命令签完**：`certumsigner sign app.exe` 默认 SHA-256 + RFC3161 时间戳；扩展名自动识别格式，支持 `.exe/.dll/.sys/.efi/.cat`、`.jar`、`.apk`、`.pdf`、`.docx/.xlsx/.pptx`、`.ko`、`.rpm/.deb/.appimage`，`--detached` 生成 `.p7s`/OpenPGP `.sig`。
+- **各格式实现**：
+  - PE（`.exe/.dll/.sys/.ocx/.efi` 等）：Authenticode 摘要 + PKCS#7 写回证书表，SHA-1 / SHA-256 / SHA-384 / SHA-512 可多选，第一个算法写进证书表，其余以嵌套签名（`SPC_NESTED_SIGNATURE`）挂在同一条记录里。
+  - Windows 目录（`.cat`）：解析现有目录的 CTL，按 Authenticode 目录签名规则生成 `contentType + messageDigest + SpcSpOpusInfo` 属性，复用云端签名组装 PKCS#7；支持客户端本地校验。
   - JAR：生成与 JDK 兼容的 `META-INF/MANIFEST.MF`、`CERT.SF` 与 `CERT.RSA`（RFC 5652 CMS SignedData，SHA-256），重写条目时保留原有压缩数据，支持覆盖旧签名与重复签名。
   - APK：写入 APK Signature Scheme **v2 + v3** 签名块（RSA PKCS#1 v1.5 + SHA-256，1 MB 分块内容摘要），替换已有签名块并修正 EOCD；旧版 APK v1（JAR）签名不在此范围，Android 7.0+ 由 v2 覆盖。
-- **自己拼签名**：不依赖 signtool / apksigner / jarsigner，签名接口之外的一切都在本地完成；签名前用证书公钥自检，签完可 `verify`（Windows 走 WinVerifyTrust）。
-- **严格模式自动上传**：服务端开启严格签名模式时，客户端签名前通过 `/v1/sign/file` 上传完整文件，由服务端重算并校验摘要后再签。
-- **图形界面**：Windows 是自绘 Win32（双击不弹控制台），Linux 是 GTK3；拖文件进窗口即可批量签名，实时状态胶囊，可跳过已有签名的文件。
+  - PDF：增量更新追加签名域与 CMS/PKCS#7（SHA-256），不重写原文件字节；客户端 `verify` 校验最后一个签名。
+  - Office（`.docx/.xlsx/.pptx`）：原生 OPC XML-DSig 签名部件 `_xmlsignatures/sig1.xml`、关系变换与规范化 SignedInfo，云端对 SHA-256(SignedInfo) 签名；支持覆盖重签与本地校验。
+  - 内核模块（`.ko`）：先生成标准模块摘要，再按 `scripts/sign-file` 规则追加不带 signedAttrs 的 CMS（SHA-256）。
+  - 分离式签名：`--detached` 生成 `<文件>.p7s`（CMS）或 `<文件>.sig`（OpenPGP 凭据），原文件不改。
+  - Linux 包（需要 OpenPGP 凭据）：RPM 写 RSAHEADER + legacy PGP 签名头；DEB 写 `_gpgorigin` 成员；AppImage 写 `.sha256_sig` / `.sig_key` 段。Flatpak 需在构建 OSTree 提交时签名，客户端不支持对成品 `.flatpak` 后补。
+- **自己拼签名**：不依赖 signtool / apksigner / jarsigner，签名接口之外的一切都在本地完成；签名前用证书公钥自检，签完可 `verify`（PDF / Office / .cat / 分离式 / .ko 本地校验，PE / JAR / APK / WinTrust 走 WinVerifyTrust）。
+- **严格模式自动上传**：服务端开启严格签名模式时，客户端签名前通过 `/v1/sign/file` 上传完整文件，由服务端重算并校验摘要后再签（Office / .cat / RPM / DEB / AppImage 暂不支持严格模式，会明确报错）。
+- **图形界面**：Windows 是自绘 Win32（双击不弹控制台），Linux 是 GTK3；拖文件进窗口即可批量签名，实时状态胶囊，可跳过已有签名的文件，可选「分离式签名（.p7s）」，验证按钮复用统一的客户端校验逻辑。
+- **代理智能卡服务**：`certumsigner proxy` 在插着智能卡的 Windows PC 上启动 HTTPS 服务，自动生成并持久化 X25519 身份与自签 TLS 证书，通过 CNG / CryptoAPI 调用实体智能卡签名；后台填写代理地址、API 公钥与证书 SHA-256 即可使用。
 - **时间戳兜底**：直连 TSA 被企业安全软件拦掉时，自动改走 Worker 的 `/v1/timestamp` 转发（APK v2/v3 签名块不含 RFC3161 时间戳）。
 - **签名前查杀**：证书要求扫描（或服务端开启严格模式）时先算原始文件 SHA-256；自动模式直接经 Worker 上传并轮询，手动模式提示到 `/user/scan` 或运行 `certumsigner scan`。
 - **中英双语 + 明暗主题**，中文与含空格路径完整支持。
@@ -110,7 +117,7 @@ Windows 是自绘 Win32 程序，侧边栏四个入口走完整个流程：
 
 1. **登录**：填平台地址（你的 Worker 域名）、邮箱、密码，回车即可提交。
 2. **密钥管理**：与平台实时同步账号下的 Key，每行显示绑定的证书凭据、Key 前缀、每日额度，以及本机是否保存了明文（`本机已保存` / `仅平台` / `平台已删除`）。`使用` 直接切换到本机已存的 Key，不碰其他设备；本机没有明文时才提示换发。`换发新值` 与 `删除` 都作用于平台，删除后所有设备立即失效。新建时选好证书凭据，**明文在本地生成**，平台只收到 SHA-256 与前缀。登录后会按规则挑 Key：本机当前 Key 仍属于该账号就直接进签名页，否则停在密钥页等你选。
-3. **签名**：拖文件进窗口或点上传，队列里逐条可删、可批量签，每行显示等待 / 查杀中 / 签名中 / 成功 / 失败（失败行第二行直接写原因）/ 已跳过；签完点 `验证签名`（Windows 走 `WinVerifyTrust`）。
+3. **签名**：拖文件进窗口或点上传，队列里逐条可删、可批量签，每行显示等待 / 查杀中 / 签名中 / 成功 / 失败（失败行第二行直接写原因）/ 已跳过；可勾选「跳过已有签名」与「分离式签名（.p7s）」；签完点 `验证签名`（PE / JAR / APK 走 WinVerifyTrust，PDF / Office / .cat / .ko / 分离式在客户端校验）。
 
 设置页分四块：连接（平台地址、API Key）、签名选项（算法多选、时间戳、内置 TSA、是否备份原文件）、界面（语言 / 主题）、关于（应用内 AGPL 许可页、项目地址、重新登录）。配置写在 `%APPDATA%\CertumSigner\config.json`，下次启动直接进签名页。
 
@@ -128,13 +135,23 @@ certumsigner sign legacy.dll --sha1               # 老系统要求时（EV 卡�
 certumsigner sign app.exe --no-timestamp --backup # 不加时间戳、保留原文件
 certumsigner sign lib.jar                         # JAR：MANIFEST.MF + CERT.SF + CERT.RSA（SHA-256）
 certumsigner sign app.apk                         # APK：v2 + v3 签名块（SHA-256）
+certumsigner sign doc.pdf                         # PDF：追加增量签名（SHA-256）
+certumsigner sign report.docx                     # Office：DOCX / XLSX / PPTX OPC 数字签名
+certumsigner sign driver.cat                      # Windows 目录：签名现有 .cat
+certumsigner sign module.ko                       # 内核模块：PKCS#7 追加签名
+certumsigner sign app.exe --detached              # 分离式签名：生成 app.exe.p7s
+certumsigner sign pkg.deb                         # DEB / RPM / AppImage（OpenPGP 凭据）
+
+# 代理智能卡服务（在插卡 PC 上运行）
+certumsigner proxy --print-key                    # 显示本机 X25519 公钥
+certumsigner proxy --port 8443 --cert <SHA-256>   # 启动 HTTPS 代理签名服务
 
 # 病毒查杀（证书设为手动上传时）
 certumsigner scan app.exe                         # 上传 / 轮询，打印风险等级
 
 # 校验与排查
 certumsigner hash app.exe                         # 打印 Authenticode 摘要
-certumsigner verify app.exe                       # Windows：WinVerifyTrust
+certumsigner verify app.exe                       # PE/JAR/APK：WinVerifyTrust；PDF/Office/.cat/分离式：本地校验
 certumsigner --gui                                # 打开图形界面
 ```
 
@@ -415,8 +432,8 @@ git tag v1.0 && git push origin v1.0        # 发正式版
 - 统计用 KV 读-改-写实现，**高并发时会丢计数**；要精确计数请换 Durable Object。
 - 打开后台或凭据页会按需触发 Certum 登录（未登录时最多重试 3 次 OTP），凭据错误时会有几次失败请求。
 - `SHA1` 摘要对 Certum EV 卡片会被云端拒绝，`/v1/sign` 返回 `digest_algorithm_unsupported`；要签老系统兼容的 SHA-1 只能换一张支持它的证书。
-- 支持 PE（`.exe/.dll/.sys/.ocx` 等，Authenticode + PKCS#7）、JAR（`MANIFEST.MF` + `CERT.SF` + `CERT.RSA`，CMS/PKCS#7）与 APK（Signature Scheme v2 + v3 签名块）；不支持 MSI / CAB / 脚本，APK 不写 v1（JAR）签名。
-- JAR 与 APK 目前固定使用 SHA-256（不参与 PE 的多算法嵌套签名）；APK v2/v3 签名块不包含 RFC3161 时间戳；JAR/APK 仅支持单卷、非 ZIP64 的普通 ZIP，加密条目与 ZIP64 会被拒绝。
+- 支持 PE（`.exe/.dll/.sys/.efi/.ocx` 等，Authenticode + PKCS#7）、Windows 目录（`.cat`）、JAR（`MANIFEST.MF` + `CERT.SF` + `CERT.RSA`，CMS/PKCS#7）、APK（Signature Scheme v2 + v3 签名块）、PDF、Office（`.docx/.xlsx/.pptx`），以及 `.ko`、分离式 `.p7s`/`.sig`、OpenPGP 的 RPM / DEB / AppImage；不支持 MSI / CAB / 脚本，APK 不写 v1（JAR）签名。Flatpak 需要在打包/构建 OSTree 仓库提交时用 `--gpg-sign` / `--gpg-keys` 签名，客户端不支持对成品 `.flatpak` 后补签名。
+- JAR / APK / Office / PDF / .cat / .ko / DEB / RPM / AppImage 目前固定使用 SHA-256（不参与 PE 的多算法嵌套签名）；APK v2/v3 签名块与 Office 签名不包含 RFC3161 时间戳；JAR/APK/Office 仅支持普通 ZIP（JAR/APK 非 ZIP64、未加密，Office 支持现有 ZIP 重写但仅单卷），加密条目与 ZIP64 会被拒绝。
 - 病毒查杀按原始文件 SHA-256 工作：≤32 MB 由 Worker 缓冲，32–650 MB 流式转发（VirusTotal 大文件通道）；经 Worker 的上传受后台单文件上限（默认 100 MB）与域名入站上限约束，650 MB 需要 Enterprise 域名。免费配额（VT 4 次/分钟）也决定了自动扫描不会很快，批量签名建议错峰。严格模式下完整文件由 Worker 读入内存校验，大文件会接近 Workers 的 128 MB 内存上限。
 - VirusTotal 公共 API 会把样本加入公开库且不可用于商业产品；需要私密扫描请换 MetaDefender 或自建反代。
 - Workers 有子请求数限制：一次签名通常 3~8 个请求，批量签名请控制在十几条摘要内。
@@ -427,10 +444,11 @@ git tag v1.0 && git push origin v1.0        # 发正式版
 <details>
 <summary>展开查看实测记录</summary>
 
-- Worker：`npx tsc --noEmit` 通过，`npm test` 103 项通过（TOTP 命中 RFC 6238 向量、multipart 解析、编码 / 哈希、KV 存储与密码哈希、用户邮箱唯一性、管理员账号初始化与改密码、运行时配置保存回读与默认值（上传上限 100 MB、严格签名开关、严格模式与客户端直传互斥）、设置页说明收进信息图标气泡、签名记录 / 统计 / 用户 / 凭据列表并发批量读取 KV、查杀风险阈值 / 结果缓存 / 上传 SHA-256 校验 / 大文件流式转发与哈希核对 / 直传目标下发与分析 ID 登记 / 严格模式策略、客户端本地生成 Key 的哈希注册、换发与删除 / 证书分配撤销后的 403、后台与门户的失效标记、改凭据身份时作废 Certum 会话与卡片缓存、总限额边界与重置基准、Key 数量上限与上传限流；以及签名校验模块：SHA-256 实现、PE Authenticode 摘要 / 8 字节填充 / authenticatedAttributes、ZIP 解析与 stored/deflate 解压、JAR MANIFEST/SF/signedAttrs 校验与篡改拒绝、APK v2/v3 分块摘要 / signedData 解析 / 证书与重复方案校验）。
+- Worker：`npx tsc --noEmit` 通过，`npm test` 119 项通过（TOTP 命中 RFC 6238 向量、multipart 解析、编码 / 哈希、KV 存储与密码哈希、用户邮箱唯一性、管理员账号初始化与改密码、运行时配置保存回读与默认值（上传上限 100 MB、严格签名开关、严格模式与客户端直传互斥）、设置页说明收进信息图标气泡、签名记录 / 统计 / 用户 / 凭据列表并发批量读取 KV、查杀风险阈值 / 结果缓存 / 上传 SHA-256 校验 / 大文件流式转发与哈希核对 / 直传目标下发与分析 ID 登记 / 严格模式策略、客户端本地生成 Key 的哈希注册、换发与删除 / 证书分配撤销后的 403、后台与门户的失效标记、改凭据身份时作废 Certum 会话与卡片缓存、总限额边界与重置基准、Key 数量上限与上传限流；以及签名校验模块：SHA-256 实现、PE Authenticode 摘要 / 8 字节填充 / authenticatedAttributes、ZIP 解析与 stored/deflate 解压、JAR MANIFEST/SF/signedAttrs 校验与篡改拒绝、APK v2/v3 分块摘要 / signedData 解析 / 证书与重复方案校验）。
 - 真实 Certum 链路已跑通（2026-11，Windows x64）：邮箱 + TOTP 登录成功，`/v1/certificate` 返回 EV 代码签名证书，`/v1/sign` 用真实 SHA-256 摘要换回 512 字节签名，写进 PE 后 `WinVerifyTrust` 返回**签名有效**；加真实 Certum 时间戳后仍有效。
 - 界面：四套主题 × 明暗、中英切换、弹窗、900px 与手机宽度（390 / 563px）逐页核对无横向滚动；登录验证码刷新与校验、系统设置持久化（说明收进信息图标点击展开）、用户级配额与总限额展示、用户改 Key 名称均实测。
-- 客户端：MSVC 14.44 + Windows SDK 10.0.22621 + 静态 OpenSSL 3.5.9 以 `/W4 /permissive-` 零告警编译；Win32 GUI 走通登录 → 换发 Key → 拖拽批量签名 → `WinVerifyTrust` 校验；125% 缩放下布局不裁切。JAR/APK 签名在本地做了交叉验证：用 Node 生成含 deflate / stored / data descriptor 条目的夹具，客户端产出的已签名 JAR 与已签名 APK 交给 Worker 的 `verifyJarUpload` / `verifyApkUpload` 校验全部通过（条目内容、摘要、v2/v3 signedData、证书一致），对已签名文件再次签名后摘要保持一致；另用 CI 构建的 Windows CLI 对本地模拟签名服务跑通严格模式端到端（PE / JAR / APK 上传 → 服务端重算摘要 → 签名写回），PE 的 `WinVerifyTrust` 识别签名结构（自签证书仅根不受信 0x800b0109），JAR 的 CMS 经 `openssl cms -verify` 验证且内容与 `.SF` 一致，APK v2/v3 签名块逐字段解析并通过证书公钥验签；再用官方 `jarsigner`（JDK 21）验证客户端签名的 JAR 输出「jar 已验证」，`apksigner`（Android build-tools 34）对客户端签名的 APK 同时验证 v2 与 v3 通过（`MANIFEST.MF` 已放在 JAR 首位以兼容 `JarInputStream`）。随后用 v1.5 CLI 对线上服务签名真实 JAR / APK 成功，`jarsigner` 验证 JAR 签名与证书链有效（含 DigiCert 时间戳），`apksigner` 验证 APK v2 + v3 通过；旧版 v1.3.1 客户端在同一 Worker 上签名 PE 仍通过 `WinVerifyTrust`（输出「签名有效」），确认严格模式默认关闭时旧客户端保持兼容。
+- 客户端（2.0）：MSVC 14.44 + Windows SDK 10.0.22621 以 `/W4 /permissive-` 零告警编译；本地模拟 Worker 走通 CLI 端到端签名（Office DOCX → WindowsBase `Verify=Success`、`.cat` → 本地校验通过且 `signtool verify` 能解析主签名（自签测试证书与 signtool 自签目录基线一样仅报根不受信）、分离式 `.p7s` → 客户端校验通过、`.cat`/Office 重复 `--skip-signed` 跳过）；Office 篡改检测双方均拒绝；`.cat` 用 Windows SDK `makecat` 生成的目录做结构对照与重复签名测试；代理签名协议与 sha1/256/384/512 实测通过；DEB/RPM/AppImage 产物经 gpg 校验通过。
+- 客户端（1.5）：MSVC 14.44 + Windows SDK 10.0.22621 + 静态 OpenSSL 3.5.9 以 `/W4 /permissive-` 零告警编译；Win32 GUI 走通登录 → 换发 Key → 拖拽批量签名 → `WinVerifyTrust` 校验；125% 缩放下布局不裁切。JAR/APK 签名在本地做了交叉验证：用 Node 生成含 deflate / stored / data descriptor 条目的夹具，客户端产出的已签名 JAR 与已签名 APK 交给 Worker 的 `verifyJarUpload` / `verifyApkUpload` 校验全部通过（条目内容、摘要、v2/v3 signedData、证书一致），对已签名文件再次签名后摘要保持一致；另用 CI 构建的 Windows CLI 对本地模拟签名服务跑通严格模式端到端（PE / JAR / APK 上传 → 服务端重算摘要 → 签名写回），PE 的 `WinVerifyTrust` 识别签名结构（自签证书仅根不受信 0x800b0109），JAR 的 CMS 经 `openssl cms -verify` 验证且内容与 `.SF` 一致，APK v2/v3 签名块逐字段解析并通过证书公钥验签；再用官方 `jarsigner`（JDK 21）验证客户端签名的 JAR 输出「jar 已验证」，`apksigner`（Android build-tools 34）对客户端签名的 APK 同时验证 v2 与 v3 通过（`MANIFEST.MF` 已放在 JAR 首位以兼容 `JarInputStream`）。随后用 v1.5 CLI 对线上服务签名真实 JAR / APK 成功，`jarsigner` 验证 JAR 签名与证书链有效（含 DigiCert 时间戳），`apksigner` 验证 APK v2 + v3 通过；旧版 v1.3.1 客户端在同一 Worker 上签名 PE 仍通过 `WinVerifyTrust`（输出「签名有效」），确认严格模式默认关闭时旧客户端保持兼容。
 - GitHub Actions：4 个平台任务全部 success，8 个产物文件名与主页下载链接一致。Linux GTK3 GUI 在 CI 上真实编译通过，运行时交互未逐一实测。
 
 </details>

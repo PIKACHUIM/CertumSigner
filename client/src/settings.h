@@ -44,6 +44,8 @@ struct Settings {
     bool backup = false;
     /** 签名页的「跳过已有签名」，默认勾选 */
     bool skip_signed = true;
+    /** 生成分离式签名（<文件>.p7s / .sig），不修改原文件 */
+    bool detached = false;
     /** zh | en；空 = 跟随系统语言 */
     std::string lang;
     /** auto | dark | light */

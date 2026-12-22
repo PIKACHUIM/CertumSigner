@@ -1,7 +1,7 @@
 <div align="center">
   <img src="docs/assets/logo.svg" width="112" height="112" alt="logo" />
 
-  <p><em>Turn Certum SimplySign cloud signing into an HTTP API, then sign your own PE / JAR / APK files with a C++ client</em></p>
+  <p><em>Turn Certum SimplySign cloud signing into an HTTP API, then sign your own PE / JAR / APK / PDF / Office / kernel modules and Linux packages with a C++ client</em></p>
   <p>The private key never leaves Certum — no SimplySign Desktop and no signtool on your machine</p>
   <p>Cloud side runs on Cloudflare Workers (Hono + KV); the client is C++17: Win32 GUI on Windows, GTK3 GUI + CLI on Linux</p>
 
@@ -43,7 +43,7 @@ npx wrangler deploy
 
 ## What it does
 
-Certum SimplySign only offers "sign this digest with an RSA key". Normally that means signtool on a Windows box running SimplySign Desktop, with a one-time code typed in by hand. This project moves the whole path to the cloud: the Worker signs in to Certum with email + TOTP, fetches the card and certificate, and exposes signing as an API keyed by a Bearer token; the client computes the format digest, assembles the signature itself (PKCS#7 for PE, CMS for JAR, the v2+v3 signature block for APK) and writes it back into the file.
+Certum SimplySign only offers "sign this digest with an RSA key". Normally that means signtool on a Windows box running SimplySign Desktop, with a one-time code typed in by hand. This project moves the whole path to the cloud: the Worker signs in to Certum with email + TOTP, fetches the card and certificate, and exposes signing as an API keyed by a Bearer token; the client computes the format digest, assembles the signature itself (PKCS#7 for PE, CMS for JAR, the v2+v3 signature block for APK, PDF / Office OPC / Windows catalog / Linux packages, etc.) and writes it back into the file. Since 2.0 you can also import an X.509 private key or an OpenPGP private key in the admin console, or point a credential at a proxy smart card (the local `certumsigner proxy` serves HTTPS + X25519), and each certificate's usage restricts which formats it may sign.
 
 ```
 ┌──────────────────────┐  1. email + TOTP sign-in (CAS/OAuth2)
@@ -53,7 +53,7 @@ Certum SimplySign only offers "sign this digest with an RSA key". Normally that 
 └───┬───────────┬──────┘
     │           │  Bearer csk_xxx (each key is bound to one credential)
     │           ▼
-    │   ┌────────────────────┐  format digest → sign → assemble → write into PE / JAR / APK
+    │   ┌────────────────────┐  format digest → sign → assemble → write into PE / JAR / APK / PDF / Office / packages
     │   │ C++ client         │  Windows: hand-drawn Win32 GUI / Linux: GTK3 GUI
     │   └────────────────────┘
     │
@@ -64,10 +64,10 @@ Certum SimplySign only offers "sign this digest with an RSA key". Normally that 
 
 ### Cloud side (Worker)
 
-- **Multiple Certum credentials**: email + TOTP seed + certificate SHA-1 fingerprint is one credential in KV; keep as many as you need (different accounts / cards), each with its own cached sign-in session and card info.
-- **Digest signing proxy**: `POST /v1/sign` takes one digest or a batch, `algorithm` supports SHA-1 / SHA-256 / SHA-384 / SHA-512, up to 16 digests per cloud call.
+- **Four credential types**: Certum cloud (email + TOTP seed + certificate SHA-1 fingerprint), imported X.509 private key, imported OpenPGP RSA private key, and proxy smart card (the client PC runs `certumsigner proxy`; the Worker forwards digests over HTTPS + X25519). Each credential has a certificate usage — code / document / digest / kernel / kernel cross — and only the formats allowed for that usage can be signed.
+- **Multi-format signing**: `POST /v1/sign` accepts an optional `format` field for usage checks; formats include PE / EFI / SYS, JAR, APK v2+v3, PDF, Office OOXML (DOCX/XLSX/PPTX), Windows catalog (`.cat`), `.ko`, detached CMS (`.p7s`) and OpenPGP RPM / DEB / AppImage / Flatpak (the client does not support post-hoc Flatpak signing yet). The client picks the digest algorithm; `algorithm` supports SHA-1 / SHA-256 / SHA-384 / SHA-512, up to 16 digests per cloud call.
 - **Malware scanning (optional, per credential)**: each credential can require `off / manual upload / auto upload` and a maximum risk level. Lookups and uploads are relayed by the Worker, backed by VirusTotal or MetaDefender Cloud, cached by raw-file SHA-256. The per-file upload cap defaults to 100 MB, matching the Cloudflare Free / Pro inbound limit.
-- **Strict signing mode**: enabled under Admin → Settings → Malware scanning. Once on, digest-only `POST /v1/sign` calls return `403 artifact_binding_required`; every signature must use `POST /v1/sign/file` with the complete file. The Worker recomputes the raw SHA-256 in request memory, enforces malware scanning, then recomputes the real digest per format (PE / JAR / APK v2+v3) and cross-checks it against the uploaded content before asking Certum to sign. Files are never written to R2 / KV or any persistent storage.
+- **Strict signing mode**: enabled under Admin → Settings → Malware scanning. Once on, digest-only `POST /v1/sign` calls return `403 artifact_binding_required`; every signature must use `POST /v1/sign/file` with the complete file. The Worker recomputes the raw SHA-256 in request memory, enforces malware scanning, then recomputes the real digest per format (PE / EFI / SYS / JAR / APK v2+v3 / PDF / `.ko` / detached) and cross-checks it against the uploaded content before asking Certum to sign. Files are never written to R2 / KV or any persistent storage. Office, `.cat` and RPM/DEB/AppImage are not yet supported in strict mode; the client reports this explicitly.
 - **Admin console** (`/admin`): request volume, success/failure, algorithm mix, 7-day chart, recent signatures; create/edit/disable users, credentials and keys; a full signing log with time, key, credential, digest prefix, result, duration, IP, UA and error.
 - **User portal** (`/user`): sign in with email + password, create a key from the certificates an admin assigned, rename it (key-level quota stays under admin control), and inspect your own calls. When a certificate requires scanning, a Virus Scan page lets you upload unknown files manually. A key's plaintext is shown once; lists only ever display its prefix.
 - **Quotas**: key-level daily quota, user-level daily quota and a user-level **total quota** apply together (0 = unlimited); `/v1/sign` returns `429 quota_exceeded` before touching Certum. The total quota sums every signature made by the account's keys and the console can reset it at any time; each account holds at most 20 keys, and key-level quotas can only be set by an admin.
@@ -77,14 +77,21 @@ Certum SimplySign only offers "sign this digest with an RSA key". Normally that 
 
 ### Desktop client
 
-- **One command**: `certumsigner sign app.exe` uses SHA-256 + RFC3161 timestamp by default; `.jar` and `.apk` are detected by extension and signed too.
-- **PE / JAR / APK**:
-  - PE (`.exe/.dll/.sys/.ocx` etc.): Authenticode digest + PKCS#7 written into the certificate table; SHA-1 / SHA-256 / SHA-384 / SHA-512 can be combined, the first goes into the certificate table and the rest ride along as nested signatures (`SPC_NESTED_SIGNATURE`).
+- **One command**: `certumsigner sign app.exe` uses SHA-256 + RFC3161 timestamp by default; the format is detected by extension and `.exe/.dll/.sys/.efi/.cat`, `.jar`, `.apk`, `.pdf`, `.docx/.xlsx/.pptx`, `.ko`, `.rpm/.deb/.appimage` are all supported, and `--detached` emits `.p7s` / OpenPGP `.sig`.
+- **Per-format implementation**:
+  - PE (`.exe/.dll/.sys/.ocx/.efi` etc.): Authenticode digest + PKCS#7 written into the certificate table; SHA-1 / SHA-256 / SHA-384 / SHA-512 can be combined, the first goes into the certificate table and the rest ride along as nested signatures (`SPC_NESTED_SIGNATURE`).
+  - Windows catalog (`.cat`): parses the CTL in the existing catalog, builds the Authenticode catalog attributes (`contentType + messageDigest + SpcSpOpusInfo`) and reuses the cloud signature to assemble PKCS#7; supports local verification.
   - JAR: emits JDK-compatible `META-INF/MANIFEST.MF`, `CERT.SF` and `CERT.RSA` (RFC 5652 CMS SignedData, SHA-256); existing compressed entry data is preserved verbatim and old signatures are replaced, so re-signing works.
   - APK: writes APK Signature Scheme **v2 + v3** blocks (RSA PKCS#1 v1.5 + SHA-256, 1 MB chunked content digest), replaces any existing signing block and fixes the EOCD. Legacy v1 (JAR) APK signing is out of scope; Android 7.0+ verifies v2.
-- **Own signature assembly**: no signtool / apksigner / jarsigner involved. Everything except the signing call happens locally, and the returned signature is verified against the certificate public key before it is written (`verify` uses WinVerifyTrust on Windows).
-- **Strict-mode upload**: when the server enables strict signing, the client uploads the complete file to `/v1/sign/file` and lets the server recompute and verify the digest before signing.
-- **GUI**: hand-drawn Win32 on Windows (no console window), GTK3 on Linux; drop files in, batch sign, live status pills, optionally skip files that are already signed.
+  - PDF: appends the signature field and CMS/PKCS#7 via incremental update (SHA-256) without rewriting original bytes; `verify` checks the last signature.
+  - Office (`.docx/.xlsx/.pptx`): native OPC XML-DSig parts `_xmlsignatures/sig1.xml`, relationship transform and canonical SignedInfo, with the cloud signing SHA-256(SignedInfo); supports overwrite re-signing and local verification.
+  - Kernel module (`.ko`): generates the standard module digest, then appends a CMS without signedAttrs per the `scripts/sign-file` rules (SHA-256).
+  - Detached signature: `--detached` emits `<file>.p7s` (CMS) or `<file>.sig` (OpenPGP credential); the original file is untouched.
+  - Linux packages (OpenPGP credential required): RPM writes RSAHEADER + legacy PGP signature header; DEB writes the `_gpgorigin` member; AppImage writes `.sha256_sig` / `.sig_key` sections. Flatpak must be signed while the OSTree commit is built; the client cannot add a signature to a finished `.flatpak`.
+- **Own signature assembly**: no signtool / apksigner / jarsigner involved. Everything except the signing call happens locally, and the returned signature is verified against the certificate public key before it is written (`verify` uses local verification for PDF / Office / `.cat` / detached / `.ko` and WinVerifyTrust for PE / JAR / APK).
+- **Strict-mode upload**: when the server enables strict signing, the client uploads the complete file to `/v1/sign/file` and lets the server recompute and verify the digest before signing (Office / `.cat` / RPM / DEB / AppImage are not yet supported in strict mode and fail with a clear error).
+- **GUI**: hand-drawn Win32 on Windows (no console window), GTK3 on Linux; drop files in, batch sign, live status pills, optionally skip files that are already signed and enable "detached signature (.p7s)"; the verify button reuses the unified local verification.
+- **Proxy smart card service**: `certumsigner proxy` starts an HTTPS service on a Windows PC with the smart card, generates and persists an X25519 identity + self-signed TLS certificate, and signs through CNG / CryptoAPI; in the admin console fill in the proxy URL, API public key and certificate SHA-256.
 - **Timestamp fallback**: when enterprise security software blocks the TSA, the client retries through the Worker's `/v1/timestamp` proxy (APK v2/v3 signature blocks carry no RFC3161 timestamp).
 - **Pre-sign malware check**: when the certificate requires scanning (or the server enables strict mode), the client hashes the raw file; auto mode uploads through the Worker and polls, manual mode points to `/user/scan` or `certumsigner scan`.
 - **Bilingual UI with light/dark themes**, and proper support for Chinese and space-containing paths.
@@ -108,7 +115,7 @@ Sign in ──► Sign ⇄ Keys ⇄ Settings
 
 1. **Sign in**: server URL (your Worker domain), email, password; Enter submits.
 2. **Keys**: synced live with the platform. Each row shows the bound certificate, key prefix, daily quota and whether this machine holds the secret (`Saved locally` / `Platform only` / `Gone on platform`). `Use` switches to a locally stored secret without touching other devices; only when there is no local copy does it offer to rotate. `Rotate` and `Delete` act on the platform and revoke the key everywhere. When creating a key the **secret is generated locally** and only its SHA-256 plus prefix are sent to the platform. After sign-in the client reuses the current key when it still belongs to the account, otherwise it stays on the keys page.
-3. **Sign**: drop files in or click upload, delete items individually or sign the batch; each row shows queued / scanning / signing / signed / failed (the failure reason sits on the row's second line) / skipped. `Verify` calls `WinVerifyTrust` on Windows.
+3. **Sign**: drop files in or click upload, delete items individually or sign the batch; each row shows queued / scanning / signing / signed / failed (the failure reason sits on the row's second line) / skipped. `Verify` runs WinVerifyTrust for PE / JAR / APK and the built-in local checks for PDF / Office / `.cat` / `.ko` / detached signatures.
 
 Settings is split into connection, signing options (algorithms, timestamp, built-in TSA, backup), interface (language / theme) and about (in-app AGPL notice, project URL, sign out again). Settings live in `%APPDATA%\CertumSigner\config.json`, so the next launch lands on the sign page.
 
@@ -126,13 +133,23 @@ certumsigner sign legacy.dll --sha1               # old systems (EV cards reject
 certumsigner sign app.exe --no-timestamp --backup # no timestamp, keep the original
 certumsigner sign lib.jar                         # JAR: MANIFEST.MF + CERT.SF + CERT.RSA (SHA-256)
 certumsigner sign app.apk                         # APK: v2 + v3 signature block (SHA-256)
+certumsigner sign doc.pdf                         # PDF: incremental signature (SHA-256)
+certumsigner sign report.docx                     # Office: DOCX / XLSX / PPTX OPC signature
+certumsigner sign driver.cat                      # Windows catalog: sign an existing .cat
+certumsigner sign module.ko                       # kernel module: PKCS#7 appended signature
+certumsigner sign app.exe --detached              # detached signature: writes app.exe.p7s
+certumsigner sign pkg.deb                         # DEB / RPM / AppImage (OpenPGP credential)
+
+# proxy smart card service (run on the PC with the card)
+certumsigner proxy --print-key                    # print this machine's X25519 public key
+certumsigner proxy --port 8443 --cert <SHA-256>   # start the HTTPS proxy signing service
 
 # malware scan (when the certificate requires manual upload)
 certumsigner scan app.exe                         # upload / poll, print the risk level
 
 # inspect
 certumsigner hash app.exe                         # print the Authenticode digest
-certumsigner verify app.exe                       # Windows: WinVerifyTrust
+certumsigner verify app.exe                       # PE/JAR/APK: WinVerifyTrust; PDF/Office/.cat/detached: local verification
 certumsigner --gui                                # open the GUI
 ```
 
@@ -243,7 +260,7 @@ Batch (one cloud call, up to 16 digests):
 {"hashes": ["<hash1>", "<hash2>"], "algorithm": "sha256", "encoding": "hex"}
 ```
 
-`algorithm` accepts `sha256` (default) / `sha1` / `sha384` / `sha512`, as well as spellings like `sha-256` or `SHA256`. Digest lengths must be exactly 64 / 40 / 96 / 128 hex characters; a wrong length returns `bad_hash`, an unknown name returns `bad_algorithm`.
+`format` is optional; when present the Worker checks it against the credential's certificate usage. `algorithm` accepts `sha256` (default) / `sha1` / `sha384` / `sha512`, as well as spellings like `sha-256` or `SHA256`. Digest lengths must be exactly 64 / 40 / 96 / 128 hex characters; a wrong length returns `bad_hash`, an unknown name returns `bad_algorithm`.
 
 > With strict signing mode enabled in the admin console, `POST /v1/sign` always returns `403 artifact_binding_required`; clients must upload the complete file to `POST /v1/sign/file` below.
 
@@ -405,8 +422,8 @@ Assign the Finnox certificate to the signing account in the admin console, creat
 - Stats use read-modify-write on KV and **lose counts under heavy concurrency**; use a Durable Object if you need exact numbers.
 - Opening the console or credential pages may trigger a Certum sign-in (up to 3 OTP retries when not signed in); wrong credentials produce a few failed requests.
 - Certum EV cards reject `SHA1` digests: `/v1/sign` returns `digest_algorithm_unsupported`. Use a certificate that supports it if you really need SHA-1.
-- Supports PE (`.exe/.dll/.sys/.ocx` etc., Authenticode + PKCS#7), JAR (`MANIFEST.MF` + `CERT.SF` + `CERT.RSA`, CMS/PKCS#7) and APK (Signature Scheme v2 + v3 block); no MSI / CAB / scripts, and no legacy APK v1 (JAR) signature is written.
-- JAR and APK are SHA-256 only (they do not take part in PE's multi-algorithm nested signing); APK v2/v3 blocks carry no RFC3161 timestamp; JAR/APK only accept single-volume, non-ZIP64 archives, and encrypted entries or ZIP64 are rejected.
+- Supports PE (`.exe/.dll/.sys/.efi/.ocx` etc., Authenticode + PKCS#7), Windows catalog (`.cat`), JAR (`MANIFEST.MF` + `CERT.SF` + `CERT.RSA`, CMS/PKCS#7), APK (Signature Scheme v2 + v3 block), PDF, Office (`.docx/.xlsx/.pptx`), `.ko`, detached `.p7s`/`.sig`, and OpenPGP RPM / DEB / AppImage; no MSI / CAB / scripts, and no legacy APK v1 (JAR) signature is written. Flatpak has to be signed with `--gpg-sign` / `--gpg-keys` when the OSTree commit is built; the client does not support post-hoc signing of a finished `.flatpak`.
+- JAR / APK / Office / PDF / `.cat` / `.ko` / DEB / RPM / AppImage currently use SHA-256 only (they do not take part in PE's multi-algorithm nested signing); APK v2/v3 blocks and Office signatures carry no RFC3161 timestamp; JAR/APK/Office only accept regular ZIP archives (JAR/APK non-ZIP64 and unencrypted, Office rewrites existing single-volume ZIPs); encrypted entries and ZIP64 are rejected.
 - Malware scanning works on the raw-file SHA-256: up to 32 MB is buffered, 32–650 MB is streamed through the VirusTotal large-file channel, but uploads through the Worker are bounded by the admin per-file cap (default 100 MB) and the domain plan inbound limit, so 650 MB needs an Enterprise zone. Free quotas (4 req/min on VT) also make auto scanning slow; stagger batch signing. In strict mode the Worker reads the complete file into memory, so large files approach the Workers 128 MB memory limit.
 - The VirusTotal public API adds samples to its public corpus and is not licensed for commercial products; use MetaDefender or a private proxy for confidential builds.
 - Workers limits subrequests: a single signing call uses 3–8 of them, so keep batches to a dozen or so digests.
@@ -420,7 +437,8 @@ Assign the Finnox certificate to the signing account in the admin console, creat
 - Worker: `npx tsc --noEmit` passes; `npm test` passes 103 tests (TOTP against RFC 6238 vectors, multipart parsing, encoding/hashing, KV storage and password hashing, unique user emails, admin account setup and password change, runtime config round-trips and defaults (100 MB upload cap, strict-signing switch, strict/direct mutual exclusion), settings hints collapsed into info-icon popovers, concurrent batched KV reads for logs / stats / user / credential lists, scan risk thresholds / result caching / upload SHA-256 verification / streaming large-file relay and hash cross-check / direct-upload target and analysis registration / strict-mode policy, client-generated key hash registration, rotation and deletion / 403 after a certificate assignment is revoked, the unassigned markers in the console and portal, Certum session/card cache invalidation when a credential's identity changes, total-quota boundaries and reset baselines, and the key-count cap with upload rate limiting; plus the signing-verification modules: SHA-256, PE Authenticode digest / 8-byte padding / authenticatedAttributes, ZIP parsing with stored/deflate extraction, JAR MANIFEST/SF/signedAttrs checks and tamper rejections, APK v2/v3 chunked digest / signedData parsing / certificate and duplicate-scheme checks).
 - Real Certum path works end to end (2026-11, Windows x64): email + TOTP sign-in, `/v1/certificate` returns the EV code-signing certificate, `/v1/sign` turns a real SHA-256 digest into a 512-byte signature, and after writing it into a PE `WinVerifyTrust` reports **valid**; still valid with a real Certum timestamp.
 - UI: four themes × light/dark, zh/en switching, dialogs, and mobile widths (390 / 563 px) checked page by page with no horizontal scrolling; captcha refresh and validation, settings persistence (hints collapsed behind info icons), user quotas and self-service key quota edits tested.
-- Client: MSVC 14.44 + Windows SDK 10.0.22621 + static OpenSSL 3.5.9 with `/W4 /permissive-` and no warnings; the Win32 GUI completed sign-in → key rotation → drag-and-drop batch signing → `WinVerifyTrust`, and layout holds at 125% scaling. JAR/APK signing was cross-checked locally: Node generated fixtures with deflate / stored / data-descriptor entries, the signed JAR and APK produced by the client passed the Worker's `verifyJarUpload` / `verifyApkUpload` (entry contents, digests, v2/v3 signedData, certificate match), and re-signing an already signed file kept the digests identical. A CI-built Windows CLI was also run end to end against a local mock signing service in strict mode (PE / JAR / APK upload → server-side digest recomputation → signature written back): PE was recognised by `WinVerifyTrust` (structure valid, only the self-signed root untrusted, 0x800b0109), the JAR CMS verified with `openssl cms -verify` and matched `.SF`, and the APK v2/v3 signing block parsed field by field with valid RSA signatures under the certificate public key; the signed JAR was then checked with the official `jarsigner` (JDK 21), which reports "jar verified", and the signed APK passed both the v2 and v3 checks of `apksigner` (Android build-tools 34); `MANIFEST.MF` is written as the first JAR entry so `JarInputStream` can read it. The v1.5 CLI then signed a real JAR / APK against the production service: `jarsigner` confirmed a valid signature and certificate chain (with a DigiCert timestamp) for the JAR, and `apksigner` confirmed both v2 and v3 for the APK; the old v1.3.1 client still signed a PE on the same Worker and `WinVerifyTrust` reported it valid, confirming old-client compatibility with strict mode off by default.
+- Client (2.0): MSVC 14.44 + Windows SDK 10.0.22621 compiled with `/W4 /permissive-` without warnings; a local mock Worker covered the CLI end to end (Office DOCX → WindowsBase `Verify=Success`, `.cat` → local verification passes and `signtool verify` parses the primary signature — like signtool's own catalog signed with the self-signed test certificate, which only reports an untrusted root, detached `.p7s` → client verification passes, repeated `--skip-signed` skips `.cat` / Office files); Office tampering was rejected by both sides; `.cat` structure was compared against a catalog generated by Windows SDK `makecat` and re-signed; the proxy signing protocol and SHA-1/256/384/512 were tested; DEB/RPM/AppImage outputs verified with gpg.
+- Client (1.5): MSVC 14.44 + Windows SDK 10.0.22621 + static OpenSSL 3.5.9 with `/W4 /permissive-` and no warnings; the Win32 GUI completed sign-in → key rotation → drag-and-drop batch signing → `WinVerifyTrust`, and layout holds at 125% scaling. JAR/APK signing was cross-checked locally: Node generated fixtures with deflate / stored / data-descriptor entries, the signed JAR and APK produced by the client passed the Worker's `verifyJarUpload` / `verifyApkUpload` (entry contents, digests, v2/v3 signedData, certificate match), and re-signing an already signed file kept the digests identical. A CI-built Windows CLI was also run end to end against a local mock signing service in strict mode (PE / JAR / APK upload → server-side digest recomputation → signature written back): PE was recognised by `WinVerifyTrust` (structure valid, only the self-signed root untrusted, 0x800b0109), the JAR CMS verified with `openssl cms -verify` and matched `.SF`, and the APK v2/v3 signing block parsed field by field with valid RSA signatures under the certificate public key; the signed JAR was then checked with the official `jarsigner` (JDK 21), which reports "jar verified", and the signed APK passed both the v2 and v3 checks of `apksigner` (Android build-tools 34); `MANIFEST.MF` is written as the first JAR entry so `JarInputStream` can read it. The v1.5 CLI then signed a real JAR / APK against the production service: `jarsigner` confirmed a valid signature and certificate chain (with a DigiCert timestamp) for the JAR, and `apksigner` confirmed both v2 and v3 for the APK; the old v1.3.1 client still signed a PE on the same Worker and `WinVerifyTrust` reported it valid, confirming old-client compatibility with strict mode off by default.
 - GitHub Actions: all four platform jobs succeed and the 8 assets match the download links on the landing page. The Linux GTK3 GUI really compiles in CI; interactive behaviour there is untested.
 
 </details>

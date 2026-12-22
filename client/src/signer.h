@@ -79,6 +79,8 @@ private:
                       ApiClient &api, std::string &err);
     bool sign_ooxml_file(const std::string &path, const std::string &name, const std::string &file_sha256,
                          ApiClient &api, std::string &err);
+    bool sign_cat_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                       ApiClient &api, std::string &err);
     bool sign_deb_file(const std::string &path, const std::string &name, const std::string &file_sha256,
                        ApiClient &api, std::string &err);
     bool sign_rpm_file(const std::string &path, const std::string &name, const std::string &file_sha256,

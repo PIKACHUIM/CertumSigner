@@ -27,6 +27,7 @@ GtkWidget *g_algo_sha384 = nullptr;
 GtkWidget *g_algo_sha512 = nullptr;
 GtkWidget *g_timestamp = nullptr;
 GtkWidget *g_backup = nullptr;
+GtkWidget *g_detached = nullptr;
 GtkWidget *g_sign = nullptr;
 GtkTextBuffer *g_buffer = nullptr;
 std::atomic<bool> g_busy{false};
@@ -65,13 +66,12 @@ void on_browse(GtkWidget *, gpointer) {
         "_取消", GTK_RESPONSE_CANCEL, "_打开", GTK_RESPONSE_ACCEPT, nullptr);
 
     GtkFileFilter *filter = gtk_file_filter_new();
-    gtk_file_filter_set_name(filter, "可签名文件 (*.exe, *.dll, *.sys, *.jar, *.apk)");
-    gtk_file_filter_add_pattern(filter, "*.exe");
-    gtk_file_filter_add_pattern(filter, "*.dll");
-    gtk_file_filter_add_pattern(filter, "*.sys");
-    gtk_file_filter_add_pattern(filter, "*.ocx");
-    gtk_file_filter_add_pattern(filter, "*.jar");
-    gtk_file_filter_add_pattern(filter, "*.apk");
+    gtk_file_filter_set_name(filter,
+                             "可签名文件 (*.exe, *.dll, *.sys, *.efi, *.cat, *.jar, *.apk, *.pdf, *.ko, "
+                             "*.docx, *.xlsx, *.pptx, *.rpm, *.deb, *.appimage)");
+    const char *patterns[] = {"*.exe", "*.dll", "*.sys", "*.efi", "*.ocx", "*.cat", "*.jar", "*.apk",
+                              "*.pdf", "*.ko", "*.docx", "*.xlsx", "*.pptx", "*.rpm", "*.deb", "*.appimage"};
+    for (const char *pattern : patterns) gtk_file_filter_add_pattern(filter, pattern);
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), filter);
 
     if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
@@ -91,6 +91,7 @@ struct SignJob {
     std::vector<std::string> algorithms;
     bool timestamp = true;
     bool backup = false;
+    bool detached = false;
 };
 
 bool checked(GtkWidget *button) { return button && gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(button)) != 0; }
@@ -112,6 +113,7 @@ void on_sign(GtkWidget *, gpointer) {
     }
     job->timestamp = checked(g_timestamp);
     job->backup = checked(g_backup);
+    job->detached = checked(g_detached);
 
     if (job->server.empty() || job->key.empty() || job->path.empty()) {
         append_log("请先填写 Worker 地址、API Key 和目标文件。");
@@ -136,6 +138,7 @@ void on_sign(GtkWidget *, gpointer) {
         signer.options.algorithms = job->algorithms;
         signer.options.timestamp = job->timestamp;
         signer.options.backup = job->backup;
+        signer.options.detached = job->detached;
         signer.log = [](const std::string &message) { append_log(message); };
 
         std::string error;
@@ -205,8 +208,10 @@ int gui_main(int argc, char **argv) {
     g_timestamp = gtk_check_button_new_with_label("添加时间戳");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(g_timestamp), TRUE);
     g_backup = gtk_check_button_new_with_label("备份原文件");
+    g_detached = gtk_check_button_new_with_label("分离式签名（.p7s）");
     gtk_box_pack_start(GTK_BOX(options), g_timestamp, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(options), g_backup, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(options), g_detached, FALSE, FALSE, 0);
     add_row(grid, 4, "选项", options, 520);
 
     g_sign = gtk_button_new_with_label("开始签名");
@@ -244,7 +249,7 @@ int gui_main(int argc, char **argv) {
     } else {
         append_log("读取配置失败：" + error);
     }
-    append_log("CertumSigner 1.0 —— 私钥在 Certum 云端，本机只转发摘要。");
+    append_log("CertumSigner 2.0 —— 私钥在 Certum 云端，本机只转发摘要。");
 
     g_signal_connect(browse, "clicked", G_CALLBACK(on_browse), nullptr);
     g_signal_connect(g_sign, "clicked", G_CALLBACK(on_sign), nullptr);

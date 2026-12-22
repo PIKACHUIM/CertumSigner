@@ -3,9 +3,6 @@
 #include "api.h"
 #include "digest.h"
 #include "gui.h"
-#include "ko.h"
-#include "ooxml.h"
-#include "pdf.h"
 #include "pe.h"
 #include "pkcs7.h"
 #include "proxy_server.h"
@@ -13,51 +10,18 @@
 #include "settings.h"
 #include "signer.h"
 #include "util.h"
+#include "verify.h"
 
 #include <cstdio>
 #include <iostream>
 #include <string>
 #include <vector>
 
-#if defined(_WIN32)
-#include <windows.h>
-#include <softpub.h>
-#include <wintrust.h>
-#endif
-
 namespace cs {
 
 namespace {
 
 const char *kVersion = "2.0.0";
-
-#if defined(_WIN32)
-std::wstring widen_utf8(const std::string &text) {
-    if (text.empty()) return std::wstring();
-    int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (length <= 0) return std::wstring();
-    std::wstring out(static_cast<size_t>(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), length);
-    return out;
-}
-
-// WinVerifyTrust 的返回值里，只有一部分真的代表“签名坏了”
-const char *wintrust_hint(LONG status) {
-    switch (status) {
-    case TRUST_E_NOSIGNATURE: return "文件没有 Authenticode 签名";
-    case TRUST_E_BAD_DIGEST: return "摘要与签名不符（签名后文件被改过）";
-    case TRUST_E_CERT_SIGNATURE: return "证书自身的签名校验失败";
-    case TRUST_E_EXPLICIT_DISTRUST: return "证书被管理员显式不信任";
-    case TRUST_E_SUBJECT_NOT_TRUSTED: return "签名主体不受信任";
-    case CERT_E_UNTRUSTEDROOT: return "签名结构有效，但根证书不在受信任列表（自签或测试证书常见）";
-    case CERT_E_CHAINING: return "证书链构建失败（缺中间证书）";
-    case CERT_E_EXPIRED: return "签名证书已过期";
-    case CERT_E_REVOKED: return "签名证书已被吊销";
-    case CRYPT_E_SECURITY_SETTINGS: return "本机安全策略禁止验证该签名";
-    default: return nullptr;
-    }
-}
-#endif
 
 void print_usage() {
     std::cout
@@ -73,9 +37,9 @@ void print_usage() {
         << "                     [--tls-cert <pem>] [--tls-key <pem>] [--print-key]\n"
         << "  certumsigner --gui\n\n"
         << "签名选项：\n"
-        << "  支持 PE（.exe/.dll/.efi/.sys 等）、PDF、JAR（.jar）、APK（.apk，v2 + v3）\n"
+        << "  支持 PE（.exe/.dll/.efi/.sys 等）、Windows 目录（.cat）、PDF、JAR（.jar）、APK（.apk，v2 + v3）\n"
         << "  Office（.docx/.xlsx/.pptx）、内核模块（.ko）、分离式签名（--detached → .p7s）\n"
-        << "  RPM / DEB / AppImage / Flatpak（需要导入 OpenPGP 凭据）\n"
+        << "  RPM / DEB / AppImage（需要导入 OpenPGP 凭据）；Flatpak 需在打包时签名，暂不支持后补\n"
         << "  --server <URL>       Worker 地址（默认取配置，例如 https://sign.example.com）\n"
         << "  --api-key <KEY>      Worker 后台创建的 csk_… Key\n"
         << "  --sha1|--sha256|--sha384|--sha512\n"
@@ -257,7 +221,7 @@ bool parse_args(int argc, char **argv, ParsedArgs &out, std::string &err) {
 
 bool is_signable_extension(const std::string &path) {
     const std::string lower = to_lower(path);
-    const char *extensions[] = {".exe", ".dll", ".sys", ".ocx", ".cpl", ".efi", ".scr", ".node",
+    const char *extensions[] = {".exe", ".dll", ".sys", ".ocx", ".cpl", ".efi", ".scr", ".node", ".cat",
                                 ".jar", ".apk", ".pdf", ".ko", ".docx", ".xlsx", ".pptx",
                                 ".rpm", ".deb", ".appimage", ".flatpak"};
     for (const char *ext : extensions) {
@@ -468,131 +432,13 @@ int run_verify(const ParsedArgs &args) {
         std::cerr << "用法：certumsigner verify <文件> [--sig <分离式签名>]\n";
         return 1;
     }
-    const std::string &path = args.positionals[0];
-    if (!file_exists(path)) {
-        std::cerr << "文件不存在：" << path << "\n";
-        return 1;
+    const VerifyResult result = verify_file(args.positionals[0], args.sig_path);
+    if (result.code == 0) {
+        std::cout << result.message << "\n";
+    } else {
+        std::cerr << result.message << "\n";
     }
-    const std::string lower = to_lower(path);
-
-    if (ends_with(lower, ".pdf")) {
-        std::string data;
-        std::string err;
-        if (!read_file(path, data, err)) {
-            std::cerr << err << "\n";
-            return 1;
-        }
-        std::string summary;
-        if (!pdf::verify_last_signature(data, summary, err)) {
-            std::cerr << "校验未通过：" << err << "\n";
-            return 1;
-        }
-        std::cout << "签名有效" << (summary.empty() ? "" : "（" + summary + "）") << "\n";
-        return 0;
-    }
-
-    if (ends_with(lower, ".ko")) {
-        std::string data;
-        std::string err;
-        if (!read_file(path, data, err)) {
-            std::cerr << err << "\n";
-            return 1;
-        }
-        std::string content;
-        std::string signature;
-        if (!ko::split_signed(data, content, signature, err)) {
-            std::cerr << "校验未通过：" << err << "\n";
-            return 1;
-        }
-        std::cout << "签名结构有效（内核模块 PKCS#7 签名 " << signature.size()
-                  << " 字节；实际信任校验由内核按信任密钥环完成，可用 modinfo -F signer / insmod 验证）\n";
-        return 0;
-    }
-
-    if (ends_with(lower, ".docx") || ends_with(lower, ".xlsx") || ends_with(lower, ".pptx")) {
-        std::string summary;
-        std::string err;
-        if (!ooxml::verify(path, summary, err)) {
-            std::cerr << "校验未通过：" << err << "\n";
-            return 1;
-        }
-        std::cout << "签名有效" << (summary.empty() ? "" : "（" + summary + "）") << "\n";
-        return 0;
-    }
-
-    const bool is_sig_file = ends_with(lower, ".p7s") || ends_with(lower, ".sig");
-    if (is_sig_file || !args.sig_path.empty() || file_exists(path + ".p7s") || file_exists(path + ".sig")) {
-        std::string sig_path = args.sig_path;
-        std::string target = path;
-        if (sig_path.empty()) {
-            if (is_sig_file) {
-                sig_path = path;
-                target = path.substr(0, path.size() - (ends_with(lower, ".p7s") ? 4 : 4));
-            } else if (file_exists(path + ".p7s")) {
-                sig_path = path + ".p7s";
-            } else {
-                sig_path = path + ".sig";
-            }
-        }
-        std::string sig;
-        std::string content;
-        std::string err;
-        if (!read_file(sig_path, sig, err)) {
-            std::cerr << err << "\n";
-            return 1;
-        }
-        if (!read_file(target, content, err)) {
-            std::cerr << "找不到被签名的原始文件：" << target << "\n";
-            return 1;
-        }
-        if (sig.find("-----BEGIN PGP SIGNATURE-----") != std::string::npos) {
-            std::cerr << "暂不支持在客户端直接校验 OpenPGP 签名，请使用 gpg --verify " << sig_path << " " << target
-                      << "\n";
-            return 2;
-        }
-        std::string summary;
-        if (!verify_cms_detached(sig, content, "sha256", summary, err)) {
-            std::cerr << "校验未通过：" << err << "\n";
-            return 1;
-        }
-        std::cout << "签名有效" << (summary.empty() ? "" : "（" + summary + "）") << "\n";
-        return 0;
-    }
-
-#if defined(_WIN32)
-    std::wstring wide = widen_utf8(path);
-    WINTRUST_FILE_INFO file_info{};
-    file_info.cbStruct = sizeof(file_info);
-    file_info.pcwszFilePath = wide.c_str();
-
-    WINTRUST_DATA data{};
-    data.cbStruct = sizeof(data);
-    data.dwUIChoice = WTD_UI_NONE;
-    data.fdwRevocationChecks = WTD_REVOKE_NONE;
-    data.dwUnionChoice = WTD_CHOICE_FILE;
-    data.pFile = &file_info;
-    data.dwStateAction = WTD_STATEACTION_VERIFY;
-    data.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
-
-    GUID policy = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-    LONG status = WinVerifyTrust(nullptr, &policy, &data);
-    data.dwStateAction = WTD_STATEACTION_CLOSE;
-    WinVerifyTrust(nullptr, &policy, &data);
-
-    if (status == ERROR_SUCCESS) {
-        std::cout << "签名有效\n";
-        return 0;
-    }
-
-    std::cout << "校验未通过（0x" << std::hex << static_cast<unsigned long>(status) << std::dec << "）";
-    const char *hint = wintrust_hint(status);
-    if (hint) std::cout << "：" << hint;
-    std::cout << "\n";
-    return 1;
-#else
-    std::cerr << "Linux 上没有 WinVerifyTrust；请用 osslsigncode verify 或 Windows 的 signtool 校验。\n";
-    return 2;
-#endif
+    return result.code;
 }
 
 int run_sign(const ParsedArgs &args) {
