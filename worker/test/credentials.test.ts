@@ -180,12 +180,15 @@ test("证书用途与签名格式、凭据类型匹配", () => {
   assert.equal(formatAllowsKind("rpm", "openpgp"), true);
   assert.equal(formatAllowsKind("rpm", "x509"), false);
   assert.equal(formatAllowsKind("pdf", "openpgp"), false);
+  assert.equal(formatAllowsKind("detached", "openpgp"), true);
+  assert.equal(formatAllowsKind("detached", "x509"), true);
 
   assert.doesNotThrow(() => assertUsageForFormat(x509, "pdf"));
   assert.doesNotThrow(() => assertUsageForFormat(x509, "ooxml"));
   assert.throws(() => assertUsageForFormat(x509, "pe"), /不能用于 pe/);
   assert.doesNotThrow(() => assertUsageForFormat(openpgp, "rpm"));
   assert.doesNotThrow(() => assertUsageForFormat(openpgp, "deb"));
+  assert.doesNotThrow(() => assertUsageForFormat(openpgp, "detached"));
 
   const codeX509 = { kind: "x509", usage: "code" } as CredentialRecord;
   assert.throws(() => assertUsageForFormat(codeX509, "rpm"), /OpenPGP/);

@@ -70,6 +70,8 @@ export function normalizeArtifactFormat(raw: unknown): ArtifactFormat {
 const OPENPGP_FORMATS: readonly ArtifactFormat[] = ["rpm", "deb", "appimage", "flatpak"];
 
 export function formatAllowsKind(format: ArtifactFormat, kind: CredentialKind): boolean {
+  // 分离式签名既可以是 X.509 CMS（.p7s），也可以是 OpenPGP（.sig）
+  if (format === "detached") return true;
   const needsOpenPgp = OPENPGP_FORMATS.includes(format);
   return needsOpenPgp ? kind === "openpgp" : kind !== "openpgp";
 }

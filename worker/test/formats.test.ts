@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 
 import type { CredentialRecord, Env } from "../src/types.ts";
-import { buildDetachedSignedAttrs, verifyUploadedArtifact } from "../src/signing/index.ts";
+import { buildDetachedSignedAttrs, buildOpenPgpSignatureTrailer, verifyUploadedArtifact } from "../src/signing/index.ts";
 import { buildSelfSignedCertPem, makeRsaKey } from "./crypto-fixtures.ts";
 import { x25519, x25519PublicKey } from "../src/lib/x25519.ts";
 import { rsaSignDigest, parsePrivateKeyPem } from "../src/signing/rsa.ts";
@@ -74,6 +74,26 @@ test("分离式 CMS 与 .ko 严格校验：signedAttrs 必须与上传文件摘�
   await assert.rejects(
     () => verifyUploadedArtifact({ ...meta, signedAttrs: "not-base64!!" }, file, null),
     /base64/,
+  );
+
+  // OpenPGP 分离签名（.sig）：SHA-256(文件 + v4 签名尾部)
+  const hashed = new Uint8Array([0x05, 0x02, 0x69, 0x00, 0x00, 0x01]);
+  const pgp = await verifyUploadedArtifact(
+    { format: "detached", algorithm: "sha256", openpgp: { sigType: 1, hashAlgo: 8, hashedSubpackets: b64(hashed) } },
+    file,
+    null,
+  );
+  assert.equal(pgp.format, "detached");
+  assert.equal(pgp.sha256, sha);
+  assert.equal(pgp.digests[0], sha256Hex(concat([file, buildOpenPgpSignatureTrailer(1, hashed)])));
+  await assert.rejects(
+    () =>
+      verifyUploadedArtifact(
+        { format: "detached", algorithm: "sha256", openpgp: { sigType: 1, hashAlgo: "sha1", hashedSubpackets: "AA==" } },
+        file,
+        null,
+      ),
+    /只支持 SHA-256/,
   );
 });
 

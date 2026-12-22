@@ -37,12 +37,18 @@ export interface ApkUploadMeta {
   signers: ApkSignerMeta[];
 }
 
-/** 分离式 CMS（.p7s/.sig）、内核模块 .ko、PDF：客户端提交 signedAttrs，服务端复算并核对 */
+/** 分离式 CMS（.p7s）、内核模块 .ko、PDF：客户端提交 signedAttrs，服务端复算并核对 */
 export interface SignedAttrsUploadMeta {
   format: "detached" | "ko" | "pdf";
   algorithm?: string;
-  signedAttrs: string;
+  signedAttrs?: string;
   digest?: string;
+  /** OpenPGP 分离签名（.sig）：服务端按文件 + 签名尾部复算哈希 */
+  openpgp?: {
+    sigType?: number;
+    hashAlgo?: number | string;
+    hashedSubpackets?: string;
+  };
 }
 
 export type UploadMeta = PeUploadMeta | JarUploadMeta | ApkUploadMeta | SignedAttrsUploadMeta;
@@ -77,6 +83,58 @@ function decodeSignedAttrs(meta: SignedAttrsUploadMeta): Uint8Array {
   }
 }
 
+/** OpenPGP v4 签名尾部：被签数据 = 文件原文 + 尾部 */
+export function buildOpenPgpSignatureTrailer(sigType: number, hashedSubpackets: Uint8Array): Uint8Array {
+  const out = new Uint8Array(6 + hashedSubpackets.length + 6);
+  out[0] = 4;
+  out[1] = sigType & 0xff;
+  out[2] = 1; // RSA
+  out[3] = 8; // SHA-256
+  out[4] = (hashedSubpackets.length >> 8) & 0xff;
+  out[5] = hashedSubpackets.length & 0xff;
+  out.set(hashedSubpackets, 6);
+  const p = 6 + hashedSubpackets.length;
+  const length = 6 + hashedSubpackets.length;
+  out[p] = 4;
+  out[p + 1] = 0xff;
+  out[p + 2] = (length >>> 24) & 0xff;
+  out[p + 3] = (length >>> 16) & 0xff;
+  out[p + 4] = (length >>> 8) & 0xff;
+  out[p + 5] = length & 0xff;
+  return out;
+}
+
+function verifyOpenPgpDetached(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta): VerifiedUpload {
+  const info = meta.openpgp;
+  if (!info || typeof info !== "object") {
+    throw new SigningVerifyError("bad_request", "缺少 meta.openpgp");
+  }
+  const sigType = info.sigType === undefined ? 0 : Number(info.sigType);
+  if (!Number.isInteger(sigType) || sigType < 0 || sigType > 255) {
+    throw new SigningVerifyError("bad_request", "meta.openpgp.sigType 不合法");
+  }
+  const hashAlgo = info.hashAlgo === undefined ? 8 : info.hashAlgo;
+  if (hashAlgo !== 8 && String(hashAlgo).toLowerCase() !== "sha256") {
+    throw new SigningVerifyError("bad_algorithm", "OpenPGP 签名目前只支持 SHA-256");
+  }
+  if (typeof info.hashedSubpackets !== "string" || !info.hashedSubpackets.trim()) {
+    throw new SigningVerifyError("bad_request", "缺少 meta.openpgp.hashedSubpackets");
+  }
+  let hashed: Uint8Array;
+  try {
+    hashed = base64Decode(info.hashedSubpackets);
+  } catch {
+    throw new SigningVerifyError("bad_request", "meta.openpgp.hashedSubpackets 不是合法 base64");
+  }
+  if (hashed.length > 65535) {
+    throw new SigningVerifyError("bad_request", "OpenPGP 哈希子包过长");
+  }
+  const sha256 = sha256HexFrom([fileBytes]);
+  const trailer = buildOpenPgpSignatureTrailer(sigType, hashed);
+  const digest = sha256HexFrom([fileBytes, trailer]);
+  return { format: "detached", sha256, digests: [digest] };
+}
+
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -85,6 +143,9 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 function verifyDetachedOrKo(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta, format: "detached" | "ko"): VerifiedUpload {
+  if (format === "detached" && meta.openpgp) {
+    return verifyOpenPgpDetached(fileBytes, meta);
+  }
   const sha256 = sha256HexFrom([fileBytes]);
   const submitted = decodeSignedAttrs(meta);
   const expected = buildDetachedSignedAttrs(sha256);
