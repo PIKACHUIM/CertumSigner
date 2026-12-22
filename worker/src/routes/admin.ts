@@ -38,9 +38,12 @@ import {
   createCredential,
   CRED_CARD_PREFIX,
   credentialCacheImpact,
+  credentialKind,
   deleteCredential,
   getCredential,
   listCredentials,
+  normalizeCertUsage,
+  normalizeCredentialKind,
   normalizeScanMode,
   setCredentialEnabled,
   updateCredential,
@@ -166,6 +169,10 @@ function backWith(c: Context<AdminEnv>, path: string, kind: "ok" | "error", mess
 async function credentialStatuses(env: Env, credentials: CredentialRecord[]): Promise<Record<string, CredentialStatus>> {
   const out: Record<string, CredentialStatus> = {};
   for (const cred of credentials) {
+    if (credentialKind(cred) !== "certum") {
+      out[cred.id] = {};
+      continue;
+    }
     const session = await peekSession(env, cred);
     const card = await peekCard(env, cred);
     out[cred.id] = {
@@ -550,10 +557,20 @@ secure.post("/credentials", async (c) => {
 
   try {
     const cred = await createCredential(c.env, {
+      kind: normalizeCredentialKind(one(form, "kind")),
+      usage: normalizeCertUsage(one(form, "usage")),
       label: one(form, "label"),
       email: one(form, "email"),
       otp: one(form, "otp"),
       certificateSha1: one(form, "certificateSha1") || undefined,
+      x509CertPem: one(form, "x509CertPem"),
+      x509ChainPem: one(form, "x509ChainPem"),
+      x509PrivateKeyPem: one(form, "x509PrivateKeyPem"),
+      openpgpPublicKey: one(form, "openpgpPublicKey"),
+      openpgpPrivateKey: one(form, "openpgpPrivateKey"),
+      proxyUrl: one(form, "proxyUrl"),
+      proxyPublicKey: one(form, "proxyPublicKey"),
+      proxyCertificateSha256: one(form, "proxyCertificateSha256"),
       scanMode: normalizeScanMode(one(form, "scanMode")),
       scanMaxRisk: clampScanRisk(one(form, "scanMaxRisk")),
       createdBy: c.get("adminSession").id,
@@ -573,12 +590,22 @@ secure.post("/credentials/:id/update", async (c) => {
   if (!existing) return backWith(c, "/admin/credentials", "error", tr(c)("msg.notFoundCred"));
 
   try {
+    const kind = credentialKind(existing);
     const patch = {
       label: one(form, "label") || undefined,
+      usage: form["usage"] !== undefined ? normalizeCertUsage(one(form, "usage")) : undefined,
       email: one(form, "email") || undefined,
       otp: one(form, "otp") || undefined,
       // 空字符串表示「清掉证书指纹」，与「没提交」区分开
       certificateSha1: one(form, "certificateSha1"),
+      x509CertPem: kind === "x509" ? one(form, "x509CertPem") : undefined,
+      x509ChainPem: kind === "x509" ? one(form, "x509ChainPem") : undefined,
+      x509PrivateKeyPem: kind === "x509" ? one(form, "x509PrivateKeyPem") : undefined,
+      openpgpPublicKey: kind === "openpgp" ? one(form, "openpgpPublicKey") : undefined,
+      openpgpPrivateKey: kind === "openpgp" ? one(form, "openpgpPrivateKey") : undefined,
+      proxyUrl: kind === "proxy" ? one(form, "proxyUrl") : undefined,
+      proxyPublicKey: kind === "proxy" ? one(form, "proxyPublicKey") : undefined,
+      proxyCertificateSha256: kind === "proxy" ? one(form, "proxyCertificateSha256") : undefined,
       // 老页面没有这两个字段时保持原值，避免保存一次就把查杀关掉
       scanMode: form["scanMode"] !== undefined ? normalizeScanMode(one(form, "scanMode")) : undefined,
       scanMaxRisk: form["scanMaxRisk"] !== undefined ? clampScanRisk(one(form, "scanMaxRisk")) : undefined,
@@ -620,6 +647,9 @@ secure.post("/credentials/:id/login", async (c) => {
   if (!(await checkCsrf(c, form))) return csrfFail(c);
   const cred = await getCredential(c.env, c.req.param("id"));
   if (!cred) return backWith(c, "/admin/credentials", "error", tr(c)("msg.notFoundCred"));
+  if (credentialKind(cred) !== "certum") {
+    return backWith(c, "/admin/credentials", "error", tr(c)("msg.credOnlyCertum"));
+  }
 
   try {
     const session = await getSessionFor(c.env, cred, { force: true });
@@ -637,6 +667,9 @@ secure.post("/credentials/:id/certificate", async (c) => {
   if (!(await checkCsrf(c, form))) return csrfFail(c);
   const cred = await getCredential(c.env, c.req.param("id"));
   if (!cred) return backWith(c, "/admin/credentials", "error", tr(c)("msg.notFoundCred"));
+  if (credentialKind(cred) !== "certum") {
+    return backWith(c, "/admin/credentials", "error", tr(c)("msg.credOnlyCertum"));
+  }
 
   try {
     const card = await refreshCardFor(c.env, cred);

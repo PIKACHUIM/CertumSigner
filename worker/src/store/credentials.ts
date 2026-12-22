@@ -328,7 +328,9 @@ export async function updateCredential(
     validateX509(cert, key);
     record.x509CertPem = cert;
     record.x509PrivateKeyPem = key;
-    if (patch.x509ChainPem !== undefined) record.x509ChainPem = patch.x509ChainPem.trim();
+    if (patch.x509ChainPem !== undefined && patch.x509ChainPem.trim()) {
+      record.x509ChainPem = patch.x509ChainPem.trim();
+    }
   } else if (kind === "openpgp") {
     const priv =
       patch.openpgpPrivateKey !== undefined

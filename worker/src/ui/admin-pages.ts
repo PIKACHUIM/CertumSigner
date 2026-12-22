@@ -639,6 +639,9 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
   const rows = data.credentials
     .map((cred) => {
       const status = data.statuses[cred.id] ?? {};
+      const kind = cred.kind ?? "certum";
+      const usage = cred.usage ?? "code";
+      const isCertum = kind === "certum";
       const scanMode = cred.scanMode ?? "off";
       const scanText =
         scanMode === "off"
@@ -646,30 +649,53 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
           : `${t(scanMode === "auto" ? "cred.scanAuto" : "cred.scanManual")} · ${t("cred.scanMaxRiskShort", {
               n: cred.scanMaxRisk ?? 0,
             })}`;
+      const kindLabel = t(`cred.kind.${kind}` as Parameters<Translate>[0]);
+      const usageLabel = t(`cred.usage.${usage}` as Parameters<Translate>[0]);
+      let detail = "";
+      if (kind === "proxy") {
+        detail = `${t("cred.proxyTarget")}: ${cred.proxyUrl ?? ""} · SHA-256 ${(cred.proxyCertificateSha256 ?? "").slice(0, 16)}…`;
+      } else if (kind === "openpgp") {
+        detail = t("cred.openpgpKey");
+      } else if (kind === "x509") {
+        detail = t("cred.x509CertLabel");
+      }
+      const certCell = isCertum
+        ? cred.certificateSha1
+          ? escapeHtml(cred.certificateSha1)
+          : `<span class="muted">${escapeHtml(t("cred.firstCard"))}</span>`
+        : `<span class="muted">—</span>`;
       return `<tr>
-        <td><strong>${escapeHtml(cred.label)}</strong><div class="small muted">${escapeHtml(cred.email)}</div>
+        <td><strong>${escapeHtml(cred.label)}</strong>${cred.email ? `<div class="small muted">${escapeHtml(cred.email)}</div>` : ""}
+          <div class="small">${pill(kindLabel, "muted")} ${pill(usageLabel, "muted")}</div>
+          ${detail ? `<div class="small muted">${escapeHtml(detail)}</div>` : ""}
           <div class="small">${scanMode === "off" ? `<span class="muted">${escapeHtml(scanText)}</span>` : pill(scanText, "muted")}</div>
           ${cred.lastError ? `<div class="small" style="color:var(--bad)">${escapeHtml(cred.lastError.slice(0, 90))}</div>` : ""}</td>
-        <td class="small mono hide-xs">${
-          cred.certificateSha1 ? escapeHtml(cred.certificateSha1) : `<span class="muted">${escapeHtml(t("cred.firstCard"))}</span>`
-        }</td>
+        <td class="small mono hide-xs">${certCell}</td>
         <td>${cred.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}</td>
         <td class="small">${
-          status.sessionExpiresAt ? fmtTime(status.sessionExpiresAt) : `<span class="muted">${escapeHtml(t("cred.notLoggedIn"))}</span>`
+          !isCertum
+            ? `<span class="muted">${escapeHtml(t("cred.noSession"))}</span>`
+            : status.sessionExpiresAt
+              ? fmtTime(status.sessionExpiresAt)
+              : `<span class="muted">${escapeHtml(t("cred.notLoggedIn"))}</span>`
         }</td>
         <td class="small mono hide-xs">${status.cardSerial ? escapeHtml(status.cardSerial) : "—"}</td>
         <td><div class="row">
           <button class="btn btn--sm" type="button" data-open="dlg-cred-${escapeHtml(cred.id)}">${escapeHtml(
             t("common.edit"),
           )}</button>
-          <form class="inline" method="post" action="/admin/credentials/${escapeHtml(cred.id)}/login">
+          ${
+            isCertum
+              ? `<form class="inline" method="post" action="/admin/credentials/${escapeHtml(cred.id)}/login">
             <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
             <button class="btn btn--sm btn--ghost" type="submit">${escapeHtml(t("cred.testLogin"))}</button>
           </form>
           <form class="inline" method="post" action="/admin/credentials/${escapeHtml(cred.id)}/certificate">
             <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
             <button class="btn btn--sm btn--ghost" type="submit">${escapeHtml(t("cred.refreshCert"))}</button>
-          </form>
+          </form>`
+              : ""
+          }
           <form class="inline" method="post" action="/admin/credentials/${escapeHtml(cred.id)}/toggle">
             <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
             <input type="hidden" name="enabled" value="${cred.enabled ? "0" : "1"}">
@@ -687,10 +713,20 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
     })
     .join("");
 
+  const kindOption = (value: string, selected: string) =>
+    `<option value="${value}"${value === selected ? " selected" : ""}>${escapeHtml(
+      t(`cred.kind.${value}` as Parameters<Translate>[0]),
+    )}</option>`;
+  const usageOption = (value: string, selected: string) =>
+    `<option value="${value}"${value === selected ? " selected" : ""}>${escapeHtml(
+      t(`cred.usage.${value}` as Parameters<Translate>[0]),
+    )}</option>`;
+  const usageOptions = () => ["code", "document", "digest", "kernel", "kernel_cross"].map((item) => usageOption(item, "code")).join("");
+
   const createDialog = formModal({
     id: "dlg-cred-new",
     title: t("cred.new"),
-    hint: t("cred.otpHint"),
+    hint: t("cred.kindHint"),
     action: "/admin/credentials",
     csrf: data.csrf,
     submit: t("common.save"),
@@ -698,13 +734,52 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
     wide: true,
     body: `<div class="form-grid">
       <label class="field">${escapeHtml(t("cred.labelField"))}<input type="text" name="label" placeholder="prod"></label>
-      <label class="field">${escapeHtml(t("cred.email"))}<input type="text" name="email" placeholder="you@example.com" required></label>
-      <label class="field wide">${escapeHtml(t("cred.otp"))}
-        <textarea name="otp" placeholder="otpauth://totp/Certum:you@example.com?secret=…&algorithm=SHA256" required></textarea>
+      <label class="field">${escapeHtml(t("cred.kind"))}
+        <select name="kind" data-kind-select>${kindOption("certum", "certum")}${kindOption("x509", "x509")}${kindOption(
+          "openpgp",
+          "openpgp",
+        )}${kindOption("proxy", "proxy")}</select>
       </label>
-      <label class="field wide">${escapeHtml(t("cred.sha1Field"))}
+      <label class="field">${escapeHtml(t("cred.usage"))}
+        <select name="usage">${usageOptions()}</select>
+      </label>
+      <label class="field" data-kind="certum">${escapeHtml(t("cred.email"))}<input type="text" name="email" placeholder="you@example.com"></label>
+      <label class="field wide" data-kind="certum">${escapeHtml(t("cred.otp"))}
+        <textarea name="otp" placeholder="otpauth://totp/Certum:you@example.com?secret=…&algorithm=SHA256"></textarea>
+        <span class="small muted">${escapeHtml(t("cred.otpHint"))}</span>
+      </label>
+      <label class="field wide" data-kind="certum">${escapeHtml(t("cred.sha1Field"))}
         <input type="text" name="certificateSha1" placeholder="${escapeHtml(t("cred.sha1Hint"))}">
       </label>
+      <label class="field wide" data-kind="x509">${escapeHtml(t("cred.x509Cert"))}
+        <textarea name="x509CertPem" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+      </label>
+      <label class="field wide" data-kind="x509">${escapeHtml(t("cred.x509Chain"))}
+        <textarea name="x509ChainPem" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+      </label>
+      <label class="field wide" data-kind="x509">${escapeHtml(t("cred.x509Key"))}
+        <textarea name="x509PrivateKeyPem" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
+        <span class="small muted">${escapeHtml(t("cred.x509Hint"))}</span>
+      </label>
+      <label class="field wide" data-kind="openpgp">${escapeHtml(t("cred.openpgpPrivate"))}
+        <textarea name="openpgpPrivateKey" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"></textarea>
+        <span class="small muted">${escapeHtml(t("cred.openpgpHint"))}</span>
+      </label>
+      <label class="field wide" data-kind="openpgp">${escapeHtml(t("cred.openpgpPublic"))}
+        <textarea name="openpgpPublicKey" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"></textarea>
+      </label>
+      <label class="field wide" data-kind="proxy">${escapeHtml(t("cred.proxyUrl"))}
+        <input type="text" name="proxyUrl" placeholder="https://192.168.1.10:8443">
+      </label>
+      <label class="field" data-kind="proxy">${escapeHtml(t("cred.proxyPublicKey"))}
+        <input type="text" name="proxyPublicKey" placeholder="43-char base64url">
+      </label>
+      <label class="field" data-kind="proxy">${escapeHtml(t("cred.proxyCertSha"))}
+        <input type="text" name="proxyCertificateSha256" placeholder="64 hex chars">
+      </label>
+      <div class="field wide" data-kind="proxy" style="grid-column:1/-1"><span class="small muted">${escapeHtml(
+        t("cred.proxyHint"),
+      )}</span></div>
       <label class="field">${escapeHtml(t("cred.scanMode"))}
         <select name="scanMode">
           <option value="off">${escapeHtml(t("cred.scanOff"))}</option>
@@ -721,11 +796,61 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
   });
 
   const editDialogs = data.credentials
-    .map((cred) =>
-      formModal({
+    .map((cred) => {
+      const kind = cred.kind ?? "certum";
+      const usage = cred.usage ?? "code";
+      const kindLabel = t(`cred.kind.${kind}` as Parameters<Translate>[0]);
+      const usageSelect = ["code", "document", "digest", "kernel", "kernel_cross"]
+        .map((item) => usageOption(item, usage))
+        .join("");
+      let kindFields = "";
+      if (kind === "certum") {
+        kindFields = `<label class="field">${escapeHtml(t("cred.email"))}
+            <input type="text" name="email" value="${escapeHtml(cred.email)}">
+          </label>
+          <label class="field wide">${escapeHtml(t("cred.otp"))}
+            <textarea name="otp" placeholder="${escapeHtml(t("cred.otpKeep"))}"></textarea>
+          </label>
+          <label class="field wide">${escapeHtml(t("cred.sha1Field"))}
+            <input type="text" name="certificateSha1" value="${escapeHtml(cred.certificateSha1 ?? "")}" placeholder="${escapeHtml(
+              t("cred.sha1Hint"),
+            )}">
+          </label>`;
+      } else if (kind === "x509") {
+        kindFields = `<label class="field wide">${escapeHtml(t("cred.x509Cert"))}
+            <textarea name="x509CertPem" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>
+          </label>
+          <label class="field wide">${escapeHtml(t("cred.x509Chain"))}
+            <textarea name="x509ChainPem" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>
+          </label>
+          <label class="field wide">${escapeHtml(t("cred.x509Key"))}
+            <textarea name="x509PrivateKeyPem" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>
+            <span class="small muted">${escapeHtml(t("cred.x509Hint"))}</span>
+          </label>`;
+      } else if (kind === "openpgp") {
+        kindFields = `<label class="field wide">${escapeHtml(t("cred.openpgpPrivate"))}
+            <textarea name="openpgpPrivateKey" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>
+            <span class="small muted">${escapeHtml(t("cred.openpgpHint"))}</span>
+          </label>
+          <label class="field wide">${escapeHtml(t("cred.openpgpPublic"))}
+            <textarea name="openpgpPublicKey" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>
+          </label>`;
+      } else {
+        kindFields = `<label class="field wide">${escapeHtml(t("cred.proxyUrl"))}
+            <input type="text" name="proxyUrl" value="${escapeHtml(cred.proxyUrl ?? "")}">
+          </label>
+          <label class="field">${escapeHtml(t("cred.proxyPublicKey"))}
+            <input type="text" name="proxyPublicKey" value="${escapeHtml(cred.proxyPublicKey ?? "")}">
+          </label>
+          <label class="field">${escapeHtml(t("cred.proxyCertSha"))}
+            <input type="text" name="proxyCertificateSha256" value="${escapeHtml(cred.proxyCertificateSha256 ?? "")}">
+          </label>
+          <div class="field wide"><span class="small muted">${escapeHtml(t("cred.proxyHint"))}</span></div>`;
+      }
+      return formModal({
         id: `dlg-cred-${cred.id}`,
         title: t("cred.editTitle", { name: cred.label }),
-        hint: t("cred.otpKeep"),
+        hint: kind === "certum" ? t("cred.otpKeep") : t("cred.secretKeep"),
         action: `/admin/credentials/${cred.id}/update`,
         csrf: data.csrf,
         submit: t("common.save"),
@@ -735,17 +860,11 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
           <label class="field">${escapeHtml(t("cred.labelField"))}
             <input type="text" name="label" value="${escapeHtml(cred.label)}">
           </label>
-          <label class="field">${escapeHtml(t("cred.email"))}
-            <input type="text" name="email" value="${escapeHtml(cred.email)}" required>
+          <div class="field">${escapeHtml(t("cred.kind"))}<div>${pill(kindLabel, "muted")}</div></div>
+          <label class="field">${escapeHtml(t("cred.usage"))}
+            <select name="usage">${usageSelect}</select>
           </label>
-          <label class="field wide">${escapeHtml(t("cred.otp"))}
-            <textarea name="otp" placeholder="${escapeHtml(t("cred.otpKeep"))}"></textarea>
-          </label>
-          <label class="field wide">${escapeHtml(t("cred.sha1Field"))}
-            <input type="text" name="certificateSha1" value="${escapeHtml(cred.certificateSha1 ?? "")}" placeholder="${escapeHtml(
-              t("cred.sha1Hint"),
-            )}">
-          </label>
+          ${kindFields}
           <label class="field">${escapeHtml(t("cred.scanMode"))}
             <select name="scanMode">
               <option value="off" ${(cred.scanMode ?? "off") === "off" ? "selected" : ""}>${escapeHtml(
@@ -766,8 +885,8 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
             <span class="small muted">${escapeHtml(t("cred.scanMaxRiskHint"))}</span>
           </label>
         </div>`,
-      }),
-    )
+      });
+    })
     .join("");
 
   return page(

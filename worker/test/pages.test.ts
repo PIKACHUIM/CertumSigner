@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { ApiKeyRecord, CredentialRecord, StatsBucket, UserRecord } from "../src/types.ts";
-import { adminKeysPage, adminSettingsPage, adminUserPage } from "../src/ui/admin-pages.ts";
+import { adminCredentialsPage, adminKeysPage, adminSettingsPage, adminUserPage } from "../src/ui/admin-pages.ts";
 import { DEFAULT_SETTINGS } from "../src/store/settings.ts";
 import type { RuntimeConfig } from "../src/store/config.ts";
 import { userDashboardPage } from "../src/ui/user-pages.ts";
@@ -217,4 +217,57 @@ test("系统设置页把说明文字收进信息图标气泡", () => {
     !/<input type="checkbox" name="scanDirectUpload" value="1" checked>/.test(html),
     "严格模式下不再勾选客户端直传",
   );
+});
+
+test("凭据页支持四种来源和用途选择，且不回显导入的私钥", () => {
+  const x509: CredentialRecord = {
+    ...credential,
+    id: "cred_x509",
+    label: "文档证书",
+    kind: "x509",
+    usage: "document",
+    email: "",
+    otpUri: "",
+    x509PrivateKeyPem: "-----BEGIN PRIVATE KEY-----\nSECRET-X509\n-----END PRIVATE KEY-----",
+  };
+  const openpgp: CredentialRecord = {
+    ...credential,
+    id: "cred_pgp",
+    label: "包签名",
+    kind: "openpgp",
+    usage: "digest",
+    email: "",
+    otpUri: "",
+    openpgpPrivateKey: "-----BEGIN PGP PRIVATE KEY BLOCK-----\nSECRET-PGP\n-----END PGP PRIVATE KEY BLOCK-----",
+  };
+  const proxy: CredentialRecord = {
+    ...credential,
+    id: "cred_proxy",
+    label: "公司智能卡",
+    kind: "proxy",
+    usage: "kernel",
+    email: "",
+    otpUri: "",
+    proxyUrl: "https://proxy.example.com",
+    proxyPublicKey: "A".repeat(43),
+    proxyCertificateSha256: "b".repeat(64),
+  };
+  const html = adminCredentialsPage({
+    csrf,
+    prefs,
+    t,
+    self: "/admin/credentials",
+    credentials: [credential, x509, openpgp, proxy],
+    statuses: {},
+  });
+  assert.ok(html.includes('name="kind" data-kind-select'));
+  assert.ok(html.includes('<option value="kernel_cross"'));
+  assert.ok(html.includes('data-kind="x509"'));
+  assert.ok(html.includes('data-kind="openpgp"'));
+  assert.ok(html.includes('data-kind="proxy"'));
+  assert.ok(html.includes("文档（PDF / Office）"));
+  assert.ok(html.includes("https://proxy.example.com"));
+  assert.ok(!html.includes("SECRET-X509"), "X.509 私钥不能出现在页面里");
+  assert.ok(!html.includes("SECRET-PGP"), "OpenPGP 私钥不能出现在页面里");
+  assert.ok(html.includes("/admin/credentials"), "操作按钮仍指向凭据路由");
 });

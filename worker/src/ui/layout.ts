@@ -724,6 +724,20 @@ const SCRIPT = `<script>
     if (code) { code.textContent = code.getAttribute('data-full') || ''; }
     button.remove();
   });
+  // 凭据类型切换：只显示并提交当前类型对应的字段
+  const syncKind = (select) => {
+    const scope = select.closest('dialog') || document;
+    const kind = select.value;
+    scope.querySelectorAll('[data-kind]').forEach((node) => {
+      const active = (node.getAttribute('data-kind') || '').split(',').includes(kind);
+      node.hidden = !active;
+      node.querySelectorAll('input, textarea, select').forEach((field) => { field.disabled = !active; });
+    });
+  };
+  document.querySelectorAll('select[data-kind-select]').forEach((select) => {
+    syncKind(select);
+    select.addEventListener('change', () => syncKind(select));
+  });
 })();
 </script>`;
 
