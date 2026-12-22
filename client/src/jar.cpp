@@ -233,6 +233,25 @@ bool write_signed(const std::string &path, const Prepared &prepared, const std::
     output.reserve(data.size() + prepared.manifest.size() + prepared.sf.size() + pkcs7_der.size() + 512);
     std::vector<std::string> central_records;
 
+    // MANIFEST.MF 必须放在最前面：JarInputStream 只从开头读取清单，否则条目会被视为未签名
+    struct NewEntry {
+        const char *name;
+        const std::string *content;
+    };
+    const NewEntry additions[] = {
+        {kManifestName, &prepared.manifest},
+        {kSfName, &prepared.sf},
+        {kBlockName, &pkcs7_der},
+    };
+    for (const NewEntry &item : additions) {
+        std::string central = append_stored_entry(output, item.name, *item.content);
+        if (central.empty()) {
+            err = "写入 JAR 签名文件失败";
+            return false;
+        }
+        central_records.push_back(std::move(central));
+    }
+
     for (const zipfmt::Entry &entry : archive.entries) {
         if (zipfmt::is_jar_signature_entry(entry.name)) continue;
         if ((entry.flags & 0x0001) != 0) {
@@ -265,24 +284,6 @@ bool write_signed(const std::string &path, const Prepared &prepared, const std::
         std::string central = entry.central_record;
         put16(central, 8, flags);
         put32(central, 42, new_offset);
-        central_records.push_back(std::move(central));
-    }
-
-    struct NewEntry {
-        const char *name;
-        const std::string *content;
-    };
-    const NewEntry additions[] = {
-        {kManifestName, &prepared.manifest},
-        {kSfName, &prepared.sf},
-        {kBlockName, &pkcs7_der},
-    };
-    for (const NewEntry &item : additions) {
-        std::string central = append_stored_entry(output, item.name, *item.content);
-        if (central.empty()) {
-            err = "写入 JAR 签名文件失败";
-            return false;
-        }
         central_records.push_back(std::move(central));
     }
 

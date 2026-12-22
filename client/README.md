@@ -192,7 +192,7 @@ certumsigner scan app.exe
 
 `scan` 会打印风险等级（报毒 + 可疑）、引擎统计与结果页链接；风险超过证书允许值时签名会被服务端拒绝（`scan_risk_too_high`）。没有开启查杀的证书不需要这一步，`sign` 行为与以前完全一致。
 
-**严格签名模式**：服务端在后台开启严格签名后，所有签名都必须把完整待签文件通过 `POST /v1/sign/file` 上传（`multipart/form-data`，字段 `meta` + `file`）：PE / JAR / APK 都上传原文件，Worker 重算整文件 SHA-256、强制查杀，再按格式重算真正送签的摘要并与 `meta` 中的声明核对，一致才签发。开启严格模式时旧版 `/v1/sign` 返回 403 `artifact_binding_required`，客户端会自动走文件上传；严格模式目前只支持 SHA-256（PE / JAR / APK 均会提示或忽略其他算法）。单文件上传受服务端上限（默认 100 MB）与 Cloudflare 域名入站上限约束，超限返回 413。
+**严格签名模式**：服务端在后台开启严格签名后，所有签名都必须把完整待签文件通过 `POST /v1/sign/file` 上传（`multipart/form-data`，字段 `meta` + `file`）：PE / JAR / APK 都上传原文件，Worker 重算整文件 SHA-256、强制查杀，再按格式重算真正送签的摘要并与 `meta` 中的声明核对，一致才签发。开启严格模式时旧版 `/v1/sign` 返回 403 `artifact_binding_required`，1.4.0 起客户端会自动走文件上传；该开关默认关闭，关闭时 `/v1/sign` 与 1.3.1 及更早的旧客户端完全兼容（旧客户端升级前请勿开启严格模式）。严格模式目前只支持 SHA-256（PE / JAR / APK 均会提示或忽略其他算法）。单文件上传受服务端上限（默认 100 MB）与 Cloudflare 域名入站上限约束，超限返回 413。
 
 ### 3. 校验与排查
 
@@ -373,10 +373,11 @@ APK：定位 EOCD / 中央目录 / 旧签名块边界 ──► 1 MB 分块摘�
 | 项 | 结果 |
 | --- | --- |
 | MSVC 14.44 编译 | `zipfmt` / `jar` / `apk` / `api` / `http` / `signer` / `cli` / `gui_win` / `der` / `util` / `json` 以 `/W4 /permissive- /utf-8` 零告警 |
-| JAR 签名 | Node 生成含 deflate / stored / data descriptor 条目的夹具，客户端产出的签名 JAR 通过 Worker `verifyJarUpload`；每个非签名条目内容逐一还原一致，旧签名被移除并追加 `MANIFEST.MF` / `CERT.SF` / `CERT.RSA` |
+| JAR 签名 | Node 生成含 deflate / stored / data descriptor 条目的夹具，客户端产出的签名 JAR 通过 Worker `verifyJarUpload`；每个非签名条目内容逐一还原一致，旧签名被移除并写入 `MANIFEST.MF` / `CERT.SF` / `CERT.RSA`，其中 `MANIFEST.MF` 放在压缩包首位，兼容 `JarInputStream` 读取清单 |
 | APK 签名 | 1.5 MB 级别多条目 APK，客户端产出 v2 + v3 signedData 摘要与 Worker 复算一致，EOCD / 中央目录 / 条目内容全部保持不变 |
 | 重复签名 | 对已签名 JAR / APK 再次签名，旧签名块被替换，待签摘要与首次完全一致，Worker 校验通过 |
-| 严格模式端到端 | CI 构建的 Windows CLI 对本地模拟签名服务（真实 RSA 签发 + Worker 校验模块）跑通 PE / JAR / APK 上传 `/v1/sign/file` → 服务端重算摘要 → 签名写回；PE `WinVerifyTrust` 识别签名结构（自签证书返回 0x800b0109），JAR 经 `openssl cms -verify` 验签通过且内容与 `.SF` 一致，APK v2/v3 签名块逐字段解析并通过证书公钥验签；真实 Certum 云端与 `apksigner` / `jarsigner` 实机校验待补测 |
+| 严格模式端到端 | CI 构建的 Windows CLI 对本地模拟签名服务（真实 RSA 签发 + Worker 校验模块）跑通 PE / JAR / APK 上传 `/v1/sign/file` → 服务端重算摘要 → 签名写回；PE `WinVerifyTrust` 识别签名结构（自签证书返回 0x800b0109），JAR 经 `openssl cms -verify` 验签通过且内容与 `.SF` 一致，APK v2/v3 签名块逐字段解析并通过证书公钥验签 |
+| 官方工具实机校验 | JDK 21 `jarsigner -verify` 对客户端签名的 JAR 输出「jar 已验证」（仅自签证书链不受信警告，无内部不一致警告）；Android build-tools 34 `apksigner verify` 对客户端签名的 APK 同时通过 v2（minSdk 24/27）与 v3（minSdk 24–33）校验，证书与公钥摘要一致；另对真实 JDK `jar` 工具打包的 JAR 签名并用 `jarsigner` 验证通过。真实 Certum 云端测试因当前凭据登录被拒（邮箱或 TOTP 密码不对）未能复测 |
 
 ## 许可
 

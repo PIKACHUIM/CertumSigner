@@ -36,7 +36,7 @@ const zh = {
   "settings.scanDirectUpload": "允许客户端直传（会下发查杀 Key）",
   "settings.scanDirectUploadHint": "开启后，持有平台 API Key 的客户端可以拿到查杀 Key 直接上传 VirusTotal，绕过 Worker 入站体积限制（Free / Pro 100 MB）。Key 会暴露给客户端，仅建议在完全可信的环境使用；关闭时统一由 Worker 流式中转。",
   "settings.strictSigning": "严格签名模式（必须上传文件校验）",
-  "settings.strictSigningHint": "开启后拒绝只带摘要的 /v1/sign 请求，所有签名必须通过 /v1/sign/file 上传完整待签文件：服务端重算整文件 SHA-256 并强制查杀，再按格式（PE / JAR / APK v2+v3）重算摘要与上传内容核对，核对一致才签发。文件只在请求内处理，不持久化存储；上传体积同时受上面的单文件上限与域名入站上限约束。",
+  "settings.strictSigningHint": "开启后拒绝只带摘要的 /v1/sign 请求，所有签名必须通过 /v1/sign/file 上传完整待签文件：服务端重算整文件 SHA-256 并强制查杀，再按格式（PE / JAR / APK v2+v3）重算摘要与上传内容核对，核对一致才签发。文件只在请求内处理，不持久化存储；上传体积同时受上面的单文件上限与域名入站上限约束。注意：开启后 1.4.0 之前的旧客户端调用 /v1/sign 会收到 403 artifact_binding_required，需要升级客户端；默认关闭以保持旧客户端兼容。",
   "settings.scanTerms": "注意：VirusTotal 公共 API 会把提交或查询的文件加入其公开样本库，免费版不可用于商业产品；敏感文件请改用 MetaDefender 或自建私有扫描服务，并在上传前确认合规。",
 
   "cred.scanOff": "不扫描",
@@ -573,7 +573,7 @@ const en: Record<keyof Dict, string> = {
   "settings.scanDirectUpload": "Allow direct client uploads (exposes the scan key)",
   "settings.scanDirectUploadHint": "When enabled, a client holding a platform API key can fetch the scan key and upload straight to VirusTotal, bypassing the Worker inbound body limit (100 MB on Free / Pro). The key is exposed to the client, so use this only in a fully trusted environment; when off, the Worker streams the upload instead.",
   "settings.strictSigning": "Strict signing mode (file upload required)",
-  "settings.strictSigningHint": "When enabled, digest-only /v1/sign requests are rejected. Every signature must be requested through /v1/sign/file with the complete file: the Worker recomputes the raw SHA-256, enforces malware scanning, then recomputes format-specific digests (PE / JAR / APK v2+v3) and signs only if they match the uploaded content. Uploads are processed in-request and never stored; size is still bounded by the upload limit above and the domain inbound cap.",
+  "settings.strictSigningHint": "When enabled, digest-only /v1/sign requests are rejected. Every signature must be requested through /v1/sign/file with the complete file: the Worker recomputes the raw SHA-256, enforces malware scanning, then recomputes format-specific digests (PE / JAR / APK v2+v3) and signs only if they match the uploaded content. Uploads are processed in-request and never stored; size is still bounded by the upload limit above and the domain inbound cap. Note: once enabled, clients older than 1.4.0 calling /v1/sign receive 403 artifact_binding_required and must be upgraded; it stays off by default to keep old clients compatible.",
   "settings.scanTerms": "Note: the VirusTotal public API adds submitted or queried files to its public corpus and may not be used in commercial products. Use MetaDefender or a private scanner for sensitive builds, and confirm compliance before uploading.",
 
   "cred.scanOff": "No scan",
