@@ -5,19 +5,66 @@
  * KV 在 Cloudflare 侧是静态加密的，但任何能读这个 namespace 的代码/令牌都能拿到明文，
  * 所以生产环境请收紧 API Token 权限（只给这个 namespace 的 KV 读写）。
  */
-import type { CredentialRecord, Env, ScanMode } from "../types";
+import type { CertUsage, CredentialKind, CredentialRecord, Env, ScanMode } from "../types";
 import { randomToken } from "../lib/encoding.ts";
 import { getJsonMany } from "../lib/kv.ts";
 import { base32Decode, parseOtpUri, resolveOtpConfig, type OtpConfig } from "../lib/totp.ts";
+import { parseCertificatePem, parsePrivateKeyPem } from "../signing/rsa.ts";
+import { parseOpenPgpPrivateKey, parseOpenPgpPublicKey, buildPublicKeyArmor } from "../signing/openpgp.ts";
 
 const PREFIX = "cred:";
 export const CRED_SESSION_PREFIX = "certum:sess:";
 export const CRED_CARD_PREFIX = "certum:card:";
+export const PROXY_CERT_PREFIX = "proxy:cert:";
 
 const SCAN_MODES: readonly ScanMode[] = ["off", "manual", "auto"];
+const CREDENTIAL_KINDS: readonly CredentialKind[] = ["certum", "x509", "openpgp", "proxy"];
+const CERT_USAGES: readonly CertUsage[] = ["code", "document", "digest", "kernel", "kernel_cross"];
 
 export function normalizeScanMode(value: unknown): ScanMode {
   return SCAN_MODES.includes(value as ScanMode) ? (value as ScanMode) : "off";
+}
+
+export function normalizeCredentialKind(value: unknown): CredentialKind {
+  return CREDENTIAL_KINDS.includes(value as CredentialKind) ? (value as CredentialKind) : "certum";
+}
+
+export function normalizeCertUsage(value: unknown): CertUsage {
+  return CERT_USAGES.includes(value as CertUsage) ? (value as CertUsage) : "code";
+}
+
+/** 旧凭据没有 kind 字段，默认是 Certum 云端凭据 */
+export function credentialKind(cred: Pick<CredentialRecord, "kind">): CredentialKind {
+  return normalizeCredentialKind(cred.kind);
+}
+
+/** 旧凭据没有 usage 字段，默认是普通代码签名 */
+export function credentialUsage(cred: Pick<CredentialRecord, "usage">): CertUsage {
+  return normalizeCertUsage(cred.usage);
+}
+
+export interface CreateCredentialInput {
+  kind?: CredentialKind;
+  usage?: CertUsage;
+  label?: string;
+  email?: string;
+  /** otpauth:// URI 或裸 Base32 种子 */
+  otp?: string;
+  certificateSha1?: string;
+  /** 导入的 X.509 证书与私钥 */
+  x509CertPem?: string;
+  x509ChainPem?: string;
+  x509PrivateKeyPem?: string;
+  /** 导入的 OpenPGP 公钥/私钥 */
+  openpgpPublicKey?: string;
+  openpgpPrivateKey?: string;
+  /** 代理签名 */
+  proxyUrl?: string;
+  proxyPublicKey?: string;
+  proxyCertificateSha256?: string;
+  scanMode?: ScanMode;
+  scanMaxRisk?: number;
+  createdBy: string;
 }
 
 export function clampScanRisk(value: unknown): number {
@@ -26,16 +73,6 @@ export function clampScanRisk(value: unknown): number {
   return Math.min(100, Math.max(0, Math.floor(number)));
 }
 
-export interface CreateCredentialInput {
-  label: string;
-  email: string;
-  /** otpauth:// URI 或裸 Base32 种子 */
-  otp: string;
-  certificateSha1?: string;
-  scanMode?: ScanMode;
-  scanMaxRisk?: number;
-  createdBy: string;
-}
 
 /** 统一成 otpauth:// URI；裸种子补上 Certum 默认参数 */
 export function normalizeOtpInput(input: string, email: string): string {
@@ -73,26 +110,116 @@ export function credentialOtp(cred: CredentialRecord): OtpConfig {
   return resolveOtpConfig({ uri: cred.otpUri });
 }
 
-export async function createCredential(env: Env, input: CreateCredentialInput): Promise<CredentialRecord> {
-  const label = input.label.trim() || input.email.trim();
-  const email = input.email.trim();
-  if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) throw new Error("邮箱格式不正确");
+function normalizeSha256Fingerprint(raw: string | undefined): string {
+  const clean = (raw ?? "").replace(/[\s:]/g, "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(clean)) throw new Error("证书摘要 SHA-256 必须是 64 位十六进制");
+  return clean;
+}
 
-  const otpUri = normalizeOtpInput(input.otp, email);
-  const record: CredentialRecord = {
+function validateX509(certPem: string, keyPem: string): void {
+  try {
+    const cert = parseCertificatePem(certPem);
+    const key = parsePrivateKeyPem(keyPem);
+    if (cert.publicKey.n !== key.n || cert.publicKey.e !== key.e) {
+      throw new Error("私钥与证书公钥不匹配");
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`X.509 证书/私钥无效：${message}`);
+  }
+}
+
+function validateProxyFields(url: string, publicKey: string, fingerprint: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("代理地址不是合法 URL");
+  }
+  if (parsed.protocol !== "https:") throw new Error("代理地址必须使用 HTTPS");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(publicKey)) throw new Error("代理 X25519 公钥必须是 43 位 base64url");
+  normalizeSha256Fingerprint(fingerprint);
+}
+
+async function validateOpenPgp(
+  privateKey: string,
+  publicKey: string | undefined,
+): Promise<{ keyId: string; fingerprint: string; publicKeyArmor: string }> {
+  const secret = await parseOpenPgpPrivateKey(privateKey);
+  let publicKeyArmor = (publicKey ?? "").trim();
+  if (publicKeyArmor) {
+    const pub = await parseOpenPgpPublicKey(publicKeyArmor);
+    if (pub.fingerprint !== secret.fingerprint) throw new Error("OpenPGP 公钥与私钥不匹配");
+  } else {
+    publicKeyArmor = buildPublicKeyArmor(secret.publicKeyPacket);
+  }
+  return { keyId: secret.keyId, fingerprint: secret.fingerprint, publicKeyArmor };
+}
+
+export async function createCredential(env: Env, input: CreateCredentialInput): Promise<CredentialRecord> {
+  const kind = normalizeCredentialKind(input.kind);
+  const usage = normalizeCertUsage(input.usage);
+  const email = (input.email ?? "").trim();
+  const labelInput = (input.label ?? "").trim();
+  let label = labelInput || email;
+  let otpUri = "";
+  let certificateSha1: string | undefined;
+
+  const recordBase: CredentialRecord = {
     id: `cred_${randomToken(8).replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}`,
-    label: label.slice(0, 60),
+    label: "",
+    kind,
+    usage,
     email,
-    otpUri,
-    certificateSha1: normalizeSha1(input.certificateSha1),
+    otpUri: "",
     scanMode: normalizeScanMode(input.scanMode),
     scanMaxRisk: clampScanRisk(input.scanMaxRisk),
     enabled: true,
     createdAt: Date.now(),
     createdBy: input.createdBy,
   };
-  await env.CERTUM_KV.put(`${PREFIX}${record.id}`, JSON.stringify(record));
-  return record;
+
+  if (kind === "certum") {
+    if (!email || !/^[^@\s]+@[^@\s]+$/.test(email)) throw new Error("邮箱格式不正确");
+    if (!input.otp || !input.otp.trim()) throw new Error("OTP 种子不能为空");
+    otpUri = normalizeOtpInput(input.otp, email);
+    certificateSha1 = normalizeSha1(input.certificateSha1);
+    if (!label) label = email;
+    recordBase.label = label.slice(0, 60);
+    recordBase.otpUri = otpUri;
+    recordBase.certificateSha1 = certificateSha1;
+  } else if (kind === "x509") {
+    const certPem = (input.x509CertPem ?? "").trim();
+    const keyPem = (input.x509PrivateKeyPem ?? "").trim();
+    if (!certPem || !keyPem) throw new Error("导入 X.509 需要同时填写证书 PEM 和私钥 PEM");
+    validateX509(certPem, keyPem);
+    if (!label) label = "X.509 证书";
+    recordBase.label = label.slice(0, 60);
+    recordBase.x509CertPem = certPem;
+    recordBase.x509ChainPem = (input.x509ChainPem ?? "").trim();
+    recordBase.x509PrivateKeyPem = keyPem;
+  } else if (kind === "openpgp") {
+    const privateKey = (input.openpgpPrivateKey ?? "").trim();
+    if (!privateKey) throw new Error("导入 OpenPGP 需要填写私钥");
+    const info = await validateOpenPgp(privateKey, input.openpgpPublicKey);
+    if (!label) label = `OpenPGP ${info.keyId}`;
+    recordBase.label = label.slice(0, 60);
+    recordBase.openpgpPrivateKey = privateKey;
+    recordBase.openpgpPublicKey = info.publicKeyArmor;
+  } else {
+    const proxyUrl = (input.proxyUrl ?? "").trim().replace(/\/+$/, "");
+    const proxyPublicKey = (input.proxyPublicKey ?? "").trim();
+    const proxyCertificateSha256 = normalizeSha256Fingerprint(input.proxyCertificateSha256);
+    validateProxyFields(proxyUrl, proxyPublicKey, proxyCertificateSha256);
+    if (!label) label = "代理签名";
+    recordBase.label = label.slice(0, 60);
+    recordBase.proxyUrl = proxyUrl;
+    recordBase.proxyPublicKey = proxyPublicKey;
+    recordBase.proxyCertificateSha256 = proxyCertificateSha256;
+  }
+
+  await env.CERTUM_KV.put(`${PREFIX}${recordBase.id}`, JSON.stringify(recordBase));
+  return recordBase;
 }
 
 function normalizeSha1(raw: string | undefined): string | undefined {
@@ -160,23 +287,72 @@ export async function updateCredential(
   id: string,
   patch: {
     label?: string;
+    usage?: CertUsage;
     email?: string;
     otp?: string;
     certificateSha1?: string;
+    x509CertPem?: string;
+    x509ChainPem?: string;
+    x509PrivateKeyPem?: string;
+    openpgpPublicKey?: string;
+    openpgpPrivateKey?: string;
+    proxyUrl?: string;
+    proxyPublicKey?: string;
+    proxyCertificateSha256?: string;
     scanMode?: ScanMode;
     scanMaxRisk?: number;
   },
 ): Promise<boolean> {
   const record = await getCredential(env, id);
   if (!record) return false;
+  const kind = credentialKind(record);
   if (patch.label !== undefined) record.label = patch.label.trim().slice(0, 60) || record.label;
-  if (patch.email !== undefined && patch.email.trim()) record.email = patch.email.trim();
-  if (patch.otp !== undefined && patch.otp.trim()) {
-    record.otpUri = normalizeOtpInput(patch.otp, record.email);
-  }
-  if (patch.certificateSha1 !== undefined) record.certificateSha1 = normalizeSha1(patch.certificateSha1);
+  if (patch.usage !== undefined) record.usage = normalizeCertUsage(patch.usage);
   if (patch.scanMode !== undefined) record.scanMode = normalizeScanMode(patch.scanMode);
   if (patch.scanMaxRisk !== undefined) record.scanMaxRisk = clampScanRisk(patch.scanMaxRisk);
+  record.kind = kind;
+
+  if (kind === "certum") {
+    if (patch.email !== undefined && patch.email.trim()) record.email = patch.email.trim();
+    if (patch.otp !== undefined && patch.otp.trim()) {
+      record.otpUri = normalizeOtpInput(patch.otp, record.email);
+    }
+    if (patch.certificateSha1 !== undefined) record.certificateSha1 = normalizeSha1(patch.certificateSha1);
+  } else if (kind === "x509") {
+    const cert = patch.x509CertPem !== undefined ? patch.x509CertPem.trim() || record.x509CertPem || "" : record.x509CertPem || "";
+    const key =
+      patch.x509PrivateKeyPem !== undefined
+        ? patch.x509PrivateKeyPem.trim() || record.x509PrivateKeyPem || ""
+        : record.x509PrivateKeyPem || "";
+    if (!cert || !key) throw new Error("导入 X.509 需要同时保留证书与私钥");
+    validateX509(cert, key);
+    record.x509CertPem = cert;
+    record.x509PrivateKeyPem = key;
+    if (patch.x509ChainPem !== undefined) record.x509ChainPem = patch.x509ChainPem.trim();
+  } else if (kind === "openpgp") {
+    const priv =
+      patch.openpgpPrivateKey !== undefined
+        ? patch.openpgpPrivateKey.trim() || record.openpgpPrivateKey || ""
+        : record.openpgpPrivateKey || "";
+    const pub =
+      patch.openpgpPublicKey !== undefined ? patch.openpgpPublicKey.trim() || record.openpgpPublicKey || "" : record.openpgpPublicKey || "";
+    const info = await validateOpenPgp(priv, pub || undefined);
+    record.openpgpPrivateKey = priv;
+    record.openpgpPublicKey = info.publicKeyArmor;
+  } else {
+    const url = patch.proxyUrl !== undefined ? patch.proxyUrl.trim().replace(/\/+$/, "") || record.proxyUrl || "" : record.proxyUrl || "";
+    const pub =
+      patch.proxyPublicKey !== undefined ? patch.proxyPublicKey.trim() || record.proxyPublicKey || "" : record.proxyPublicKey || "";
+    const fp =
+      patch.proxyCertificateSha256 !== undefined
+        ? normalizeSha256Fingerprint(patch.proxyCertificateSha256 || record.proxyCertificateSha256 || "")
+        : record.proxyCertificateSha256 || "";
+    validateProxyFields(url, pub, fp);
+    record.proxyUrl = url;
+    record.proxyPublicKey = pub;
+    record.proxyCertificateSha256 = fp;
+    await env.CERTUM_KV.delete(`${PROXY_CERT_PREFIX}${id}`);
+  }
   record.lastError = undefined;
   await saveCredential(env, record);
   return true;
@@ -189,6 +365,7 @@ export async function deleteCredential(env: Env, id: string): Promise<boolean> {
     env.CERTUM_KV.delete(`${PREFIX}${id}`),
     env.CERTUM_KV.delete(`${CRED_SESSION_PREFIX}${id}`),
     env.CERTUM_KV.delete(`${CRED_CARD_PREFIX}${id}`),
+    env.CERTUM_KV.delete(`${PROXY_CERT_PREFIX}${id}`),
   ]);
   return true;
 }

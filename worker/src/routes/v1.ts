@@ -15,9 +15,8 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type { ApiKeyRecord, CredentialRecord, Env, SignAlgorithm, SignLogRecord } from "../types";
+import type { ApiKeyRecord, ArtifactFormat, CredentialRecord, Env, SignAlgorithm, SignLogRecord } from "../types";
 import { CertumError } from "../certum/errors";
-import { chainPem, getCardFor, signDigestsFor } from "../certum/session";
 import { base64Decode, pemToDer } from "../lib/pem";
 import { normalizeHex, randomId, sha256Hex, toHex } from "../lib/encoding";
 import { bumpDailyUsage, bumpUserDailyUsage, getDailyUsage, getUserDailyUsage, getUserTotalUsage, touchApiKey, verifyApiKey } from "../store/keys";
@@ -48,6 +47,14 @@ import {
   virustotalUploadUrl,
 } from "../scan";
 import { SigningVerifyError, verifyUploadedArtifact, type UploadMeta } from "../signing/index.ts";
+import {
+  assertUsageForFormat,
+  normalizeArtifactFormat,
+  resolveIdentity,
+  serializeIdentity,
+  signDigestsWithCredential,
+} from "../signing/identity.ts";
+import { credentialKind, credentialUsage } from "../store/credentials.ts";
 
 export type AppEnv = {
   Bindings: Env;
@@ -127,6 +134,8 @@ interface SignBody {
   hashes?: string[];
   algorithm?: string;
   encoding?: string;
+  /** 声明签名格式（新版客户端传），旧客户端不传时按已绑定证书用途做兼容处理 */
+  format?: string;
   /** 原始文件信息：开启病毒查杀的证书必须携带 sha256 */
   file?: { sha256?: string; name?: string; size?: number };
 }
@@ -217,6 +226,11 @@ v1.post("/sign", async (c) => {
     }
 
     const digests = normalizeDigests(rawList, encoding, algorithm);
+    let declaredFormat: ArtifactFormat | undefined;
+    if (typeof body.format === "string" && body.format.trim()) {
+      declaredFormat = normalizeArtifactFormat(body.format);
+      assertUsageForFormat(credential, declaredFormat);
+    }
 
     // 证书级病毒查杀：off 不校验；manual / auto 都要求先有扫描结果
     const config = await readConfig(c.env);
@@ -329,7 +343,7 @@ v1.post("/sign", async (c) => {
       }
     }
 
-    const { signatures, card } = await signDigestsFor(c.env, credential, digests, algorithm);
+    const { signatures, identity } = await signDigestsWithCredential(c.env, credential, digests, algorithm);
     const duration = Date.now() - started;
 
     const log: SignLogRecord = {
@@ -346,7 +360,10 @@ v1.post("/sign", async (c) => {
       userAgent: (c.req.header("user-agent") ?? "").slice(0, 120),
       userId: key.userId,
       credentialId: credential.id,
+      credentialKind: credentialKind(credential),
+      credentialUsage: credentialUsage(credential),
       binding: "declared",
+      ...(declaredFormat ? { format: declaredFormat } : {}),
       ...(scanMeta
         ? { scanSha256: scanMeta.sha256, scanRisk: scanMeta.risk, scanProvider: scanMeta.provider }
         : {}),
@@ -361,17 +378,12 @@ v1.post("/sign", async (c) => {
       })(),
     );
 
+    const serialized = serializeIdentity(identity);
     return c.json({
       ok: true,
       algorithm,
       signatures: signatures.map((sig) => sig.toLowerCase()),
-      certificate: {
-        pem: card.certificatePem,
-        chain: await chainPem(c.env),
-        serial: card.serial,
-        fingerprint1: card.fingerprint1 ?? null,
-        fingerprint256: card.fingerprint256,
-      },
+      ...serialized,
       meta: {
         keyId: key.id,
         keyName: key.name,
@@ -386,9 +398,10 @@ v1.post("/sign", async (c) => {
     const duration = Date.now() - started;
     const certumError = error instanceof CertumError ? error : null;
     const scanError = error instanceof ScanError ? error : null;
-    const status = certumError?.status ?? scanError?.status ?? 500;
-    const code = certumError?.code ?? scanError?.code ?? "internal_error";
-    const message = certumError?.message ?? scanError?.message ?? `内部错误：${String(error)}`;
+    const verifyError = error instanceof SigningVerifyError ? error : null;
+    const status = verifyError?.status ?? certumError?.status ?? scanError?.status ?? 500;
+    const code = verifyError?.code ?? certumError?.code ?? scanError?.code ?? "internal_error";
+    const message = verifyError?.message ?? certumError?.message ?? scanError?.message ?? `内部错误：${String(error)}`;
 
     const log: SignLogRecord = {
       id: randomId(),
@@ -424,7 +437,7 @@ v1.post("/sign/file", async (c) => {
   const config = await readConfig(c.env);
   const settings = readScanSettings(config);
   const policy = effectiveScanPolicy(credential, settings.strictSigning);
-  let format: "pe" | "jar" | "apk" | undefined;
+  let format: ArtifactFormat | undefined;
   let digestPrefix = "";
   let count = 0;
 
@@ -462,8 +475,8 @@ v1.post("/sign/file", async (c) => {
       throw new SigningVerifyError("bad_request", "meta 不是合法 JSON");
     }
     if (meta && typeof meta === "object" && typeof (meta as { format?: unknown }).format === "string") {
-      const declaredFormat = (meta as { format: string }).format;
-      if (declaredFormat === "pe" || declaredFormat === "jar" || declaredFormat === "apk") format = declaredFormat;
+      format = normalizeArtifactFormat((meta as { format: string }).format);
+      assertUsageForFormat(credential, format);
     }
 
     const fileBytes = new Uint8Array(await blob.arrayBuffer());
@@ -516,8 +529,8 @@ v1.post("/sign/file", async (c) => {
       scanMeta = { sha256: artifactSha256, risk, provider: settings.provider };
     }
 
-    const card = await getCardFor(c.env, credential);
-    const clientCertDer = pemToDer(card.certificatePem);
+    const preIdentity = await resolveIdentity(c.env, credential);
+    const clientCertDer = pemToDer(preIdentity.certificatePem);
     const verified = await verifyUploadedArtifact(meta, fileBytes, clientCertDer);
     format = verified.format;
     count = verified.digests.length;
@@ -545,7 +558,7 @@ v1.post("/sign/file", async (c) => {
       }
     }
 
-    const { signatures, card: cardAfter } = await signDigestsFor(c.env, credential, verified.digests, "sha256");
+    const { signatures, identity } = await signDigestsWithCredential(c.env, credential, verified.digests, "sha256");
     const duration = Date.now() - started;
     const log: SignLogRecord = {
       id: randomId(),
@@ -561,6 +574,8 @@ v1.post("/sign/file", async (c) => {
       userAgent: (c.req.header("user-agent") ?? "").slice(0, 120),
       userId: key.userId,
       credentialId: credential.id,
+      credentialKind: credentialKind(credential),
+      credentialUsage: credentialUsage(credential),
       binding: "verified",
       format,
       ...(scanMeta
@@ -583,13 +598,7 @@ v1.post("/sign/file", async (c) => {
       format: verified.format,
       fileSha256: verified.sha256,
       signatures: signatures.map((sig) => sig.toLowerCase()),
-      certificate: {
-        pem: cardAfter.certificatePem,
-        chain: await chainPem(c.env),
-        serial: cardAfter.serial,
-        fingerprint1: cardAfter.fingerprint1 ?? null,
-        fingerprint256: cardAfter.fingerprint256,
-      },
+      ...serializeIdentity(identity),
       meta: {
         keyId: key.id,
         keyName: key.name,
@@ -635,30 +644,34 @@ v1.post("/sign/file", async (c) => {
 v1.get("/certificate", async (c) => {
   const credential = c.get("credential") as CredentialRecord;
   try {
-    const card = await getCardFor(c.env, credential);
+    const identity = await resolveIdentity(c.env, credential);
     return c.json({
       ok: true,
+      kind: identity.kind,
+      usage: identity.usage,
       certificate: {
-        pem: card.certificatePem,
-        chain: await chainPem(c.env),
-        serial: card.serial,
-        fingerprint1: card.fingerprint1 ?? null,
-        fingerprint256: card.fingerprint256,
-        fetchedAt: card.fetchedAt,
+        pem: identity.certificatePem,
+        chain: identity.chain,
+        serial: identity.serial,
+        fingerprint1: identity.fingerprint1 ?? null,
+        fingerprint256: identity.fingerprint256,
+        fetchedAt: Date.now(),
       },
-      credential: { id: credential.id, label: credential.label },
+      ...(identity.openpgp ? { openpgp: identity.openpgp } : {}),
+      credential: { id: credential.id, label: credential.label, kind: identity.kind, usage: identity.usage },
     });
   } catch (error) {
     const certumError = error instanceof CertumError ? error : null;
+    const verifyError = error instanceof SigningVerifyError ? error : null;
     return c.json(
       {
         ok: false,
         error: {
-          code: certumError?.code ?? "internal_error",
-          message: certumError?.message ?? `拉取证书失败：${String(error)}`,
+          code: verifyError?.code ?? certumError?.code ?? "internal_error",
+          message: verifyError?.message ?? certumError?.message ?? `拉取证书失败：${String(error)}`,
         },
       },
-      (certumError?.status ?? 500) as ContentfulStatusCode,
+      (verifyError?.status ?? certumError?.status ?? 500) as ContentfulStatusCode,
     );
   }
 });
@@ -696,6 +709,8 @@ v1.get("/whoami", async (c) => {
       id: credential.id,
       label: credential.label,
       email: credential.email,
+      kind: credentialKind(credential),
+      usage: credentialUsage(credential),
       certificateSha1: credential.certificateSha1 ?? null,
     },
   });
@@ -736,6 +751,8 @@ v1.get("/scan/policy", async (c) => {
   return c.json({
     ok: true,
     policy: effectiveScanPolicy(credential, settings.strictSigning),
+    kind: credentialKind(credential),
+    usage: credentialUsage(credential),
     provider: settings.provider,
     configured: isScanConfigured(settings),
     maxUploadMb: settings.maxUploadMb,

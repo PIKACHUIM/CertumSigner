@@ -62,14 +62,34 @@ export interface CardCache {
 }
 
 /** Certum 凭据：邮箱 + TOTP 种子 + 要用的证书指纹，存在 KV 里可以配多套 */
+export type CredentialKind = "certum" | "x509" | "openpgp" | "proxy";
+
+/** 证书用途：不同用途对应允许签名的文件类别，默认普通代码 */
+export type CertUsage = "code" | "document" | "digest" | "kernel" | "kernel_cross";
+
 export interface CredentialRecord {
   id: string;
   label: string;
+  /** 凭据来源；旧记录没有该字段，按 certum 处理 */
+  kind?: CredentialKind;
+  /** 证书用途；旧记录没有该字段，按 code 处理 */
+  usage?: CertUsage;
   email: string;
-  /** otpauth:// URI，secret 就在里面 */
+  /** otpauth:// URI，secret 就在里面（kind=certum） */
   otpUri: string;
   /** 证书 DER 的 SHA-1（可选）：账号下多张卡时用来挑证书 */
   certificateSha1?: string;
+  /** 导入的 X.509 证书与私钥（kind=x509） */
+  x509CertPem?: string;
+  x509ChainPem?: string;
+  x509PrivateKeyPem?: string;
+  /** 导入的 OpenPGP 公钥/私钥（kind=openpgp） */
+  openpgpPublicKey?: string;
+  openpgpPrivateKey?: string;
+  /** 代理签名（kind=proxy）：HTTPS 地址、X25519 公钥、智能卡证书 SHA-256 */
+  proxyUrl?: string;
+  proxyPublicKey?: string;
+  proxyCertificateSha256?: string;
   /** 使用这套证书签名前是否必须通过病毒查杀（旧记录缺省视为 off） */
   scanMode?: ScanMode;
   /** 允许签名的最大风险等级 = 报毒引擎数 + 可疑引擎数，0 表示必须全绿 */
@@ -160,8 +180,27 @@ export interface SignLogRecord {
   /** 签名绑定方式：declared = 客户端自报哈希（旧 /v1/sign）；verified = 严格模式上传文件由服务端重算校验 */
   binding?: "declared" | "verified";
   /** 上传校验时识别出的格式 */
-  format?: "pe" | "jar" | "apk";
+  format?: ArtifactFormat;
+  /** 凭据类型与用途（新增） */
+  credentialKind?: CredentialKind;
+  credentialUsage?: CertUsage;
 }
+
+export type ArtifactFormat =
+  | "pe"
+  | "jar"
+  | "apk"
+  | "pdf"
+  | "ooxml"
+  | "detached"
+  | "ko"
+  | "efi"
+  | "sys"
+  | "cat"
+  | "rpm"
+  | "deb"
+  | "appimage"
+  | "flatpak";
 
 export interface StatsBucket {
   requests: number;

@@ -4,6 +4,9 @@ import { verifyJarUpload } from "./jar.ts";
 import { peAuthenticodeSha256, peSignedAttrsDigest } from "./pe.ts";
 import { parseZipLayout } from "./zip.ts";
 import { sha256HexFrom } from "./digest.ts";
+import { base64Decode } from "../lib/pem.ts";
+import { bytesCompare, concatBytes, derOctetString, derOid, derSequence, derSet } from "./der.ts";
+import type { ArtifactFormat } from "../types.ts";
 
 export { SigningVerifyError } from "./error.ts";
 export { peAuthenticodeSha256, peSignedAttrsDigest } from "./pe.ts";
@@ -12,10 +15,10 @@ export { verifyApkUpload, apkChunkedContentDigest, locateApkLayout, parseSignedD
 export { parseZipLayout, findEocd } from "./zip.ts";
 export { sha256HexFrom, Sha256 } from "./digest.ts";
 
-export type ArtifactFormat = "pe" | "jar" | "apk";
+export type { ArtifactFormat };
 
 export interface PeUploadMeta {
-  format: "pe";
+  format: "pe" | "efi" | "sys";
   algorithm?: string;
   digest?: string;
 }
@@ -34,7 +37,15 @@ export interface ApkUploadMeta {
   signers: ApkSignerMeta[];
 }
 
-export type UploadMeta = PeUploadMeta | JarUploadMeta | ApkUploadMeta;
+/** 分离式 CMS（.p7s/.sig）、内核模块 .ko、PDF：客户端提交 signedAttrs，服务端复算并核对 */
+export interface SignedAttrsUploadMeta {
+  format: "detached" | "ko" | "pdf";
+  algorithm?: string;
+  signedAttrs: string;
+  digest?: string;
+}
+
+export type UploadMeta = PeUploadMeta | JarUploadMeta | ApkUploadMeta | SignedAttrsUploadMeta;
 
 export interface VerifiedUpload {
   format: ArtifactFormat;
@@ -42,9 +53,106 @@ export interface VerifiedUpload {
   digests: string[];
 }
 
+const OID_ID_DATA = "1.2.840.113549.1.7.1";
+const OID_CONTENT_TYPE = "1.2.840.113549.1.9.3";
+const OID_MESSAGE_DIGEST = "1.2.840.113549.1.9.4";
+
+export function buildDetachedSignedAttrs(fileSha256Hex: string): Uint8Array {
+  const digest = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) digest[i] = parseInt(fileSha256Hex.slice(i * 2, i * 2 + 2), 16);
+  const contentTypeAttr = derSequence(derOid(OID_CONTENT_TYPE), derSet(derOid(OID_ID_DATA)));
+  const messageDigestAttr = derSequence(derOid(OID_MESSAGE_DIGEST), derSet(derOctetString(digest)));
+  const attrs = [contentTypeAttr, messageDigestAttr].sort(bytesCompare);
+  return derSet(concatBytes(...attrs));
+}
+
+function decodeSignedAttrs(meta: SignedAttrsUploadMeta): Uint8Array {
+  if (typeof meta.signedAttrs !== "string" || !meta.signedAttrs.trim()) {
+    throw new SigningVerifyError("bad_request", "缺少 meta.signedAttrs");
+  }
+  try {
+    return base64Decode(meta.signedAttrs);
+  } catch {
+    throw new SigningVerifyError("bad_request", "meta.signedAttrs 不是合法 base64");
+  }
+}
+
+function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i]! ^ b[i]!;
+  return diff === 0;
+}
+
+function verifyDetachedOrKo(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta, format: "detached" | "ko"): VerifiedUpload {
+  const sha256 = sha256HexFrom([fileBytes]);
+  const submitted = decodeSignedAttrs(meta);
+  const expected = buildDetachedSignedAttrs(sha256);
+  if (!bytesEqual(submitted, expected)) {
+    throw new SigningVerifyError(
+      "signed_attrs_mismatch",
+      "提交的 signedAttrs 与上传文件重算出的摘要不一致",
+    );
+  }
+  return { format, sha256, digests: [sha256HexFrom([expected])] };
+}
+
+function verifyPdf(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta): VerifiedUpload {
+  // 转成 latin1 字符串只用于定位 PDF 语法字段；摘要仍直接对原始字节计算
+  let text = "";
+  const chunk = 8192;
+  for (let i = 0; i < fileBytes.length; i += chunk) {
+    text += String.fromCharCode(...fileBytes.subarray(i, Math.min(fileBytes.length, i + chunk)));
+  }
+  const rangePattern = /\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/g;
+  let last: RegExpExecArray | null = null;
+  let match: RegExpExecArray | null;
+  while ((match = rangePattern.exec(text)) !== null) last = match;
+  if (!last) throw new SigningVerifyError("bad_pdf", "PDF 里找不到 /ByteRange");
+  const a = Number(last[1]);
+  const b = Number(last[2]);
+  const c = Number(last[3]);
+  const d = Number(last[4]);
+  // PDF /ByteRange = [offset1 length1 offset2 length2]：a=0 时 first length 即 '<' 的偏移
+  if (a !== 0 || b <= 0 || b >= c || c + d !== fileBytes.length) {
+    throw new SigningVerifyError("bad_pdf", "PDF ByteRange 范围不合法");
+  }
+  if (fileBytes[b] !== 0x3c || fileBytes[c - 1] !== 0x3e) {
+    throw new SigningVerifyError("bad_pdf", "ByteRange 挖空区域不是合法的 /Contents <hex>");
+  }
+  const sha = sha256HexFrom([fileBytes.subarray(0, b), fileBytes.subarray(c)]);
+  const submitted = decodeSignedAttrs(meta);
+  const expected = buildDetachedSignedAttrs(sha);
+  if (!bytesEqual(submitted, expected)) {
+    throw new SigningVerifyError("signed_attrs_mismatch", "PDF ByteRange 摘要与提交的 signedAttrs 不一致");
+  }
+  return { format: "pdf", sha256: sha256HexFrom([fileBytes]), digests: [sha256HexFrom([expected])] };
+}
+
 function normalizeFormat(raw: unknown): ArtifactFormat {
-  if (raw === "pe" || raw === "jar" || raw === "apk") return raw;
-  throw new SigningVerifyError("bad_format", "format 只能是 pe / jar / apk");
+  const value = typeof raw === "string" ? raw.toLowerCase() : "";
+  if (value === "p7s" || value === "sig") return "detached";
+  if (value === "docx" || value === "xlsx" || value === "pptx") return "ooxml";
+  if (value === "flat") return "flatpak";
+  if (
+    value === "pe" ||
+    value === "jar" ||
+    value === "apk" ||
+    value === "pdf" ||
+    value === "ooxml" ||
+    value === "detached" ||
+    value === "ko" ||
+    value === "efi" ||
+    value === "sys" ||
+    value === "cat" ||
+    value === "rpm" ||
+    value === "deb" ||
+    value === "appimage" ||
+    value === "flatpak"
+  ) {
+    return value;
+  }
+  throw new SigningVerifyError("bad_format", "format 不支持");
 }
 
 /**
@@ -68,17 +176,17 @@ export async function verifyUploadedArtifact(
 
   const sha256 = sha256HexFrom([fileBytes]);
 
-  if (meta.format === "pe") {
+  if (format === "pe" || format === "efi" || format === "sys") {
+    // 旧客户端只传 format=pe；新版 .efi / .sys 同样走 Authenticode
     const fileDigest = peAuthenticodeSha256(fileBytes);
     const declared = (meta as PeUploadMeta).digest;
     if (typeof declared === "string" && declared.toLowerCase() !== fileDigest) {
       throw new SigningVerifyError("pe_digest_mismatch", "提交的 Authenticode 摘要与上传文件重算结果不一致");
     }
-    // 真正送签的是 authenticatedAttributes 的摘要，同样由服务端从文件推导
     return { format, sha256, digests: [peSignedAttrsDigest(fileDigest)] };
   }
 
-  if (meta.format === "jar") {
+  if (format === "jar") {
     const jarMeta = meta as JarUploadMeta;
     // 必须是合法 ZIP/JAR，防止把任意字节伪装成 JAR
     parseZipLayout(fileBytes);
@@ -91,7 +199,19 @@ export async function verifyUploadedArtifact(
     return { format, sha256, digests: [digest] };
   }
 
-  const apkMeta = meta as ApkUploadMeta;
-  const result = await verifyApkUpload(fileBytes, apkMeta.signers, clientCertDer);
-  return { format, sha256, digests: result.digests };
+  if (format === "apk") {
+    const apkMeta = meta as ApkUploadMeta;
+    const result = await verifyApkUpload(fileBytes, apkMeta.signers, clientCertDer);
+    return { format, sha256, digests: result.digests };
+  }
+
+  if (format === "detached" || format === "ko") {
+    return verifyDetachedOrKo(fileBytes, meta as SignedAttrsUploadMeta, format);
+  }
+
+  if (format === "pdf") {
+    return verifyPdf(fileBytes, meta as SignedAttrsUploadMeta);
+  }
+
+  throw new SigningVerifyError("strict_format_unsupported", `严格模式暂不支持该格式：${format}`);
 }
