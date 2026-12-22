@@ -104,14 +104,22 @@ jobs:
       - name: Build GUI (Linux)
         if: matrix.family == 'linux'
         run: |
-          cmake -B build-gui -S client -DCMAKE_BUILD_TYPE=Release -DCS_BUILD_GUI=ON
-          cmake --build build-gui --parallel
+          set -o pipefail
+          if ! { cmake -B build-gui -S client -DCMAKE_BUILD_TYPE=Release -DCS_BUILD_GUI=ON; cmake --build build-gui --parallel; } 2>&1 | tee build-gui.log; then
+            msg=$(tail -n 40 build-gui.log | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error::Linux GUI build failed: $msg"
+            exit 1
+          fi
 
       - name: Build CLI (Linux)
         if: matrix.family == 'linux'
         run: |
-          cmake -B build-cli -S client -DCMAKE_BUILD_TYPE=Release -DCS_BUILD_GUI=OFF
-          cmake --build build-cli --parallel
+          set -o pipefail
+          if ! { cmake -B build-cli -S client -DCMAKE_BUILD_TYPE=Release -DCS_BUILD_GUI=OFF; cmake --build build-cli --parallel; } 2>&1 | tee build-cli.log; then
+            msg=$(tail -n 40 build-cli.log | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\r/%0D/g;s/\n/%0A/g')
+            echo "::error::Linux CLI build failed: $msg"
+            exit 1
+          fi
 
       - name: Package (Linux)
         if: matrix.family == 'linux'
