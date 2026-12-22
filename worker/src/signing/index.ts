@@ -6,6 +6,9 @@ import { parseZipLayout } from "./zip.ts";
 import { sha256HexFrom } from "./digest.ts";
 import { base64Decode } from "../lib/pem.ts";
 import { bytesCompare, concatBytes, derOctetString, derOid, derSequence, derSet } from "./der.ts";
+import { verifyCatalogUpload } from "./cat.ts";
+import { verifyOoxmlUpload } from "./ooxml.ts";
+import { appimageDigestHex, debSignedData, rpmSignedData } from "./linuxpkg.ts";
 import type { ArtifactFormat } from "../types.ts";
 
 export { SigningVerifyError } from "./error.ts";
@@ -14,6 +17,9 @@ export { verifyJarUpload, buildJarSignedAttrsDigest } from "./jar.ts";
 export { verifyApkUpload, apkChunkedContentDigest, locateApkLayout, parseSignedData } from "./apk.ts";
 export { parseZipLayout, findEocd } from "./zip.ts";
 export { sha256HexFrom, Sha256 } from "./digest.ts";
+export { buildCatalogSignedAttrs, verifyCatalogUpload } from "./cat.ts";
+export { canonicalizeXml, verifyOoxmlUpload } from "./ooxml.ts";
+export { appimageDigestHex, debSignedData, rpmSignedData } from "./linuxpkg.ts";
 
 export type { ArtifactFormat };
 
@@ -37,13 +43,15 @@ export interface ApkUploadMeta {
   signers: ApkSignerMeta[];
 }
 
-/** 分离式 CMS（.p7s）、内核模块 .ko、PDF：客户端提交 signedAttrs，服务端复算并核对 */
+/** 分离式 CMS（.p7s）、内核模块 .ko、PDF、.cat、Office、RPM/DEB/AppImage：从上传文件重算摘要 */
 export interface SignedAttrsUploadMeta {
-  format: "detached" | "ko" | "pdf";
+  format: "detached" | "ko" | "pdf" | "cat" | "ooxml" | "deb" | "rpm" | "appimage";
   algorithm?: string;
   signedAttrs?: string;
+  /** Office 占位文档里的规范化 SignedInfo（可选核对） */
+  signedInfo?: string;
   digest?: string;
-  /** OpenPGP 分离签名（.sig）：服务端按文件 + 签名尾部复算哈希 */
+  /** OpenPGP 签名（.sig/DEB/RPM/AppImage）：服务端按被签字节 + 签名尾部复算哈希 */
   openpgp?: {
     sigType?: number;
     hashAlgo?: number | string;
@@ -104,7 +112,7 @@ export function buildOpenPgpSignatureTrailer(sigType: number, hashedSubpackets: 
   return out;
 }
 
-function verifyOpenPgpDetached(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta): VerifiedUpload {
+function openPgpTrailer(meta: SignedAttrsUploadMeta): { trailer: Uint8Array; sigType: number } {
   const info = meta.openpgp;
   if (!info || typeof info !== "object") {
     throw new SigningVerifyError("bad_request", "缺少 meta.openpgp");
@@ -129,10 +137,35 @@ function verifyOpenPgpDetached(fileBytes: Uint8Array, meta: SignedAttrsUploadMet
   if (hashed.length > 65535) {
     throw new SigningVerifyError("bad_request", "OpenPGP 哈希子包过长");
   }
+  return { trailer: buildOpenPgpSignatureTrailer(sigType, hashed), sigType };
+}
+
+function verifyOpenPgpDetached(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta): VerifiedUpload {
+  const { trailer } = openPgpTrailer(meta);
   const sha256 = sha256HexFrom([fileBytes]);
-  const trailer = buildOpenPgpSignatureTrailer(sigType, hashed);
   const digest = sha256HexFrom([fileBytes, trailer]);
   return { format: "detached", sha256, digests: [digest] };
+}
+
+/** DEB / RPM / AppImage：服务端从上传文件推导被签字节，再按 OpenPGP 尾部计算摘要 */
+function verifyOpenPgpPackage(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta, format: "deb" | "rpm" | "appimage"): VerifiedUpload {
+  const { trailer } = openPgpTrailer(meta);
+  const sha256 = sha256HexFrom([fileBytes]);
+  if (format === "deb") {
+    const signedData = debSignedData(fileBytes);
+    return { format, sha256, digests: [sha256HexFrom([signedData, trailer])] };
+  }
+  if (format === "rpm") {
+    const { header, pkg } = rpmSignedData(fileBytes);
+    return {
+      format,
+      sha256,
+      digests: [sha256HexFrom([header, trailer]), sha256HexFrom([pkg, trailer])],
+    };
+  }
+  const digestText = appimageDigestHex(fileBytes);
+  const ascii = new TextEncoder().encode(digestText);
+  return { format, sha256, digests: [sha256HexFrom([ascii, trailer])] };
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -289,6 +322,26 @@ export async function verifyUploadedArtifact(
 
   if (format === "pdf") {
     return verifyPdf(fileBytes, meta as SignedAttrsUploadMeta);
+  }
+
+  if (format === "cat") {
+    const catalogMeta = meta as SignedAttrsUploadMeta;
+    const digest = verifyCatalogUpload(fileBytes, {
+      signedAttrs: typeof catalogMeta.signedAttrs === "string" ? catalogMeta.signedAttrs : undefined,
+    });
+    return { format, sha256, digests: [digest] };
+  }
+
+  if (format === "ooxml") {
+    const ooxmlMeta = meta as SignedAttrsUploadMeta;
+    const result = await verifyOoxmlUpload(fileBytes, {
+      signedInfo: typeof ooxmlMeta.signedInfo === "string" ? ooxmlMeta.signedInfo : undefined,
+    });
+    return { format, sha256, digests: [result.digest] };
+  }
+
+  if (format === "deb" || format === "rpm" || format === "appimage") {
+    return verifyOpenPgpPackage(fileBytes, meta as SignedAttrsUploadMeta, format);
   }
 
   throw new SigningVerifyError("strict_format_unsupported", `严格模式暂不支持该格式：${format}`);

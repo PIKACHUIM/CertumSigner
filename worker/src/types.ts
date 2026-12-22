@@ -94,6 +94,10 @@ export interface CredentialRecord {
   scanMode?: ScanMode;
   /** 允许签名的最大风险等级 = 报毒引擎数 + 可疑引擎数，0 表示必须全绿 */
   scanMaxRisk?: number;
+  /** 严格签名模式：拒绝只带摘要的 /v1/sign，必须上传待签文件由服务端重算核对（旧记录缺省视为开启） */
+  strictSigning?: boolean;
+  /** 允许客户端拿查杀 Key 直传；与严格签名模式互斥（旧记录缺省视为关闭） */
+  directUpload?: boolean;
   enabled: boolean;
   createdAt: number;
   createdBy: string;

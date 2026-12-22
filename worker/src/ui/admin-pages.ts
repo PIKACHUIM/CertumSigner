@@ -22,6 +22,7 @@ import {
 import type { SystemSettings } from "../store/settings";
 import type { RuntimeConfig } from "../store/config";
 import { totalUsed } from "../lib/quota.ts";
+import { credentialDirectUpload, credentialStrictSigning } from "../store/credentials.ts";
 
 export interface CredentialStatus {
   sessionExpiresAt?: number;
@@ -651,6 +652,13 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
             })}`;
       const kindLabel = t(`cred.kind.${kind}` as Parameters<Translate>[0]);
       const usageLabel = t(`cred.usage.${usage}` as Parameters<Translate>[0]);
+      const strictMode = credentialStrictSigning(cred);
+      const directMode = credentialDirectUpload(cred);
+      const modeLabel = strictMode
+        ? t("cred.strictShort")
+        : directMode
+          ? t("cred.directShort")
+          : t("cred.nonStrictShort");
       let detail = "";
       if (kind === "proxy") {
         detail = `${t("cred.proxyTarget")}: ${cred.proxyUrl ?? ""} · SHA-256 ${(cred.proxyCertificateSha256 ?? "").slice(0, 16)}…`;
@@ -666,7 +674,7 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
         : `<span class="muted">—</span>`;
       return `<tr>
         <td><strong>${escapeHtml(cred.label)}</strong>${cred.email ? `<div class="small muted">${escapeHtml(cred.email)}</div>` : ""}
-          <div class="small">${pill(kindLabel, "muted")} ${pill(usageLabel, "muted")}</div>
+          <div class="small">${pill(kindLabel, "muted")} ${pill(usageLabel, "muted")} ${pill(modeLabel, strictMode ? "ok" : "muted")}</div>
           ${detail ? `<div class="small muted">${escapeHtml(detail)}</div>` : ""}
           <div class="small">${scanMode === "off" ? `<span class="muted">${escapeHtml(scanText)}</span>` : pill(scanText, "muted")}</div>
           ${cred.lastError ? `<div class="small" style="color:var(--bad)">${escapeHtml(cred.lastError.slice(0, 90))}</div>` : ""}</td>
@@ -733,6 +741,7 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
     cancel: t("common.cancel"),
     wide: true,
     body: `<div class="form-grid">
+      <input type="hidden" name="signingModeForm" value="1">
       <label class="field">${escapeHtml(t("cred.labelField"))}<input type="text" name="label" placeholder="prod"></label>
       <label class="field">${escapeHtml(t("cred.kind"))}
         <select name="kind" data-kind-select>${kindOption("certum", "certum")}${kindOption("x509", "x509")}${kindOption(
@@ -792,6 +801,11 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
         <input type="number" name="scanMaxRisk" min="0" max="100" step="1" value="0">
         <span class="small muted">${escapeHtml(t("cred.scanMaxRiskHint"))}</span>
       </label>
+      <div class="field wide">
+        <span class="field__label">${escapeHtml(t("cred.signingMode"))}</span>
+        ${toggle(t, "strictSigning", t("cred.strictSigning"), t("cred.strictSigningHint"), true)}
+        ${toggle(t, "directUpload", t("cred.directUpload"), t("cred.directUploadHint"), false)}
+      </div>
     </div>`,
   });
 
@@ -857,6 +871,7 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
         cancel: t("common.cancel"),
         wide: true,
         body: `<div class="form-grid">
+          <input type="hidden" name="signingModeForm" value="1">
           <label class="field">${escapeHtml(t("cred.labelField"))}
             <input type="text" name="label" value="${escapeHtml(cred.label)}">
           </label>
@@ -884,6 +899,23 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
               value="${cred.scanMaxRisk ?? 0}">
             <span class="small muted">${escapeHtml(t("cred.scanMaxRiskHint"))}</span>
           </label>
+          <div class="field wide">
+            <span class="field__label">${escapeHtml(t("cred.signingMode"))}</span>
+            ${toggle(
+              t,
+              "strictSigning",
+              t("cred.strictSigning"),
+              t("cred.strictSigningHint"),
+              credentialStrictSigning(cred),
+            )}
+            ${toggle(
+              t,
+              "directUpload",
+              t("cred.directUpload"),
+              t("cred.directUploadHint"),
+              credentialDirectUpload(cred),
+            )}
+          </div>
         </div>`,
       });
     })
@@ -1240,7 +1272,6 @@ export function adminSettingsPage(data: SettingsPageData): string {
     data,
     `<form method="post" action="/admin/settings">
       <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
-      <input type="hidden" name="scanModeForm" value="1">
       <div class="grid cols-2" style="margin-bottom:16px">
         <div class="card">
           <h2>${escapeHtml(t("settings.accounts"))}</h2>
@@ -1403,10 +1434,6 @@ export function adminSettingsPage(data: SettingsPageData): string {
             control: (id) => `<input id="${id}" type="number" name="scanCacheMinutes" min="1" max="10080" step="1"
               value="${config.scanCacheMinutes}">`,
           })}
-        </div>
-        <div style="margin-top:14px">
-          ${toggle(t, "scanDirectUpload", t("settings.scanDirectUpload"), t("settings.scanDirectUploadHint"), config.scanDirectUpload)}
-          ${toggle(t, "strictSigning", t("settings.strictSigning"), t("settings.strictSigningHint"), config.strictSigning)}
         </div>
         ${
           data.hasScanApiKey

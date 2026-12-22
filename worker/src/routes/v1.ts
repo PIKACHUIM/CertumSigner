@@ -54,7 +54,7 @@ import {
   serializeIdentity,
   signDigestsWithCredential,
 } from "../signing/identity.ts";
-import { credentialKind, credentialUsage } from "../store/credentials.ts";
+import { credentialDirectUpload, credentialKind, credentialStrictSigning, credentialUsage } from "../store/credentials.ts";
 
 export type AppEnv = {
   Bindings: Env;
@@ -234,7 +234,7 @@ v1.post("/sign", async (c) => {
 
     // 证书级病毒查杀：off 不校验；manual / auto 都要求先有扫描结果
     const config = await readConfig(c.env);
-    if (config.strictSigning) {
+    if (credentialStrictSigning(credential)) {
       return jsonError(
         c,
         403,
@@ -436,7 +436,8 @@ v1.post("/sign/file", async (c) => {
   const credential = c.get("credential") as CredentialRecord;
   const config = await readConfig(c.env);
   const settings = readScanSettings(config);
-  const policy = effectiveScanPolicy(credential, settings.strictSigning);
+  const strict = credentialStrictSigning(credential);
+  const policy = effectiveScanPolicy(credential);
   let format: ArtifactFormat | undefined;
   let digestPrefix = "";
   let count = 0;
@@ -484,7 +485,7 @@ v1.post("/sign/file", async (c) => {
 
     // 严格模式下无论证书是否单独开启查杀，都要求上传文件哈希有通过的查杀结果
     let scanMeta: { sha256: string; risk: number; provider: string } | undefined;
-    if (scanRequired(policy, settings.strictSigning)) {
+    if (scanRequired(policy, strict)) {
       if (!isScanConfigured(settings)) {
         return jsonError(c, 503, "scan_not_configured", "服务端要求病毒查杀，但管理员还没有配置查杀 API Key");
       }
@@ -750,16 +751,16 @@ v1.get("/scan/policy", async (c) => {
   const settings = readScanSettings(config);
   return c.json({
     ok: true,
-    policy: effectiveScanPolicy(credential, settings.strictSigning),
+    policy: effectiveScanPolicy(credential),
     kind: credentialKind(credential),
     usage: credentialUsage(credential),
     provider: settings.provider,
     configured: isScanConfigured(settings),
     maxUploadMb: settings.maxUploadMb,
-    /** 开启后客户端可以拿 Key 直传；默认关闭 */
-    directUpload: settings.directUpload,
-    /** 严格模式：客户端必须走 /v1/sign/file 上传文件校验 */
-    strictSigning: settings.strictSigning,
+    /** 开启后客户端可以拿 Key 直传；按凭据设置，默认关闭 */
+    directUpload: credentialDirectUpload(credential),
+    /** 严格模式：客户端必须走 /v1/sign/file 上传文件校验；按凭据设置，默认开启 */
+    strictSigning: credentialStrictSigning(credential),
     manualUrl: manualScanUrl(config, c.req.url),
   });
 });
@@ -772,11 +773,12 @@ v1.get("/scan/check", async (c) => {
 
   const config = await readConfig(c.env);
   const settings = readScanSettings(config);
-  const policy = effectiveScanPolicy(credential, settings.strictSigning);
+  const policy = effectiveScanPolicy(credential);
+  const strict = credentialStrictSigning(credential);
   const manualUrl = manualScanUrl(config, c.req.url);
   const provider = settings.provider;
 
-  if (!scanRequired(policy, settings.strictSigning)) {
+  if (!scanRequired(policy, strict)) {
     return c.json({ ok: true, policy, provider, configured: isScanConfigured(settings), found: false, allowed: true, skipped: true, manualUrl });
   }
   if (!isScanConfigured(settings)) {
@@ -825,8 +827,9 @@ v1.post("/scan/upload", async (c) => {
   const key = c.get("apiKey") as ApiKeyRecord;
   const credential = c.get("credential") as CredentialRecord;
   const config = await readConfig(c.env);
-  const policy = effectiveScanPolicy(credential, config.strictSigning);
-  if (!scanRequired(policy, config.strictSigning)) {
+  const policy = effectiveScanPolicy(credential);
+  const strict = credentialStrictSigning(credential);
+  if (!scanRequired(policy, strict)) {
     return jsonError(c, 403, "scan_disabled", "这套证书没有开启病毒查杀，不需要上传扫描");
   }
 
@@ -912,8 +915,9 @@ v1.post("/scan/upload", async (c) => {
 v1.post("/scan/upload-target", async (c) => {
   const credential = c.get("credential") as CredentialRecord;
   const config = await readConfig(c.env);
-  const policy = effectiveScanPolicy(credential, config.strictSigning);
-  if (!scanRequired(policy, config.strictSigning)) {
+  const policy = effectiveScanPolicy(credential);
+  const strict = credentialStrictSigning(credential);
+  if (!scanRequired(policy, strict)) {
     return jsonError(c, 403, "scan_disabled", "这套证书没有开启病毒查杀，不需要上传扫描");
   }
 
@@ -921,8 +925,8 @@ v1.post("/scan/upload-target", async (c) => {
   if (!isScanConfigured(settings)) {
     return jsonError(c, 503, "scan_not_configured", "管理员还没有配置查杀 API Key");
   }
-  if (!settings.directUpload) {
-    return jsonError(c, 403, "scan_direct_disabled", "管理员没有开启客户端直传，请让文件经 Worker 中转");
+  if (!credentialDirectUpload(credential)) {
+    return jsonError(c, 403, "scan_direct_disabled", "该凭据没有开启客户端直传，请让文件经 Worker 中转");
   }
   if (settings.provider !== "virustotal") {
     return jsonError(c, 501, "scan_direct_unsupported", "客户端直传目前只支持 VirusTotal");
@@ -947,8 +951,9 @@ v1.post("/scan/upload-target", async (c) => {
 v1.post("/scan/analysis", async (c) => {
   const credential = c.get("credential") as CredentialRecord;
   const config = await readConfig(c.env);
-  const policy = effectiveScanPolicy(credential, config.strictSigning);
-  if (!scanRequired(policy, config.strictSigning)) {
+  const policy = effectiveScanPolicy(credential);
+  const strict = credentialStrictSigning(credential);
+  if (!scanRequired(policy, strict)) {
     return jsonError(c, 403, "scan_disabled", "这套证书没有开启病毒查杀");
   }
 
@@ -994,7 +999,7 @@ v1.get("/scan/analysis/:id", async (c) => {
 
   const config = await readConfig(c.env);
   const settings = readScanSettings(config);
-  const policy = effectiveScanPolicy(credential, settings.strictSigning);
+  const policy = effectiveScanPolicy(credential);
   const manualUrl = manualScanUrl(config, c.req.url);
   try {
     const state = await pollScanAnalysis(c.env, settings, id);

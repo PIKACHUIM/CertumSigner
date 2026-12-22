@@ -341,6 +341,8 @@ form.inline { display: inline; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
 .form-grid .wide { grid-column: 1 / -1; }
 label.field, .field { display: grid; gap: 7px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+/* display:grid 会盖过 hidden 属性的浏览器默认样式，这里补回来（凭据弹窗按类型切换字段依赖它） */
+.field[hidden], [hidden] { display: none !important; }
 .field__label { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 18px; }
 .field__label label { cursor: pointer; }
 .check-row { display: flex; align-items: center; gap: 7px; margin-bottom: 11px; }
@@ -704,11 +706,16 @@ const SCRIPT = `<script>
     }
     if (!event.target.closest('details.menu')) closeAll(null);
   });
-  // 互斥开关：允许客户端直传 与 严格签名模式 只能选中一个
+  // 互斥开关：允许客户端直传 与 严格签名模式 只能选中一个（按凭据分别设置）
   document.addEventListener('change', (event) => {
     const input = event.target;
     if (!(input instanceof HTMLInputElement) || input.type !== 'checkbox' || !input.checked) return;
-    const peer = input.name === 'scanDirectUpload' ? 'strictSigning' : input.name === 'strictSigning' ? 'scanDirectUpload' : '';
+    const peer =
+      input.name === 'directUpload' || input.name === 'scanDirectUpload'
+        ? 'strictSigning'
+        : input.name === 'strictSigning'
+          ? (input.form && input.form.querySelector('input[name="directUpload"]') ? 'directUpload' : 'scanDirectUpload')
+          : '';
     if (!peer || !input.form) return;
     input.form.querySelectorAll('input[type=checkbox][name="' + peer + '"]').forEach((node) => { node.checked = false; });
   });

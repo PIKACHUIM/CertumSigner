@@ -212,7 +212,7 @@ certumsigner scan app.exe
 
 `scan` 会打印风险等级（报毒 + 可疑）、引擎统计与结果页链接；风险超过证书允许值时签名会被服务端拒绝（`scan_risk_too_high`）。没有开启查杀的证书不需要这一步，`sign` 行为与以前完全一致。
 
-**严格签名模式**：服务端在后台开启严格签名后，所有签名都必须把完整待签文件通过 `POST /v1/sign/file` 上传（`multipart/form-data`，字段 `meta` + `file`）：PE / EFI / SYS / JAR / APK / PDF / `.ko` / 分离式都上传原文件，Worker 重算整文件 SHA-256、强制查杀，再按格式重算真正送签的摘要并与 `meta` 中的声明核对，一致才签发。开启严格模式时旧版 `/v1/sign` 返回 403 `artifact_binding_required`，1.4.0 起客户端会自动走文件上传；该开关默认关闭，关闭时 `/v1/sign` 与 1.3.1 及更早的旧客户端完全兼容（旧客户端升级前请勿开启严格模式）。严格模式目前只支持 SHA-256，Office / `.cat` / RPM / DEB / AppImage 暂不支持，客户端会明确报错。单文件上传受服务端上限（默认 100 MB）与 Cloudflare 域名入站上限约束，超限返回 413。
+**严格签名模式与直传**：严格签名模式按证书（凭据）在后台单独设置，新凭据默认开启、不允许直传；开启后所有签名都必须把待签文件通过 `POST /v1/sign/file` 上传（`multipart/form-data`，字段 `meta` + `file`）：PE / EFI / SYS / JAR / APK / PDF / `.ko` / 分离式 / `.cat` / OpenPGP RPM / DEB / AppImage 都上传原文件，Office 上传带占位签名部件的临时文档；Worker 重算整文件 SHA-256、强制查杀，再按格式从上传文件重算或核对真正送签的摘要（Office 从 `sig1.xml` 规范化 SignedInfo，RPM/DEB/AppImage 从上传包解析被签数据），一致才签发。开启严格模式时旧版 `/v1/sign` 返回 403 `artifact_binding_required`，1.4.0 起客户端会自动走文件上传。严格模式目前只支持 SHA-256。单文件上传受服务端上限（默认 100 MB）与 Cloudflare 域名入站上限约束，超限返回 413。
 
 ### 2.2 代理智能卡服务（Windows）
 
@@ -310,7 +310,7 @@ APK：定位 EOCD / 中央目录 / 旧签名块边界 ──► 1 MB 分块摘�
 - 重复签名会先把旧的证书表截掉再写新的，不会越签越大。
 - JAR 固定 SHA-256：清单每节以 `\r\n\r\n` 结尾（与 JDK `ManifestDigester` 对齐），`CERT.SF` 里的节摘要包含末尾空行；行宽按规范 ≤ 70 / 69 字节折行，不拆 UTF-8 字符；重写非签名条目时保留原压缩数据，只重写本地文件头并清除 data descriptor 标志，同时删掉旧签名条目再追加新的 `MANIFEST.MF` / `CERT.SF` / `CERT.RSA`。
 - APK 固定写 v2 + v3（两者共用同一份 1 MB 分块内容摘要），签名算法为 RSA PKCS#1 v1.5 + SHA-256（ID `0x0103`），v3 的 SDK 范围为 28 ～ `0x7FFFFFFF`；已有签名块会被移除后重建；不生成 v1（JAR）签名与 RFC3161 时间戳。
-- 严格模式下 PE / EFI / SYS / JAR / APK / PDF / `.ko` / 分离式都把原文件上传到 `/v1/sign/file`，服务端重算摘要并核对后才返回签名，客户端仍会在写回前做公钥自检；Office / `.cat` / RPM / DEB / AppImage 暂不支持严格模式。
+- 严格模式下 PE / EFI / SYS / JAR / APK / PDF / `.ko` / `.cat` / OpenPGP 分离签名与 RPM / DEB / AppImage 都把原文件上传到 `/v1/sign/file`，Office 上传带占位签名部件的临时文档（并对占位文件做查杀），服务端从上传文件重算摘要并核对后才返回签名，客户端仍会在写回前做公钥自检。
 - PDF 采用增量更新追加签名域与 CMS（不重写原字节）；Office 生成 `_xmlsignatures/origin.sigs`、`sig1.xml` 与关系文件并按 OPC 关系变换做 C14N；Windows 目录解析现有 CTL，按 Authenticode 目录规则组装 `contentType + messageDigest + SpcSpOpusInfo` 属性后用云端签名组装 PKCS#7；`.ko` 生成标准模块摘要后按 `scripts/sign-file` 追加不带 signedAttrs 的 CMS；分离式 `--detached` 生成 `<文件>.p7s`，OpenPGP 凭据生成 `<文件>.sig`。
 
 ## 限制

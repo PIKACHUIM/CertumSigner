@@ -556,6 +556,7 @@ secure.post("/credentials", async (c) => {
   if (!(await checkCsrf(c, form))) return csrfFail(c);
 
   try {
+    const signingForm = form["signingModeForm"] !== undefined;
     const cred = await createCredential(c.env, {
       kind: normalizeCredentialKind(one(form, "kind")),
       usage: normalizeCertUsage(one(form, "usage")),
@@ -573,6 +574,8 @@ secure.post("/credentials", async (c) => {
       proxyCertificateSha256: one(form, "proxyCertificateSha256"),
       scanMode: normalizeScanMode(one(form, "scanMode")),
       scanMaxRisk: clampScanRisk(one(form, "scanMaxRisk")),
+      strictSigning: signingForm ? one(form, "strictSigning") === "1" : undefined,
+      directUpload: signingForm ? one(form, "directUpload") === "1" : undefined,
       createdBy: c.get("adminSession").id,
     });
     return backWith(c, "/admin/credentials", "ok", tr(c)("msg.credSaved", { name: cred.label }));
@@ -591,6 +594,7 @@ secure.post("/credentials/:id/update", async (c) => {
 
   try {
     const kind = credentialKind(existing);
+    const signingForm = form["signingModeForm"] !== undefined;
     const patch = {
       label: one(form, "label") || undefined,
       usage: form["usage"] !== undefined ? normalizeCertUsage(one(form, "usage")) : undefined,
@@ -609,6 +613,8 @@ secure.post("/credentials/:id/update", async (c) => {
       // 老页面没有这两个字段时保持原值，避免保存一次就把查杀关掉
       scanMode: form["scanMode"] !== undefined ? normalizeScanMode(one(form, "scanMode")) : undefined,
       scanMaxRisk: form["scanMaxRisk"] !== undefined ? clampScanRisk(one(form, "scanMaxRisk")) : undefined,
+      strictSigning: signingForm ? one(form, "strictSigning") === "1" : undefined,
+      directUpload: signingForm ? one(form, "directUpload") === "1" : undefined,
     };
     const ok = await updateCredential(c.env, id, patch);
     if (ok) {
@@ -858,14 +864,6 @@ secure.post("/settings", async (c) => {
   const certumChainPem = one(form, "certumChainPem");
   if (certumChainPem && !certumChainPem.includes("BEGIN CERTIFICATE")) return fail(tr(c)("settings.badPem"));
 
-  // 新版设置页带 scanModeForm 标记：勾选框未提交即为关闭；旧页面不含这两个字段时保留原值
-  const hasScanModeForm = one(form, "scanModeForm") === "1";
-  const hasLegacyScanFields = form["scanDirectUpload"] !== undefined || form["strictSigning"] !== undefined;
-  const useScanModeFields = hasScanModeForm || hasLegacyScanFields;
-  const scanDirectUpload = useScanModeFields ? on("scanDirectUpload") : current.scanDirectUpload;
-  const strictSigning = useScanModeFields ? on("strictSigning") : current.strictSigning;
-  if (scanDirectUpload && strictSigning) return fail(tr(c)("settings.exclusive"));
-
   // 验证码：新表单是「勾选框 + 类型单选」；captchaMode 只为兼容还开着旧设置页的浏览器
   const legacyMode = one(form, "captchaMode");
   const needsCaptcha = legacyMode ? legacyMode !== "off" : on("loginCaptcha");
@@ -890,7 +888,6 @@ secure.post("/settings", async (c) => {
     ...(scanProvider ? { scanProvider } : {}),
     ...(scanMaxRaw ? { scanMaxUploadMb: Number(scanMaxRaw) } : {}),
     ...(scanCacheRaw ? { scanCacheMinutes: Number(scanCacheRaw) } : {}),
-    ...(hasScanModeForm ? { scanDirectUpload, strictSigning } : {}),
     resendFrom: one(form, "resendFrom"),
     turnstileSiteKey: one(form, "turnstileSiteKey"),
     certumChainPem,

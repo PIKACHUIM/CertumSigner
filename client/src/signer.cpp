@@ -306,8 +306,8 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
     // 证书要求先过病毒查杀时，签名前把原始文件 SHA-256 一起提交给 Worker 复核
     ApiClient api(options.server, options.api_key);
     std::string file_sha256;
-    // 严格模式下的 PDF 需要扫描实际提交的占位文件（追加签名域后的字节），改在 PDF 流程内部做
-    if (scan_policy_.required && !(is_pdf && scan_policy_.strict_signing)) {
+    // 严格模式下的 PDF / Office 需要扫描实际提交的占位文件（追加签名域或占位签名部件后的字节），改在各自流程内部做
+    if (scan_policy_.required && !(scan_policy_.strict_signing && (is_pdf || is_ooxml))) {
         if (stage) stage(SignStage::Scan);
         auto scan_log = [this](const std::string &message) { write(message); };
         if (!scan::ensure_clear(api, scan_policy_, path, scan_log, file_sha256, err)) return false;
@@ -952,12 +952,12 @@ bool Signer::sign_openpgp_bytes(const std::string &data, uint8_t sig_type, const
     RemoteCertificate remote;
     std::string signature_hex;
     if (scan_policy_.strict_signing) {
-        if (format != "detached" || upload_path.empty()) {
+        if ((format != "detached" && format != "deb" && format != "appimage") || upload_path.empty()) {
             err = "服务端已启用严格签名模式，暂不支持该 OpenPGP 包格式（" + format + "）的签名";
             return false;
         }
         const std::string meta =
-            "{\"format\":\"detached\",\"algorithm\":\"sha256\",\"openpgp\":{\"sigType\":" +
+            "{\"format\":\"" + format + "\",\"algorithm\":\"sha256\",\"openpgp\":{\"sigType\":" +
             std::to_string(static_cast<int>(sig_type)) + ",\"hashAlgo\":8,\"hashedSubpackets\":\"" +
             base64_encode(hashed) + "\"}}";
         write("请求云端签名（OpenPGP / SHA-256，严格模式上传校验）：" + to_hex(digest).substr(0, 16) + "…");
@@ -997,10 +997,6 @@ bool Signer::sign_ooxml_file(const std::string &path, const std::string &name, c
         return false;
     }
     if (algorithms.size() > 1) write("Office 文档签名固定使用 SHA-256，其他所选算法已忽略");
-    if (scan_policy_.strict_signing) {
-        err = "服务端已启用严格签名模式，暂不支持 Office 文档签名";
-        return false;
-    }
     if (options.timestamp) write("提示：Office 数字签名使用签名时间属性，不包含 RFC3161 时间戳");
 
     write("生成 Office 签名数据（SHA-256）：" + name);
@@ -1009,9 +1005,41 @@ bool Signer::sign_ooxml_file(const std::string &path, const std::string &name, c
 
     RemoteCertificate remote;
     std::string signature_hex;
-    write("请求云端签名（SHA-256）：" + prepared.digest_hex.substr(0, 16) + "…");
-    if (!api.sign_digest(prepared.digest_hex, "SHA256", signature_hex, remote, err, file_sha256, "ooxml")) {
-        return false;
+    if (scan_policy_.strict_signing) {
+        // 生成带占位签名部件的临时文档上传：服务端从签名部件重算 SignedInfo 摘要后才签发
+        CertificateBlob placeholder_cert;
+        if (!load_certificate(certificate_pem_, placeholder_cert, err)) return false;
+        const std::vector<std::string> placeholder_chain = load_certificate_chain(chain_pem_);
+        std::string original;
+        if (!read_file(path, original, err)) return false;
+        TempFileGuard temp;
+        temp.path = make_temp_upload(path, original, err);
+        if (temp.path.empty()) return false;
+        if (!ooxml::write_signed(temp.path, prepared, std::string(256, '\0'), placeholder_cert.der, placeholder_chain, err)) {
+            return false;
+        }
+        if (scan_policy_.required) {
+            if (stage) stage(SignStage::Scan);
+            auto scan_log = [this](const std::string &message) { write(message); };
+            std::string temp_sha256;
+            if (!scan::ensure_clear(api, scan_policy_, temp.path, scan_log, temp_sha256, err)) return false;
+            if (stage) stage(SignStage::Sign);
+        }
+        const std::string meta = "{\"format\":\"ooxml\",\"algorithm\":\"sha256\",\"signedInfo\":\"" +
+                                 base64_encode(prepared.signed_info) + "\"}";
+        write("请求云端签名（SHA-256，严格模式上传校验）：" + prepared.digest_hex.substr(0, 16) + "…");
+        std::vector<std::string> signatures_hex;
+        if (!api.sign_uploaded_file(temp.path, meta, signatures_hex, remote, err)) return false;
+        if (signatures_hex.size() != 1) {
+            err = "签名响应里的签名数量不正确";
+            return false;
+        }
+        signature_hex = signatures_hex[0];
+    } else {
+        write("请求云端签名（SHA-256）：" + prepared.digest_hex.substr(0, 16) + "…");
+        if (!api.sign_digest(prepared.digest_hex, "SHA256", signature_hex, remote, err, file_sha256, "ooxml")) {
+            return false;
+        }
     }
     if (!adopt_remote(remote, err)) return false;
 
@@ -1048,11 +1076,6 @@ bool Signer::sign_cat_file(const std::string &path, const std::string &name, con
         return false;
     }
     if (algorithms.size() > 1) write("目录（.cat）签名固定使用 SHA-256，其他所选算法已忽略");
-    if (scan_policy_.strict_signing) {
-        err = "服务端已启用严格签名模式，暂不支持目录（.cat）签名";
-        return false;
-    }
-
     std::string data;
     if (!read_file(path, data, err)) return false;
     catalog::Catalog parsed;
@@ -1073,8 +1096,21 @@ bool Signer::sign_cat_file(const std::string &path, const std::string &name, con
 
     RemoteCertificate remote;
     std::string signature_hex;
-    write("请求云端签名（SHA-256）：" + digest_hex.substr(0, 16) + "…");
-    if (!api.sign_digest(digest_hex, "SHA256", signature_hex, remote, err, file_sha256, "cat")) return false;
+    if (scan_policy_.strict_signing) {
+        const std::string meta = "{\"format\":\"cat\",\"algorithm\":\"sha256\",\"signedAttrs\":\"" +
+                                 base64_encode(signed_attrs) + "\"}";
+        write("请求云端签名（SHA-256，严格模式上传校验）：" + digest_hex.substr(0, 16) + "…");
+        std::vector<std::string> signatures_hex;
+        if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;
+        if (signatures_hex.size() != 1) {
+            err = "签名响应里的签名数量不正确";
+            return false;
+        }
+        signature_hex = signatures_hex[0];
+    } else {
+        write("请求云端签名（SHA-256）：" + digest_hex.substr(0, 16) + "…");
+        if (!api.sign_digest(digest_hex, "SHA256", signature_hex, remote, err, file_sha256, "cat")) return false;
+    }
     if (!adopt_remote(remote, err)) return false;
 
     const std::string signature = bytes_from_hex(signature_hex);
@@ -1110,10 +1146,6 @@ bool Signer::sign_cat_file(const std::string &path, const std::string &name, con
 
 bool Signer::sign_deb_file(const std::string &path, const std::string &name, const std::string &file_sha256,
                            ApiClient &api, std::string &err) {
-    if (scan_policy_.strict_signing) {
-        err = "服务端已启用严格签名模式，暂不支持 DEB 包签名";
-        return false;
-    }
     std::string file;
     if (!read_file(path, file, err)) return false;
     std::vector<linuxpkg::ArMember> members;
@@ -1125,7 +1157,10 @@ bool Signer::sign_deb_file(const std::string &path, const std::string &name, con
     }
 
     std::string packet;
-    if (!sign_openpgp_bytes(signed_data, 0, "deb", std::string(), file_sha256, api, packet, err)) return false;
+    if (!sign_openpgp_bytes(signed_data, 0, "deb", scan_policy_.strict_signing ? path : std::string(), file_sha256, api,
+                            packet, err)) {
+        return false;
+    }
     const std::string armor = pgp::armor_signature(packet);
 
     std::string rebuilt;
@@ -1138,23 +1173,65 @@ bool Signer::sign_deb_file(const std::string &path, const std::string &name, con
 
 bool Signer::sign_rpm_file(const std::string &path, const std::string &name, const std::string &file_sha256,
                            ApiClient &api, std::string &err) {
-    if (scan_policy_.strict_signing) {
-        err = "服务端已启用严格签名模式，暂不支持 RPM 包签名";
-        return false;
-    }
     std::string file;
     if (!read_file(path, file, err)) return false;
     linuxpkg::RpmPackage rpm;
     if (!linuxpkg::rpm_parse(file, rpm, err)) return false;
 
     std::string header_packet;
-    if (!sign_openpgp_bytes(rpm.main_header, 0, "rpm", std::string(), file_sha256, api, header_packet, err)) {
-        return false;
-    }
     std::string package_packet;
-    if (!sign_openpgp_bytes(rpm.main_header + rpm.payload, 0, "rpm", std::string(), file_sha256, api, package_packet,
-                            err)) {
-        return false;
+    if (scan_policy_.strict_signing) {
+        if (openpgp_.fingerprint.empty() || openpgp_.key_id.empty()) {
+            err = "当前凭据不是有效的 OpenPGP 凭据";
+            return false;
+        }
+        const uint32_t created = static_cast<uint32_t>(std::time(nullptr));
+        const std::string hashed = pgp::hashed_creation_time(created);
+        const std::string unhashed = pgp::unhashed_issuer_key_id(openpgp_);
+        const std::string trailer = pgp::signature_trailer(0, hashed);
+        const std::string digest_header = hash_bytes(rpm.main_header + trailer, "sha256");
+        const std::string digest_pkg = hash_bytes(rpm.main_header + rpm.payload + trailer, "sha256");
+        if (digest_header.size() != 32 || digest_pkg.size() != 32) {
+            err = "计算 RPM 签名摘要失败";
+            return false;
+        }
+        const std::string meta =
+            "{\"format\":\"rpm\",\"algorithm\":\"sha256\",\"openpgp\":{\"sigType\":0,\"hashAlgo\":8,"
+            "\"hashedSubpackets\":\"" +
+            base64_encode(hashed) + "\"}}";
+        write("请求云端签名（OpenPGP / SHA-256，严格模式上传校验）：" + to_hex(digest_header).substr(0, 16) + "…");
+        RemoteCertificate remote;
+        std::vector<std::string> signatures_hex;
+        if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;
+        if (signatures_hex.size() != 2) {
+            err = "签名响应里的签名数量不正确";
+            return false;
+        }
+        if (!adopt_remote(remote, err)) return false;
+        const std::string digests[2] = {digest_header, digest_pkg};
+        std::string packets[2];
+        for (int i = 0; i < 2; i++) {
+            const std::string signature = bytes_from_hex(signatures_hex[i]);
+            if (signature.empty()) {
+                err = "云端返回的签名不是合法十六进制";
+                return false;
+            }
+            packets[i] = pgp::build_signature_packet(0, hashed, unhashed, digests[i], signature);
+            if (packets[i].empty()) {
+                err = "生成 OpenPGP 签名包失败";
+                return false;
+            }
+        }
+        header_packet = packets[0];
+        package_packet = packets[1];
+    } else {
+        if (!sign_openpgp_bytes(rpm.main_header, 0, "rpm", std::string(), file_sha256, api, header_packet, err)) {
+            return false;
+        }
+        if (!sign_openpgp_bytes(rpm.main_header + rpm.payload, 0, "rpm", std::string(), file_sha256, api,
+                                package_packet, err)) {
+            return false;
+        }
     }
 
     std::string rebuilt;
@@ -1167,10 +1244,6 @@ bool Signer::sign_rpm_file(const std::string &path, const std::string &name, con
 
 bool Signer::sign_appimage_file(const std::string &path, const std::string &name, const std::string &file_sha256,
                                 ApiClient &api, std::string &err) {
-    if (scan_policy_.strict_signing) {
-        err = "服务端已启用严格签名模式，暂不支持 AppImage 签名";
-        return false;
-    }
     std::string file;
     if (!read_file(path, file, err)) return false;
     linuxpkg::ElfSections sections;
@@ -1183,7 +1256,10 @@ bool Signer::sign_appimage_file(const std::string &path, const std::string &name
 
     // AppImage 规范：对 SHA-256 十六进制字符串做文本模式的 OpenPGP 分离签名，Armor 后写入 .sha256_sig
     std::string packet;
-    if (!sign_openpgp_bytes(digest_hex, 1, "appimage", std::string(), file_sha256, api, packet, err)) return false;
+    if (!sign_openpgp_bytes(digest_hex, 1, "appimage", scan_policy_.strict_signing ? path : std::string(), file_sha256,
+                            api, packet, err)) {
+        return false;
+    }
     const std::string armor = pgp::armor_signature(packet);
 
     std::string rebuilt;

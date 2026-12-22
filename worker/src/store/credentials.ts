@@ -43,6 +43,19 @@ export function credentialUsage(cred: Pick<CredentialRecord, "usage">): CertUsag
   return normalizeCertUsage(cred.usage);
 }
 
+/**
+ * 严格签名模式按凭据单独设置：旧记录没有该字段时默认开启；
+ * 「允许客户端直传」与严格模式互斥，直传打开时严格模式必然关闭。
+ */
+export function credentialStrictSigning(cred: Pick<CredentialRecord, "strictSigning" | "directUpload">): boolean {
+  if (cred.directUpload === true) return false;
+  return cred.strictSigning !== false;
+}
+
+export function credentialDirectUpload(cred: Pick<CredentialRecord, "strictSigning" | "directUpload">): boolean {
+  return cred.directUpload === true && !credentialStrictSigning(cred);
+}
+
 export interface CreateCredentialInput {
   kind?: CredentialKind;
   usage?: CertUsage;
@@ -64,6 +77,10 @@ export interface CreateCredentialInput {
   proxyCertificateSha256?: string;
   scanMode?: ScanMode;
   scanMaxRisk?: number;
+  /** 默认开启；显式传 false 才关闭 */
+  strictSigning?: boolean;
+  /** 默认关闭；与 strictSigning 互斥 */
+  directUpload?: boolean;
   createdBy: string;
 }
 
@@ -165,6 +182,11 @@ export async function createCredential(env: Env, input: CreateCredentialInput): 
   let otpUri = "";
   let certificateSha1: string | undefined;
 
+  const strictInput = input.strictSigning === undefined ? true : input.strictSigning === true;
+  const directInput = input.directUpload === true;
+  // 互斥：同时要求时严格模式优先；直传只在关闭严格模式后生效
+  const strictSigning = strictInput;
+  const directUpload = strictSigning ? false : directInput;
   const recordBase: CredentialRecord = {
     id: `cred_${randomToken(8).replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}`,
     label: "",
@@ -174,6 +196,8 @@ export async function createCredential(env: Env, input: CreateCredentialInput): 
     otpUri: "",
     scanMode: normalizeScanMode(input.scanMode),
     scanMaxRisk: clampScanRisk(input.scanMaxRisk),
+    strictSigning,
+    directUpload,
     enabled: true,
     createdAt: Date.now(),
     createdBy: input.createdBy,
@@ -301,6 +325,8 @@ export async function updateCredential(
     proxyCertificateSha256?: string;
     scanMode?: ScanMode;
     scanMaxRisk?: number;
+    strictSigning?: boolean;
+    directUpload?: boolean;
   },
 ): Promise<boolean> {
   const record = await getCredential(env, id);
@@ -310,6 +336,16 @@ export async function updateCredential(
   if (patch.usage !== undefined) record.usage = normalizeCertUsage(patch.usage);
   if (patch.scanMode !== undefined) record.scanMode = normalizeScanMode(patch.scanMode);
   if (patch.scanMaxRisk !== undefined) record.scanMaxRisk = clampScanRisk(patch.scanMaxRisk);
+  if (patch.strictSigning !== undefined || patch.directUpload !== undefined) {
+    let strict = patch.strictSigning !== undefined ? patch.strictSigning === true : credentialStrictSigning(record);
+    let direct = patch.directUpload !== undefined ? patch.directUpload === true : credentialDirectUpload(record);
+    if (strict && direct) {
+      if (patch.strictSigning === true) direct = false;
+      else strict = false;
+    }
+    record.strictSigning = strict;
+    record.directUpload = strict ? false : direct;
+  }
   record.kind = kind;
 
   if (kind === "certum") {

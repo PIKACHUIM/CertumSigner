@@ -4,6 +4,10 @@ import assert from "node:assert/strict";
 import type { CredentialRecord, Env, ScanVerdict } from "../src/types.ts";
 import type { RuntimeConfig } from "../src/store/config.ts";
 import {
+  credentialDirectUpload,
+  credentialStrictSigning,
+} from "../src/store/credentials.ts";
+import {
   effectiveScanPolicy,
   evaluateVerdict,
   lookupVerdict,
@@ -355,14 +359,25 @@ test("声明的 SHA-256 与上传内容不一致时拒绝上传", async () => {
   );
 });
 
-test("严格签名模式：所有凭据都要求查杀，未开启查杀的按自动上传处理", () => {
+test("严格签名模式按凭据设置：默认开启并强制查杀，关闭后按凭据的查杀模式处理", () => {
   const off = credential();
-  assert.equal(scanRequired(scanPolicyOf(off), false), false);
-  assert.equal(scanRequired(scanPolicyOf(off), true), true);
-  assert.deepEqual(effectiveScanPolicy(off, false), { mode: "off", maxRisk: 0 });
-  assert.deepEqual(effectiveScanPolicy(off, true), { mode: "auto", maxRisk: 0 });
+  assert.equal(credentialStrictSigning(off), true);
+  assert.equal(credentialDirectUpload(off), false);
+  assert.equal(scanRequired(scanPolicyOf(off), credentialStrictSigning(off)), true);
+  assert.deepEqual(effectiveScanPolicy(off), { mode: "auto", maxRisk: 0 });
+
+  const legacyOff = credential({ strictSigning: false });
+  assert.equal(credentialStrictSigning(legacyOff), false);
+  assert.equal(credentialDirectUpload(legacyOff), false);
+  assert.equal(scanRequired(scanPolicyOf(legacyOff), credentialStrictSigning(legacyOff)), false);
+  assert.deepEqual(effectiveScanPolicy(legacyOff), { mode: "off", maxRisk: 0 });
+
+  const direct = credential({ strictSigning: false, directUpload: true });
+  assert.equal(credentialStrictSigning(direct), false);
+  assert.equal(credentialDirectUpload(direct), true);
+  assert.deepEqual(effectiveScanPolicy(direct), { mode: "off", maxRisk: 0 });
 
   const manual = credential({ scanMode: "manual", scanMaxRisk: 2 });
-  assert.deepEqual(effectiveScanPolicy(manual, true), { mode: "manual", maxRisk: 2 });
+  assert.deepEqual(effectiveScanPolicy(manual), { mode: "manual", maxRisk: 2 });
 });
 

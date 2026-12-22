@@ -188,7 +188,7 @@ const baseConfig: RuntimeConfig = {
   logSignatures: true,
 };
 
-test("系统设置页把说明文字收进信息图标气泡", () => {
+test("系统设置页把说明文字收进信息图标气泡，签名模式不再放在全局设置", () => {
   const html = adminSettingsPage({
     csrf,
     prefs,
@@ -201,22 +201,12 @@ test("系统设置页把说明文字收进信息图标气泡", () => {
     hasScanApiKey: false,
     mailReady: false,
   });
-  assert.ok(html.includes('name="scanModeForm" value="1"'), "表单要带开关分组标记，未勾选才能表示关闭");
   assert.ok(html.includes('class="tip__body"'), "长说明应放进点击展开的气泡");
-  const tipBodies = [...html.matchAll(/<div class="tip__body">([\s\S]*?)<\/div>/g)].map((m) => m[1]);
-  assert.ok(tipBodies.some((body) => body.includes("与严格签名模式互斥")), "直传说明要在气泡里");
-  assert.ok(tipBodies.some((body) => body.includes("与允许客户端直传互斥")), "严格模式说明要在气泡里");
   const outsideTips = html.replace(/<details class="tip">[\s\S]*?<\/details>/g, "");
   assert.ok(!outsideTips.includes(t("settings.scanDirectUploadHint")), "说明文字不应再铺在页面上");
   assert.ok(!outsideTips.includes(t("settings.strictSigningHint")), "说明文字不应再铺在页面上");
-  assert.ok(
-    /<input type="checkbox" name="strictSigning" value="1" checked>/.test(html),
-    "严格模式开启时勾选 strictSigning",
-  );
-  assert.ok(
-    !/<input type="checkbox" name="scanDirectUpload" value="1" checked>/.test(html),
-    "严格模式下不再勾选客户端直传",
-  );
+  assert.ok(!html.includes('name="strictSigning"'), "严格模式改到凭据上设置，不再出现在系统设置");
+  assert.ok(!html.includes('name="scanDirectUpload"'), "直传开关改到凭据上设置，不再出现在系统设置");
 });
 
 test("凭据页支持四种来源和用途选择，且不回显导入的私钥", () => {
@@ -267,6 +257,16 @@ test("凭据页支持四种来源和用途选择，且不回显导入的私钥",
   assert.ok(html.includes('data-kind="proxy"'));
   assert.ok(html.includes("文档（PDF / Office）"));
   assert.ok(html.includes("https://proxy.example.com"));
+  assert.ok(html.includes('name="signingModeForm" value="1"'), "凭据表单带签名模式分组标记");
+  assert.ok(
+    /<input type="checkbox" name="strictSigning" value="1" checked>/.test(html),
+    "新建凭据默认勾选严格签名模式",
+  );
+  assert.ok(
+    !/<input type="checkbox" name="directUpload" value="1" checked>/.test(html),
+    "新建凭据默认不勾选允许客户端直传",
+  );
+  assert.ok(html.includes('[hidden] { display: none !important; }'), "hidden 属性必须真正隐藏字段");
   assert.ok(!html.includes("SECRET-X509"), "X.509 私钥不能出现在页面里");
   assert.ok(!html.includes("SECRET-PGP"), "OpenPGP 私钥不能出现在页面里");
   assert.ok(html.includes("/admin/credentials"), "操作按钮仍指向凭据路由");

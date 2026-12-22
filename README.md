@@ -67,7 +67,7 @@ Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名
 - **四类凭据**：Certum 云端（邮箱 + TOTP 种子 + 证书 SHA-1 指纹）、导入 X.509 私钥、导入 OpenPGP RSA 私钥、代理智能卡（客户端 PC 上跑 `certumsigner proxy`，Worker 通过 HTTPS + X25519 转发摘要）。每套凭据可设证书用途：普通代码、文档、摘要、内核代码、内核交叉，不同用途只允许签对应格式的文件。
 - **多格式签名**：`POST /v1/sign` 支持 `format` 字段做用途校验，格式包括 PE / EFI / SYS、JAR、APK v2+v3、PDF、Office OOXML（DOCX/XLSX/PPTX）、Windows 目录（.cat）、.ko、分离式 CMS（.p7s），以及 OpenPGP 的 RPM / DEB / AppImage / Flatpak（Flatpak 客户端暂不支持后补签名）。摘要算法由客户端决定，`algorithm` 支持 SHA-1 / SHA-256 / SHA-384 / SHA-512，一次云端调用最多 16 条。
 - **病毒查杀（可选，按证书）**：每套证书可设「不扫描 / 手动上传 / 自动上传」和允许签名的最大风险等级；查询与上传都经 Worker 中转，支持 VirusTotal 与 MetaDefender Cloud，结果按原始文件 SHA-256 缓存。单文件上传上限默认 100 MB（与 Cloudflare Free / Pro 入站上限一致）。
-- **严格签名模式**：后台「系统设置 → 病毒查杀」可开启。开启后 `/v1/sign` 只带摘要的请求一律返回 403 `artifact_binding_required`，所有签名必须走 `POST /v1/sign/file` 上传完整待签文件：Worker 在请求内存里重算整文件 SHA-256、强制查杀，再按格式（PE / EFI / SYS / JAR / APK v2+v3 / PDF / .ko / 分离式）重算真正送签的摘要并与上传内容核对，核对一致才请求签名；文件不落 R2 / KV 等持久存储。Office、.cat 与 RPM/DEB/AppImage 暂不支持严格模式，客户端会明确提示。
+- **严格签名模式与客户端直传（按证书）**：每套凭据单独设置「严格签名模式」与「允许客户端直传」，二者互斥；新凭据默认开启严格模式、不允许直传（旧凭据缺省同样按严格模式处理）。严格模式下 `/v1/sign` 只带摘要的请求一律返回 403 `artifact_binding_required`，所有签名必须走 `POST /v1/sign/file` 上传待签文件：Worker 在请求内存里重算整文件 SHA-256、强制查杀，再按格式（PE / EFI / SYS / JAR / APK v2+v3 / PDF / .ko / 分离式 / .cat / Office / RPM / DEB / AppImage）从上传文件重算或核对真正送签的摘要，核对一致才请求签名；Office 上传带占位签名部件的临时文档，服务端从 `_xmlsignatures/sig1.xml` 规范化 SignedInfo 后计算摘要；RPM/DEB/AppImage 由服务端从上传包解析被签数据（RPM 返回主头与整包两个摘要）；文件不落 R2 / KV 等持久存储。
 - **管理员后台**（`/admin`）：请求量 / 成功失败 / 算法分布 / 近 7 天曲线 / 最近签名；用户、凭据、Key 的增删改与停用；完整签名记录（每条可看时间、Key、凭据、摘要前缀、结果、耗时、IP、UA 与错误）。
 - **用户门户**（`/user`）：邮箱 + 密码登录，从管理员分配的证书里挑一套自建 Key，改名称（Key 级额度由管理员控制），查看自己的调用记录；证书要求查杀时可从「病毒扫描」页手动上传未收录的文件。明文只在创建后显示一次，列表里默认只露前几位。
 - **限额**：Key 级每日额度、用户级每日额度与用户级**总限额**同时生效（0 = 不限），`/v1/sign` 在调用云端前就返回 `429 quota_exceeded`。总限额按该账号名下所有 Key 的累计签名数计算，后台可随时「重置总用量」；每账号最多 20 把 Key，Key 级额度只能由管理员设置。
@@ -89,7 +89,7 @@ Certum SimplySign 只提供「对一段摘要做 RSA 签名」的能力，签名
   - 分离式签名：`--detached` 生成 `<文件>.p7s`（CMS）或 `<文件>.sig`（OpenPGP 凭据），原文件不改。
   - Linux 包（需要 OpenPGP 凭据）：RPM 写 RSAHEADER + legacy PGP 签名头；DEB 写 `_gpgorigin` 成员；AppImage 写 `.sha256_sig` / `.sig_key` 段。Flatpak 需在构建 OSTree 提交时签名，客户端不支持对成品 `.flatpak` 后补。
 - **自己拼签名**：不依赖 signtool / apksigner / jarsigner，签名接口之外的一切都在本地完成；签名前用证书公钥自检，签完可 `verify`（PDF / Office / .cat / 分离式 / .ko 本地校验，PE / JAR / APK / WinTrust 走 WinVerifyTrust）。
-- **严格模式自动上传**：服务端开启严格签名模式时，客户端签名前通过 `/v1/sign/file` 上传完整文件，由服务端重算并校验摘要后再签（Office / .cat / RPM / DEB / AppImage 暂不支持严格模式，会明确报错）。
+- **严格模式自动上传**：凭据开启严格签名模式时，客户端签名前通过 `/v1/sign/file` 上传待签文件（PE / EFI / SYS / JAR / APK / PDF / .ko / .cat / OpenPGP 分离签名/RPM/DEB/AppImage 上传原文件，Office 上传带占位签名部件的临时文档），由服务端重算并校验摘要后再签。
 - **图形界面**：Windows 是自绘 Win32（双击不弹控制台），Linux 是 GTK3；拖文件进窗口即可批量签名，实时状态胶囊，可跳过已有签名的文件，可选「分离式签名（.p7s）」，验证按钮复用统一的客户端校验逻辑。
 - **代理智能卡服务**：`certumsigner proxy` 在插着智能卡的 Windows PC 上启动 HTTPS 服务，自动生成并持久化 X25519 身份与自签 TLS 证书，通过 CNG / CryptoAPI 调用实体智能卡签名；后台填写代理地址、API 公钥与证书 SHA-256 即可使用。
 - **时间戳兜底**：直连 TSA 被企业安全软件拦掉时，自动改走 Worker 的 `/v1/timestamp` 转发（APK v2/v3 签名块不含 RFC3161 时间戳）。
@@ -444,7 +444,7 @@ git tag v1.0 && git push origin v1.0        # 发正式版
 <details>
 <summary>展开查看实测记录</summary>
 
-- Worker：`npx tsc --noEmit` 通过，`npm test` 119 项通过（TOTP 命中 RFC 6238 向量、multipart 解析、编码 / 哈希、KV 存储与密码哈希、用户邮箱唯一性、管理员账号初始化与改密码、运行时配置保存回读与默认值（上传上限 100 MB、严格签名开关、严格模式与客户端直传互斥）、设置页说明收进信息图标气泡、签名记录 / 统计 / 用户 / 凭据列表并发批量读取 KV、查杀风险阈值 / 结果缓存 / 上传 SHA-256 校验 / 大文件流式转发与哈希核对 / 直传目标下发与分析 ID 登记 / 严格模式策略、客户端本地生成 Key 的哈希注册、换发与删除 / 证书分配撤销后的 403、后台与门户的失效标记、改凭据身份时作废 Certum 会话与卡片缓存、总限额边界与重置基准、Key 数量上限与上传限流；以及签名校验模块：SHA-256 实现、PE Authenticode 摘要 / 8 字节填充 / authenticatedAttributes、ZIP 解析与 stored/deflate 解压、JAR MANIFEST/SF/signedAttrs 校验与篡改拒绝、APK v2/v3 分块摘要 / signedData 解析 / 证书与重复方案校验）。
+- Worker：`npx tsc --noEmit` 通过，`npm test` 125 项通过（TOTP 命中 RFC 6238 向量、multipart 解析、编码 / 哈希、KV 存储与密码哈希、用户邮箱唯一性、管理员账号初始化与改密码、运行时配置保存回读与默认值（上传上限 100 MB、严格签名开关、严格模式与客户端直传互斥）、设置页说明收进信息图标气泡、签名记录 / 统计 / 用户 / 凭据列表并发批量读取 KV、查杀风险阈值 / 结果缓存 / 上传 SHA-256 校验 / 大文件流式转发与哈希核对 / 直传目标下发与分析 ID 登记 / 严格模式策略、客户端本地生成 Key 的哈希注册、换发与删除 / 证书分配撤销后的 403、后台与门户的失效标记、改凭据身份时作废 Certum 会话与卡片缓存、总限额边界与重置基准、Key 数量上限与上传限流；以及签名校验模块：SHA-256 实现、PE Authenticode 摘要 / 8 字节填充 / authenticatedAttributes、ZIP 解析与 stored/deflate 解压、JAR MANIFEST/SF/signedAttrs 校验与篡改拒绝、APK v2/v3 分块摘要 / signedData 解析 / 证书与重复方案校验、.cat 目录文件 authenticatedAttributes 重建与校验、Office OOXML SignedInfo 规范化校验、RPM / DEB / AppImage 严格模式摘要推导校验）。
 - 真实 Certum 链路已跑通（2026-11，Windows x64）：邮箱 + TOTP 登录成功，`/v1/certificate` 返回 EV 代码签名证书，`/v1/sign` 用真实 SHA-256 摘要换回 512 字节签名，写进 PE 后 `WinVerifyTrust` 返回**签名有效**；加真实 Certum 时间戳后仍有效。
 - 界面：四套主题 × 明暗、中英切换、弹窗、900px 与手机宽度（390 / 563px）逐页核对无横向滚动；登录验证码刷新与校验、系统设置持久化（说明收进信息图标点击展开）、用户级配额与总限额展示、用户改 Key 名称均实测。
 - 客户端（2.0）：MSVC 14.44 + Windows SDK 10.0.22621 以 `/W4 /permissive-` 零告警编译；本地模拟 Worker 走通 CLI 端到端签名（Office DOCX → WindowsBase `Verify=Success`、`.cat` → 本地校验通过且 `signtool verify` 能解析主签名（自签测试证书与 signtool 自签目录基线一样仅报根不受信）、分离式 `.p7s` → 客户端校验通过、`.cat`/Office 重复 `--skip-signed` 跳过）；Office 篡改检测双方均拒绝；`.cat` 用 Windows SDK `makecat` 生成的目录做结构对照与重复签名测试；代理签名协议与 sha1/256/384/512 实测通过；DEB/RPM/AppImage 产物经 gpg 校验通过。

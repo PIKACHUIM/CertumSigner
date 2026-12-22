@@ -6,7 +6,9 @@ import type { CredentialRecord, Env } from "../src/types.ts";
 import {
   PROXY_CERT_PREFIX,
   createCredential,
+  credentialDirectUpload,
   credentialKind,
+  credentialStrictSigning,
   credentialUsage,
   deleteCredential,
   getCredential,
@@ -202,4 +204,44 @@ test("证书用途与签名格式、凭据类型匹配", () => {
   const cross = { kind: "certum", usage: "kernel_cross" } as CredentialRecord;
   assert.doesNotThrow(() => assertUsageForFormat(cross, "sys"));
   assert.doesNotThrow(() => assertUsageForFormat(cross, "cat"));
+});
+
+test("严格签名模式与直传按凭据保存，新凭据默认严格且不允许直传", async () => {
+  const { env } = makeEnv();
+  const key = makeRsaKey();
+  const base = {
+    kind: "x509" as const,
+    label: "模式测试",
+    x509CertPem: buildSelfSignedCertPem(key),
+    x509PrivateKeyPem: key.privateKeyPem,
+    createdBy: "admin",
+  };
+
+  const created = await createCredential(env, base);
+  assert.equal(credentialStrictSigning(created), true, "新凭据默认开启严格模式");
+  assert.equal(credentialDirectUpload(created), false, "新凭据默认不允许直传");
+
+  // 只勾直传：自动退出严格模式
+  await updateCredential(env, created.id, { directUpload: true });
+  let current = await getCredential(env, created.id);
+  assert.equal(credentialStrictSigning(current!), false);
+  assert.equal(credentialDirectUpload(current!), true);
+
+  // 重新开启严格模式：关闭直传
+  await updateCredential(env, created.id, { strictSigning: true });
+  current = await getCredential(env, created.id);
+  assert.equal(credentialStrictSigning(current!), true);
+  assert.equal(credentialDirectUpload(current!), false);
+
+  // 同时传两个 true：严格模式优先；同时传两个 false：非严格且不直传
+  const both = await createCredential(env, { ...base, strictSigning: true, directUpload: true });
+  assert.equal(credentialStrictSigning(both), true);
+  assert.equal(credentialDirectUpload(both), false);
+  const neither = await createCredential(env, { ...base, strictSigning: false, directUpload: false });
+  assert.equal(credentialStrictSigning(neither), false);
+  assert.equal(credentialDirectUpload(neither), false);
+
+  // 旧记录没有这两个字段：按默认严格模式、不允许直传处理
+  assert.equal(credentialStrictSigning({} as CredentialRecord), true);
+  assert.equal(credentialDirectUpload({} as CredentialRecord), false);
 });
