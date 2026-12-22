@@ -97,6 +97,19 @@ function verifyDetachedOrKo(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta, 
   return { format, sha256, digests: [sha256HexFrom([expected])] };
 }
 
+/**
+ * 内核模块 .ko：按 scripts/sign-file 生成不带 signedAttrs 的 CMS，签名输入就是模块内容的 SHA-256。
+ * 服务端从上传模块字节重算摘要，核对客户端可选提交的 digest 后直接返回该摘要。
+ */
+function verifyKo(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta): VerifiedUpload {
+  const sha256 = sha256HexFrom([fileBytes]);
+  const declared = typeof meta.digest === "string" ? meta.digest.toLowerCase().replace(/^0x/, "") : "";
+  if (declared && declared !== sha256) {
+    throw new SigningVerifyError("digest_mismatch", "提交的模块摘要与上传文件重算结果不一致");
+  }
+  return { format: "ko", sha256, digests: [sha256] };
+}
+
 function verifyPdf(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta): VerifiedUpload {
   // 转成 latin1 字符串只用于定位 PDF 语法字段；摘要仍直接对原始字节计算
   let text = "";
@@ -205,8 +218,12 @@ export async function verifyUploadedArtifact(
     return { format, sha256, digests: result.digests };
   }
 
-  if (format === "detached" || format === "ko") {
+  if (format === "detached") {
     return verifyDetachedOrKo(fileBytes, meta as SignedAttrsUploadMeta, format);
+  }
+
+  if (format === "ko") {
+    return verifyKo(fileBytes, meta as SignedAttrsUploadMeta);
   }
 
   if (format === "pdf") {

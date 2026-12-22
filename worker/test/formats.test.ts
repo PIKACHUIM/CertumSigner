@@ -61,8 +61,13 @@ test("分离式 CMS 与 .ko 严格校验：signedAttrs 必须与上传文件摘�
   assert.equal(verified.format, "detached");
   assert.equal(verified.digests[0], sha256Hex(signedAttrs));
 
-  const ko = await verifyUploadedArtifact({ ...meta, format: "ko" }, file, null);
+  const ko = await verifyUploadedArtifact({ format: "ko", algorithm: "sha256", digest: sha } as never, file, null);
   assert.equal(ko.format, "ko");
+  assert.equal(ko.digests[0], sha);
+  await assert.rejects(
+    () => verifyUploadedArtifact({ format: "ko", algorithm: "sha256", digest: "00".repeat(32) } as never, file, null),
+    /不一致/,
+  );
 
   const tampered = new TextEncoder().encode("module payload bytex");
   await assert.rejects(() => verifyUploadedArtifact(meta, tampered, null), /不一致/);
