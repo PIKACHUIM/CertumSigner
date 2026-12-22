@@ -3,6 +3,7 @@
  */
 import type { ApiKeyRecord, Env } from "../types";
 import { randomId, randomToken, sha256Hex, toHex, randomBytes } from "../lib/encoding.ts";
+import { getJsonMany } from "../lib/kv.ts";
 import { totalUsed } from "../lib/quota.ts";
 import { getUser, userExpired } from "./users.ts";
 
@@ -94,11 +95,10 @@ export async function createApiKeyFromHash(
 
 export async function listApiKeys(env: Env): Promise<ApiKeyRecord[]> {
   const list = await env.CERTUM_KV.list({ prefix: PREFIX, limit: 1000 });
-  const records: ApiKeyRecord[] = [];
-  for (const item of list.keys) {
-    const record = await env.CERTUM_KV.get<ApiKeyRecord>(item.name, "json");
-    if (record) records.push(record);
-  }
+  const records = await getJsonMany<ApiKeyRecord>(
+    env,
+    list.keys.map((item) => item.name),
+  );
   return records.sort((a, b) => b.createdAt - a.createdAt);
 }
 
@@ -112,11 +112,11 @@ export async function listPlatformKeys(env: Env): Promise<ApiKeyRecord[]> {
 
 export async function findApiKeyById(env: Env, id: string): Promise<ApiKeyRecord | null> {
   const list = await env.CERTUM_KV.list({ prefix: PREFIX, limit: 1000 });
-  for (const item of list.keys) {
-    const record = await env.CERTUM_KV.get<ApiKeyRecord>(item.name, "json");
-    if (record?.id === id) return record;
-  }
-  return null;
+  const records = await getJsonMany<ApiKeyRecord>(
+    env,
+    list.keys.map((item) => item.name),
+  );
+  return records.find((record) => record.id === id) ?? null;
 }
 
 export async function saveApiKey(env: Env, record: ApiKeyRecord): Promise<void> {

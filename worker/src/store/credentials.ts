@@ -7,6 +7,7 @@
  */
 import type { CredentialRecord, Env, ScanMode } from "../types";
 import { randomToken } from "../lib/encoding.ts";
+import { getJsonMany } from "../lib/kv.ts";
 import { base32Decode, parseOtpUri, resolveOtpConfig, type OtpConfig } from "../lib/totp.ts";
 
 const PREFIX = "cred:";
@@ -130,11 +131,10 @@ export function credentialCacheImpact(
 
 export async function listCredentials(env: Env): Promise<CredentialRecord[]> {
   const list = await env.CERTUM_KV.list({ prefix: PREFIX, limit: 1000 });
-  const records: CredentialRecord[] = [];
-  for (const item of list.keys) {
-    const record = await env.CERTUM_KV.get<CredentialRecord>(item.name, "json");
-    if (record) records.push(record);
-  }
+  const records = await getJsonMany<CredentialRecord>(
+    env,
+    list.keys.map((item) => item.name),
+  );
   return records.sort((a, b) => a.createdAt - b.createdAt);
 }
 

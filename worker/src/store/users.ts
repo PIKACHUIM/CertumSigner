@@ -3,6 +3,7 @@
  */
 import type { Env, UserRecord } from "../types";
 import { randomId } from "../lib/encoding.ts";
+import { getJsonMany } from "../lib/kv.ts";
 import { normalizeQuota } from "../lib/quota.ts";
 import { DUMMY_PASSWORD_HASH, hashPassword, verifyPassword } from "../lib/passwords.ts";
 
@@ -55,11 +56,10 @@ export async function createUser(env: Env, input: CreateUserInput): Promise<User
 
 export async function listUsers(env: Env): Promise<UserRecord[]> {
   const list = await env.CERTUM_KV.list({ prefix: PREFIX, limit: 1000 });
-  const records: UserRecord[] = [];
-  for (const item of list.keys) {
-    const record = await env.CERTUM_KV.get<UserRecord>(item.name, "json");
-    if (record) records.push(record);
-  }
+  const records = await getJsonMany<UserRecord>(
+    env,
+    list.keys.map((item) => item.name),
+  );
   return records.sort((a, b) => a.createdAt - b.createdAt);
 }
 

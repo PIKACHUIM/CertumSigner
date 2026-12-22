@@ -5,6 +5,7 @@
  * 对签名代理来说这个精度足够，换取的是零额外依赖。
  */
 import type { Env, SignAlgorithm, SignLogRecord, StatsBucket } from "../types";
+import { getJsonMany } from "../lib/kv.ts";
 import { readConfig } from "./config.ts";
 
 const TOTAL_KEY = "stats:total";
@@ -101,36 +102,33 @@ export interface StatsSnapshot {
 }
 
 export async function readStats(env: Env, days = 7): Promise<StatsSnapshot> {
-  const total = await readBucket(env, TOTAL_KEY);
-  const todayBucket = await readBucket(env, `${DAY_PREFIX}${today()}`);
-
-  const series: Array<{ date: string; bucket: StatsBucket }> = [];
-  for (let i = 0; i < days; i++) {
-    const date = new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 10);
-    const bucket = await readBucket(env, `${DAY_PREFIX}${date}`);
-    series.push({ date, bucket });
-  }
-
+  const dates = Array.from({ length: days }, (_, i) =>
+    new Date(Date.now() - i * 86_400_000).toISOString().slice(0, 10),
+  );
+  const [total, todayBucket, buckets] = await Promise.all([
+    readBucket(env, TOTAL_KEY),
+    readBucket(env, `${DAY_PREFIX}${today()}`),
+    Promise.all(dates.map((date) => readBucket(env, `${DAY_PREFIX}${date}`))),
+  ]);
+  const series = dates.map((date, i) => ({ date, bucket: buckets[i] ?? emptyBucket() }));
   return { total, today: todayBucket, days: series };
 }
 
 export async function readRecentLogs(env: Env, limit = 50): Promise<SignLogRecord[]> {
   const list = await env.CERTUM_KV.list({ prefix: LOG_PREFIX, limit });
-  const records: SignLogRecord[] = [];
-  for (const item of list.keys) {
-    const record = await env.CERTUM_KV.get<SignLogRecord>(item.name, "json");
-    if (record) records.push(record);
-  }
+  const records = await getJsonMany<SignLogRecord>(
+    env,
+    list.keys.map((item) => item.name),
+  );
   return records.sort((a, b) => b.at - a.at);
 }
 
 /** 用户门户只展示自己的调用记录 */
 export async function readUserLogs(env: Env, userId: string, limit = 30): Promise<SignLogRecord[]> {
   const list = await env.CERTUM_KV.list({ prefix: `ulog:${userId}:`, limit });
-  const records: SignLogRecord[] = [];
-  for (const item of list.keys) {
-    const record = await env.CERTUM_KV.get<SignLogRecord>(item.name, "json");
-    if (record) records.push(record);
-  }
+  const records = await getJsonMany<SignLogRecord>(
+    env,
+    list.keys.map((item) => item.name),
+  );
   return records.sort((a, b) => b.at - a.at);
 }
