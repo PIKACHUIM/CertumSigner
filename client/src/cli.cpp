@@ -4,6 +4,7 @@
 #include "digest.h"
 #include "gui.h"
 #include "ko.h"
+#include "ooxml.h"
 #include "pdf.h"
 #include "pe.h"
 #include "pkcs7.h"
@@ -505,6 +506,17 @@ int run_verify(const ParsedArgs &args) {
         }
         std::cout << "签名结构有效（内核模块 PKCS#7 签名 " << signature.size()
                   << " 字节；实际信任校验由内核按信任密钥环完成，可用 modinfo -F signer / insmod 验证）\n";
+        return 0;
+    }
+
+    if (ends_with(lower, ".docx") || ends_with(lower, ".xlsx") || ends_with(lower, ".pptx")) {
+        std::string summary;
+        std::string err;
+        if (!ooxml::verify(path, summary, err)) {
+            std::cerr << "校验未通过：" << err << "\n";
+            return 1;
+        }
+        std::cout << "签名有效" << (summary.empty() ? "" : "（" + summary + "）") << "\n";
         return 0;
     }
 

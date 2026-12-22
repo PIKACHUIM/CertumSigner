@@ -7,6 +7,7 @@
 #include "ko.h"
 #include "linuxpkg.h"
 #include "openpgp.h"
+#include "ooxml.h"
 #include "pdf.h"
 #include "pe.h"
 #include "pkcs7.h"
@@ -259,6 +260,7 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
     const bool is_jar = !is_apk && ends_with(lower, ".jar");
     const bool is_pdf = ends_with(lower, ".pdf");
     const bool is_ko = ends_with(lower, ".ko");
+    const bool is_ooxml = ends_with(lower, ".docx") || ends_with(lower, ".xlsx") || ends_with(lower, ".pptx");
     const bool is_openpgp_pkg = ends_with(lower, ".rpm") || ends_with(lower, ".deb") ||
                                 ends_with(lower, ".appimage") || ends_with(lower, ".flatpak");
 
@@ -283,6 +285,8 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
             signed_file = read_file(path, data, read_error) && pdf::has_signature(data);
         } else if (is_ko) {
             signed_file = ko::has_signature(path);
+        } else if (is_ooxml) {
+            signed_file = ooxml::has_signature(path);
         } else if (!options.detached && !is_openpgp_pkg) {
             signed_file = pe::has_signature(path);
         }
@@ -309,6 +313,7 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
     if (is_jar) return sign_jar_file(path, name, file_sha256, api, err);
     if (is_pdf) return sign_pdf_file(path, name, file_sha256, api, err);
     if (is_ko) return sign_ko_file(path, name, file_sha256, api, err);
+    if (is_ooxml) return sign_ooxml_file(path, name, file_sha256, api, err);
     if (is_openpgp_pkg) {
         if (ends_with(lower, ".deb")) return sign_deb_file(path, name, file_sha256, api, err);
         if (ends_with(lower, ".rpm")) return sign_rpm_file(path, name, file_sha256, api, err);
@@ -974,6 +979,57 @@ bool Signer::sign_openpgp_bytes(const std::string &data, uint8_t sig_type, const
         err = "生成 OpenPGP 签名包失败";
         return false;
     }
+    return true;
+}
+
+bool Signer::sign_ooxml_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                             ApiClient &api, std::string &err) {
+    const std::vector<std::string> algorithms = effective_algorithms(options.algorithms);
+    if (std::find(algorithms.begin(), algorithms.end(), "sha256") == algorithms.end()) {
+        err = "Office 文档签名目前只支持 SHA-256，请改用 --sha256（或移除其他算法）";
+        return false;
+    }
+    if (algorithms.size() > 1) write("Office 文档签名固定使用 SHA-256，其他所选算法已忽略");
+    if (scan_policy_.strict_signing) {
+        err = "服务端已启用严格签名模式，暂不支持 Office 文档签名";
+        return false;
+    }
+    if (options.timestamp) write("提示：Office 数字签名使用签名时间属性，不包含 RFC3161 时间戳");
+
+    write("生成 Office 签名数据（SHA-256）：" + name);
+    ooxml::Prepared prepared;
+    if (!ooxml::prepare(path, prepared, err)) return false;
+
+    RemoteCertificate remote;
+    std::string signature_hex;
+    write("请求云端签名（SHA-256）：" + prepared.digest_hex.substr(0, 16) + "…");
+    if (!api.sign_digest(prepared.digest_hex, "SHA256", signature_hex, remote, err, file_sha256, "ooxml")) {
+        return false;
+    }
+    if (!adopt_remote(remote, err)) return false;
+
+    const std::string signature = bytes_from_hex(signature_hex);
+    if (signature.empty()) {
+        err = "云端返回的签名不是合法十六进制";
+        return false;
+    }
+
+    CertificateBlob certificate;
+    if (!load_certificate(certificate_pem_, certificate, err)) return false;
+    const std::vector<std::string> chain = load_certificate_chain(chain_pem_);
+
+    if (options.self_check) {
+        std::string verify_error;
+        if (!verify_signature(certificate.der, prepared.signed_info, "sha256", signature, verify_error)) {
+            err = verify_error;
+            return false;
+        }
+        write("签名自检通过（SHA-256）");
+    }
+
+    backup_original(path);
+    if (!ooxml::write_signed(path, prepared, signature, certificate.der, chain, err)) return false;
+    write("签名完成：" + name + "（SHA-256）");
     return true;
 }
 

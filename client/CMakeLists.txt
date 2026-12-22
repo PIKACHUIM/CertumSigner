@@ -29,6 +29,7 @@ add_executable(certumsigner
     src/pkcs7.cpp
     src/pdf.cpp
     src/ko.cpp
+    src/ooxml.cpp
     src/openpgp.cpp
     src/linuxpkg.cpp
     src/proxy_server.cpp
