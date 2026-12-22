@@ -377,7 +377,8 @@ APK：定位 EOCD / 中央目录 / 旧签名块边界 ──► 1 MB 分块摘�
 | APK 签名 | 1.5 MB 级别多条目 APK，客户端产出 v2 + v3 signedData 摘要与 Worker 复算一致，EOCD / 中央目录 / 条目内容全部保持不变 |
 | 重复签名 | 对已签名 JAR / APK 再次签名，旧签名块被替换，待签摘要与首次完全一致，Worker 校验通过 |
 | 严格模式端到端 | CI 构建的 Windows CLI 对本地模拟签名服务（真实 RSA 签发 + Worker 校验模块）跑通 PE / JAR / APK 上传 `/v1/sign/file` → 服务端重算摘要 → 签名写回；PE `WinVerifyTrust` 识别签名结构（自签证书返回 0x800b0109），JAR 经 `openssl cms -verify` 验签通过且内容与 `.SF` 一致，APK v2/v3 签名块逐字段解析并通过证书公钥验签 |
-| 官方工具实机校验 | JDK 21 `jarsigner -verify` 对客户端签名的 JAR 输出「jar 已验证」（仅自签证书链不受信警告，无内部不一致警告）；Android build-tools 34 `apksigner verify` 对客户端签名的 APK 同时通过 v2（minSdk 24/27）与 v3（minSdk 24–33）校验，证书与公钥摘要一致；另对真实 JDK `jar` 工具打包的 JAR 签名并用 `jarsigner` 验证通过。真实 Certum 云端测试因当前凭据登录被拒（邮箱或 TOTP 密码不对）未能复测 |
+| 官方工具实机校验 | JDK 21 `jarsigner -verify` 对客户端签名的 JAR 输出「jar 已验证」（仅自签证书链不受信警告，无内部不一致警告）；Android build-tools 34 `apksigner verify` 对客户端签名的 APK 同时通过 v2（minSdk 24/27）与 v3（minSdk 24–33）校验，证书与公钥摘要一致；另对真实 JDK `jar` 工具打包的 JAR 签名并用 `jarsigner` 验证通过 |
+| 真实云端与旧客户端兼容 | v1.5 CLI 对线上 `https://certum.524228.xyz` 签名真实 JAR / APK 成功：JAR 由 `jarsigner -verify` 验证签名与证书链有效（含 DigiCert 时间戳），APK 由 `apksigner verify` 验证 v2 + v3 通过（证书为 Finnox EV 代码签名证书）；v1.3.1 旧客户端在同一 Worker 上仍能签名 PE，`WinVerifyTrust` 返回「签名有效」 |
 
 ## 许可
 
