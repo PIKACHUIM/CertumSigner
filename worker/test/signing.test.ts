@@ -427,8 +427,11 @@ test("verifyUploadedArtifact 按格式分发并拒绝声明的不符摘要", asy
   assert.equal(jarDigest.format, "jar");
   assert.equal(jarDigest.sha256, sha256Hex(fixture.zip));
 
+  const peSha512 = await verifyUploadedArtifact({ format: "pe", algorithm: "sha512" } as never, pe, null);
+  assert.equal(peSha512.algorithm, "sha512");
+  assert.notEqual(peSha512.digests[0], verifiedPe.digests[0]);
   await assert.rejects(
-    verifyUploadedArtifact({ format: "pe", algorithm: "sha512" } as never, pe, null),
+    verifyUploadedArtifact({ format: "pe", algorithm: "md5" } as never, pe, null),
     (error: unknown) => error instanceof SigningVerifyError && error.code === "bad_algorithm",
   );
 });

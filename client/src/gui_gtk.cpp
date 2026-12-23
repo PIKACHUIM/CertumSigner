@@ -68,9 +68,10 @@ void on_browse(GtkWidget *, gpointer) {
     GtkFileFilter *filter = gtk_file_filter_new();
     gtk_file_filter_set_name(filter,
                              "可签名文件 (*.exe, *.dll, *.sys, *.efi, *.cat, *.jar, *.apk, *.pdf, *.ko, "
-                             "*.docx, *.xlsx, *.pptx, *.rpm, *.deb, *.appimage)");
+                             "*.docx, *.xlsx, *.pptx, *.rpm, *.deb, *.appimage, *.flatpak)");
     const char *patterns[] = {"*.exe", "*.dll", "*.sys", "*.efi", "*.ocx", "*.cat", "*.jar", "*.apk",
-                              "*.pdf", "*.ko", "*.docx", "*.xlsx", "*.pptx", "*.rpm", "*.deb", "*.appimage"};
+                              "*.pdf", "*.ko", "*.docx", "*.xlsx", "*.pptx", "*.rpm", "*.deb", "*.appimage",
+                              "*.flatpak"};
     for (const char *pattern : patterns) gtk_file_filter_add_pattern(filter, pattern);
     gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), filter);
 
@@ -208,7 +209,7 @@ int gui_main(int argc, char **argv) {
     g_timestamp = gtk_check_button_new_with_label("添加时间戳");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(g_timestamp), TRUE);
     g_backup = gtk_check_button_new_with_label("备份原文件");
-    g_detached = gtk_check_button_new_with_label("分离式签名（.p7s）");
+    g_detached = gtk_check_button_new_with_label("分离式签名（.p7s / .sig）");
     gtk_box_pack_start(GTK_BOX(options), g_timestamp, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(options), g_backup, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(options), g_detached, FALSE, FALSE, 0);

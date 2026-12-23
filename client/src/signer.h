@@ -87,9 +87,12 @@ private:
                        ApiClient &api, std::string &err);
     bool sign_appimage_file(const std::string &path, const std::string &name, const std::string &file_sha256,
                             ApiClient &api, std::string &err);
+    bool sign_flatpak_file(const std::string &path, const std::string &name, const std::string &file_sha256,
+                           ApiClient &api, std::string &err);
     bool sign_openpgp_bytes(const std::string &data, uint8_t sig_type, const std::string &format,
-                            const std::string &upload_path, const std::string &file_sha256, ApiClient &api,
-                            std::string &signature_packet, std::string &err);
+                            const std::string &upload_path, const std::string &file_sha256,
+                            const std::string &algorithm, ApiClient &api, std::string &signature_packet,
+                            std::string &err);
 
     std::string certificate_pem_;
     std::vector<std::string> chain_pem_;

@@ -93,7 +93,16 @@ test("分离式 CMS 与 .ko 严格校验：signedAttrs 必须与上传文件摘�
         file,
         null,
       ),
-    /只支持 SHA-256/,
+    /不一致/,
+  );
+  await assert.rejects(
+    () =>
+      verifyUploadedArtifact(
+        { format: "detached", algorithm: "sha256", openpgp: { sigType: 1, hashAlgo: "md5", hashedSubpackets: "AA==" } },
+        file,
+        null,
+      ),
+    /仅支持/,
   );
 });
 

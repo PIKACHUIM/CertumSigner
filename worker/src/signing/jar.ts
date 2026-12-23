@@ -5,7 +5,7 @@
 import { SigningVerifyError } from "./error.ts";
 import { base64Decode } from "../lib/pem.ts";
 import { bytesCompare, concatBytes, derOctetString, derOid, derSequence, derSet } from "./der.ts";
-import { sha256HexFrom } from "./digest.ts";
+import { hashByteLength, hashHexFrom, hexToBytes, type HashAlgorithm } from "./digest.ts";
 import { extractZipEntry, isDirectoryEntry, parseZipLayout } from "./zip.ts";
 
 const OID_ID_DATA = "1.2.840.113549.1.7.1";
@@ -58,8 +58,17 @@ function parseJarText(bytes: Uint8Array): ParsedJarText {
   return { main: sections[0]!, sections: sections.slice(1) };
 }
 
-function digestAttrName(attrPrefix: string): string {
-  return `${attrPrefix.toLowerCase()}-digest`;
+/** JAR 规范里的算法名：SHA-1 写作 SHA1，其余写作 SHA-256 / SHA-384 / SHA-512 */
+export function jarAlgorithmName(algorithm: HashAlgorithm): string {
+  return algorithm === "sha1" ? "SHA1" : `SHA-${algorithm.slice(3)}`;
+}
+
+function digestAttrName(algorithm: HashAlgorithm): string {
+  return `${jarAlgorithmName(algorithm).toLowerCase()}-digest`;
+}
+
+function manifestDigestAttrName(algorithm: HashAlgorithm): string {
+  return `${jarAlgorithmName(algorithm).toLowerCase()}-digest-manifest`;
 }
 
 export function isJarSignatureEntry(name: string): boolean {
@@ -72,11 +81,9 @@ export function isJarSignatureEntry(name: string): boolean {
   return rest.endsWith(".SF") || rest.endsWith(".RSA") || rest.endsWith(".DSA") || rest.endsWith(".EC");
 }
 
-export function buildJarSignedAttrsDigest(sfBytes: Uint8Array): string {
-  const sfDigest = new Uint8Array(32);
-  // sha256HexFrom returns hex; keep binary digest for messageDigest attribute
-  const hex = sha256HexFrom([sfBytes]);
-  for (let i = 0; i < 32; i++) sfDigest[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+export function buildJarSignedAttrsDigest(sfBytes: Uint8Array, algorithm: HashAlgorithm = "sha256"): string {
+  // 取二进制摘要作为 messageDigest 属性值
+  const sfDigest = hexToBytes(hashHexFrom(algorithm, [sfBytes]));
   const contentTypeAttr = derSequence(
     derOid(OID_CONTENT_TYPE),
     derSet(derOid(OID_ID_DATA)),
@@ -87,7 +94,7 @@ export function buildJarSignedAttrsDigest(sfBytes: Uint8Array): string {
   );
   const attrs = [contentTypeAttr, messageDigestAttr].sort(bytesCompare);
   const signedAttrs = derSet(concatBytes(...attrs));
-  return sha256HexFrom([signedAttrs]);
+  return hashHexFrom(algorithm, [signedAttrs]);
 }
 
 export async function verifyJarUpload(
@@ -95,7 +102,9 @@ export async function verifyJarUpload(
   manifestB64: string,
   sfB64: string,
   clientDigestHex: string,
+  algorithm: HashAlgorithm = "sha256",
 ): Promise<string> {
+  const display = jarAlgorithmName(algorithm);
   let manifestBytes: Uint8Array;
   let sfBytes: Uint8Array;
   try {
@@ -108,19 +117,19 @@ export async function verifyJarUpload(
     throw new SigningVerifyError("jar_bad_request", "缺少 MANIFEST.MF 或 .SF");
   }
 
-  // SF 必须包含整个 MANIFEST.MF 的 SHA-256 摘要
+  // SF 必须包含整个 MANIFEST.MF 的摘要
   const sfParsed = parseJarText(sfBytes);
-  const manifestDigestAttr = sfParsed.main.attrs.get("sha-256-digest-manifest");
+  const manifestDigestAttr = sfParsed.main.attrs.get(manifestDigestAttrName(algorithm));
   if (!manifestDigestAttr) {
-    throw new SigningVerifyError("jar_sf_invalid", ".SF 缺少 SHA-256-Digest-Manifest");
+    throw new SigningVerifyError("jar_sf_invalid", `.SF 缺少 ${display}-Digest-Manifest`);
   }
   let expectedManifestDigest: Uint8Array;
   try {
     expectedManifestDigest = base64Decode(manifestDigestAttr);
   } catch {
-    throw new SigningVerifyError("jar_sf_invalid", ".SF 的 SHA-256-Digest-Manifest 不是合法 base64");
+    throw new SigningVerifyError("jar_sf_invalid", `.SF 的 ${display}-Digest-Manifest 不是合法 base64`);
   }
-  const actualManifestHex = sha256HexFrom([manifestBytes]);
+  const actualManifestHex = hashHexFrom(algorithm, [manifestBytes]);
   const expectedManifestHex = Array.from(expectedManifestDigest, (b) => b.toString(16).padStart(2, "0")).join("");
   if (actualManifestHex !== expectedManifestHex) {
     throw new SigningVerifyError("jar_sf_mismatch", ".SF 与 MANIFEST.MF 不匹配");
@@ -143,9 +152,9 @@ export async function verifyJarUpload(
     if (!section) {
       throw new SigningVerifyError("jar_manifest_incomplete", `MANIFEST.MF 缺少条目：${entry.name}`);
     }
-    const value = section.attrs.get(digestAttrName("sha-256"));
+    const value = section.attrs.get(digestAttrName(algorithm));
     if (!value) {
-      throw new SigningVerifyError("jar_manifest_incomplete", `MANIFEST.MF 缺少 SHA-256-Digest：${entry.name}`);
+      throw new SigningVerifyError("jar_manifest_incomplete", `MANIFEST.MF 缺少 ${display}-Digest：${entry.name}`);
     }
     let expected: Uint8Array;
     try {
@@ -153,18 +162,18 @@ export async function verifyJarUpload(
     } catch {
       throw new SigningVerifyError("jar_manifest_invalid", `MANIFEST.MF 摘要不是合法 base64：${entry.name}`);
     }
-    if (expected.length !== 32) {
+    if (expected.length !== hashByteLength(algorithm)) {
       throw new SigningVerifyError("jar_manifest_invalid", `MANIFEST.MF 摘要长度不对：${entry.name}`);
     }
     const content = await extractZipEntry(fileBytes, entry);
-    const actualHex = sha256HexFrom([content]);
+    const actualHex = hashHexFrom(algorithm, [content]);
     const expectedHex = Array.from(expected, (b) => b.toString(16).padStart(2, "0")).join("");
     if (actualHex !== expectedHex) {
       throw new SigningVerifyError("jar_entry_mismatch", `条目内容与 MANIFEST.MF 摘要不一致：${entry.name}`);
     }
   }
 
-  const digest = buildJarSignedAttrsDigest(sfBytes);
+  const digest = buildJarSignedAttrsDigest(sfBytes, algorithm);
   if (clientDigestHex && clientDigestHex.toLowerCase() !== digest) {
     throw new SigningVerifyError("jar_digest_mismatch", "提交的待签摘要与服务端重算结果不一致");
   }

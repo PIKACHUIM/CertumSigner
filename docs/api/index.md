@@ -57,9 +57,9 @@ Key 绑定的证书必须仍分配给该 Key 的账号。后台把证书换成�
 2. 按 `meta.format` 从上传字节重算真正送签的摘要，并与客户端提交的 `digest` 核对，不一致直接拒绝；
 3. 只对服务端推导出的摘要请求 Certum 签名，并把整文件 SHA-256 写入签名记录（`binding: "verified"`）。
 
-文件只在请求内处理，不写入 R2 / KV 等持久存储；上传体积受单文件上限（默认 100 MB）和 Cloudflare 域名入站上限约束，超出返回 `413 file_too_large`。严格模式目前只支持 SHA-256。
+文件只在请求内处理，不写入 R2 / KV 等持久存储；上传体积受单文件上限（默认 100 MB）和 Cloudflare 域名入站上限约束，超出返回 `413 file_too_large`。严格模式支持 `sha1` / `sha256` / `sha384` / `sha512`：`meta.algorithm` 指定摘要算法（缺省 `sha256`），OpenPGP 格式的 `openpgp.hashAlgo` 需与之一致（2/8/9/10 分别对应 SHA-1/SHA-256/SHA-384/SHA-512，也接受算法名）；不支持的算法返回 `bad_algorithm`。APK 仅支持 SHA-256 / SHA-512。
 
-`meta` 三种格式：
+`meta` 常用格式：
 
 ```json
 {"format":"pe","algorithm":"sha256","digest":"<Authenticode SHA-256 十六进制>"}
@@ -76,11 +76,17 @@ Key 绑定的证书必须仍分配给该 Key 的账号。后台把证书换成�
 ]}
 ```
 
-- PE：服务端从上传文件重算 Authenticode 摘要（包含证书表前的 8 字节对齐填充），再推导 authenticatedAttributes 的 SHA-256 作为送签摘要。
-- JAR：服务端解析 ZIP、解压每个非签名条目，核对 `MANIFEST.MF` 里的 `SHA-256-Digest`、`CERT.SF` 的 `SHA-256-Digest-Manifest`，再复现 CMS signedAttributes 的 DER 得到送签摘要。
-- APK：服务端定位 APK Signing Block 与中央目录，按 1 MB 分块重算 sections 1/3/4 的内容摘要，核对 v2 / v3 的 signedData 及其中证书（必须与当前凭据证书一致），再对每个 signedData 求 SHA-256 送签。
+```json
+{"format":"rpm","algorithm":"sha256","openpgp":{"sigType":0,"hashAlgo":8,"hashedSubpackets":"<hashed subpackets 的 base64>"}}
+```
 
-成功响应在 `/v1/sign` 的基础上增加 `binding: "verified"`、`format`（`pe` / `jar` / `apk`）与 `fileSha256`，`signatures` 与重算出的摘要顺序一一对应（APK 为 v2、v3 两条）。校验失败返回 `400`，错误码包括 `bad_multipart` / `bad_request` / `bad_format` / `bad_algorithm` / `pe_digest_mismatch` / `jar_bad_request` / `jar_sf_invalid` / `jar_sf_mismatch` / `jar_manifest_incomplete` / `jar_manifest_invalid` / `jar_entry_mismatch` / `jar_digest_mismatch` / `bad_apk` / `apk_bad_request` / `apk_bad_algorithm` / `apk_digest_mismatch` / `apk_cert_mismatch` / `apk_signed_data_digest_mismatch` 等。
+- PE：服务端从上传文件重算 Authenticode 摘要（包含证书表前的 8 字节对齐填充），再推导 authenticatedAttributes 的所选算法摘要作为送签摘要。
+- JAR：服务端解析 ZIP、解压每个非签名条目，核对 `MANIFEST.MF` 里的 `${ALG}-Digest`（SHA-1 写作 `SHA1`）、`CERT.SF` 的 `${ALG}-Digest-Manifest`，再复现 CMS signedAttributes 的 DER 得到送签摘要。
+- APK：服务端定位 APK Signing Block 与中央目录，按 1 MB 分块重算 sections 1/3/4 的内容摘要，核对 v2 / v3 的 signedData 及其中证书（必须与当前凭据证书一致），再对每个 signedData 求所选算法摘要送签。
+- PDF / Office / `.cat` / `.ko` / 分离式 CMS：服务端从上传文件重算被签数据摘要，核对客户端提交的 `signedAttrs` 或 `signedInfo` 后送签；失败分别返回对应格式的错误码。
+- OpenPGP（`deb` / `rpm` / `appimage` / `flatpak` 及带 `openpgp` 的 `detached`）：服务端按 `sigType` 与 `hashedSubpackets` 构造 OpenPGP 尾部，用 `hashAlgo` 对应算法重算摘要后送签；`flatpak` 对 superblock 内 commit 对象的原始序列化字节签名，`appimage` 对文件摘要十六进制文本签名，`rpm` 返回主头与主头+payload 两条签名。
+
+成功响应在 `/v1/sign` 的基础上增加 `binding: "verified"`、`format`（如 `pe` / `jar` / `apk` / `pdf` / `ooxml` / `cat` / `detached` / `ko` / `rpm` / `deb` / `appimage` / `flatpak`）与 `fileSha256`（始终为整文件 SHA-256），`signatures` 与重算出的摘要顺序一一对应（APK 为 v2、v3 两条，RPM 为 header、package 两条）。校验失败返回 `400`，错误码包括 `bad_multipart` / `bad_request` / `bad_format` / `bad_algorithm` / `pe_digest_mismatch` / `jar_bad_request` / `jar_sf_invalid` / `jar_sf_mismatch` / `jar_manifest_incomplete` / `jar_manifest_invalid` / `jar_entry_mismatch` / `jar_digest_mismatch` / `bad_apk` / `apk_bad_request` / `apk_bad_algorithm` / `apk_digest_mismatch` / `apk_cert_mismatch` / `apk_signed_data_digest_mismatch` / `bad_openpgp` 等。
 
 ## 桌面客户端接口
 

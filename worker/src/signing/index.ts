@@ -3,23 +3,43 @@ import { verifyApkUpload, type ApkSignerMeta } from "./apk.ts";
 import { verifyJarUpload } from "./jar.ts";
 import { peAuthenticodeSha256, peSignedAttrsDigest } from "./pe.ts";
 import { parseZipLayout } from "./zip.ts";
-import { sha256HexFrom } from "./digest.ts";
+import {
+  hashByteLength,
+  hashHexFrom,
+  normalizeHashAlgorithm,
+  sha256HexFrom,
+  type HashAlgorithm,
+} from "./digest.ts";
 import { base64Decode } from "../lib/pem.ts";
 import { bytesCompare, concatBytes, derOctetString, derOid, derSequence, derSet } from "./der.ts";
 import { verifyCatalogUpload } from "./cat.ts";
 import { verifyOoxmlUpload } from "./ooxml.ts";
 import { appimageDigestHex, debSignedData, rpmSignedData } from "./linuxpkg.ts";
+import { flatpakCommitBytes } from "./flatpak.ts";
 import type { ArtifactFormat } from "../types.ts";
 
 export { SigningVerifyError } from "./error.ts";
 export { peAuthenticodeSha256, peSignedAttrsDigest } from "./pe.ts";
-export { verifyJarUpload, buildJarSignedAttrsDigest } from "./jar.ts";
-export { verifyApkUpload, apkChunkedContentDigest, locateApkLayout, parseSignedData } from "./apk.ts";
+export { verifyJarUpload, buildJarSignedAttrsDigest, jarAlgorithmName } from "./jar.ts";
+export { verifyApkUpload, apkChunkedContentDigest, apkSignatureAlgorithmId, locateApkLayout, parseSignedData } from "./apk.ts";
 export { parseZipLayout, findEocd } from "./zip.ts";
-export { sha256HexFrom, Sha256 } from "./digest.ts";
+export {
+  sha256HexFrom,
+  Sha256,
+  type HashAlgorithm,
+  type Hasher,
+  normalizeHashAlgorithm,
+  hashByteLength,
+  hashOid,
+  bytesToHex,
+  hexToBytes,
+  createHasher,
+  hashHexFrom,
+} from "./digest.ts";
 export { buildCatalogSignedAttrs, verifyCatalogUpload } from "./cat.ts";
 export { canonicalizeXml, verifyOoxmlUpload } from "./ooxml.ts";
 export { appimageDigestHex, debSignedData, rpmSignedData } from "./linuxpkg.ts";
+export { parseFlatpakBundle, flatpakCommitBytes, OSTREE_COMMIT_TYPE, FLATPAK_SUPERBLOCK_TYPE } from "./flatpak.ts";
 
 export type { ArtifactFormat };
 
@@ -43,15 +63,15 @@ export interface ApkUploadMeta {
   signers: ApkSignerMeta[];
 }
 
-/** 分离式 CMS（.p7s）、内核模块 .ko、PDF、.cat、Office、RPM/DEB/AppImage：从上传文件重算摘要 */
+/** 分离式 CMS（.p7s）、内核模块 .ko、PDF、.cat、Office、RPM/DEB/AppImage/Flatpak：从上传文件重算摘要 */
 export interface SignedAttrsUploadMeta {
-  format: "detached" | "ko" | "pdf" | "cat" | "ooxml" | "deb" | "rpm" | "appimage";
+  format: "detached" | "ko" | "pdf" | "cat" | "ooxml" | "deb" | "rpm" | "appimage" | "flatpak";
   algorithm?: string;
   signedAttrs?: string;
   /** Office 占位文档里的规范化 SignedInfo（可选核对） */
   signedInfo?: string;
   digest?: string;
-  /** OpenPGP 签名（.sig/DEB/RPM/AppImage）：服务端按被签字节 + 签名尾部复算哈希 */
+  /** OpenPGP 签名（.sig/DEB/RPM/AppImage/Flatpak）：服务端按被签字节 + 签名尾部复算哈希 */
   openpgp?: {
     sigType?: number;
     hashAlgo?: number | string;
@@ -63,6 +83,8 @@ export type UploadMeta = PeUploadMeta | JarUploadMeta | ApkUploadMeta | SignedAt
 
 export interface VerifiedUpload {
   format: ArtifactFormat;
+  algorithm: HashAlgorithm;
+  /** 整文件 SHA-256（用于日志/查杀/展示，不受签名算法影响） */
   sha256: string;
   digests: string[];
 }
@@ -71,9 +93,10 @@ const OID_ID_DATA = "1.2.840.113549.1.7.1";
 const OID_CONTENT_TYPE = "1.2.840.113549.1.9.3";
 const OID_MESSAGE_DIGEST = "1.2.840.113549.1.9.4";
 
-export function buildDetachedSignedAttrs(fileSha256Hex: string): Uint8Array {
-  const digest = new Uint8Array(32);
-  for (let i = 0; i < 32; i++) digest[i] = parseInt(fileSha256Hex.slice(i * 2, i * 2 + 2), 16);
+export function buildDetachedSignedAttrs(fileDigestHex: string, algorithm: HashAlgorithm = "sha256"): Uint8Array {
+  const length = hashByteLength(algorithm);
+  const digest = new Uint8Array(length);
+  for (let i = 0; i < length; i++) digest[i] = parseInt(fileDigestHex.slice(i * 2, i * 2 + 2), 16);
   const contentTypeAttr = derSequence(derOid(OID_CONTENT_TYPE), derSet(derOid(OID_ID_DATA)));
   const messageDigestAttr = derSequence(derOid(OID_MESSAGE_DIGEST), derSet(derOctetString(digest)));
   const attrs = [contentTypeAttr, messageDigestAttr].sort(bytesCompare);
@@ -91,13 +114,17 @@ function decodeSignedAttrs(meta: SignedAttrsUploadMeta): Uint8Array {
   }
 }
 
-/** OpenPGP v4 签名尾部：被签数据 = 文件原文 + 尾部 */
-export function buildOpenPgpSignatureTrailer(sigType: number, hashedSubpackets: Uint8Array): Uint8Array {
+/** OpenPGP v4 签名尾部：被签数据 = 签名目标字节 + 尾部；hashAlgo 为 OpenPGP 哈希算法 id */
+export function buildOpenPgpSignatureTrailer(
+  sigType: number,
+  hashedSubpackets: Uint8Array,
+  hashAlgo = 8,
+): Uint8Array {
   const out = new Uint8Array(6 + hashedSubpackets.length + 6);
   out[0] = 4;
   out[1] = sigType & 0xff;
   out[2] = 1; // RSA
-  out[3] = 8; // SHA-256
+  out[3] = hashAlgo & 0xff;
   out[4] = (hashedSubpackets.length >> 8) & 0xff;
   out[5] = hashedSubpackets.length & 0xff;
   out.set(hashedSubpackets, 6);
@@ -112,7 +139,23 @@ export function buildOpenPgpSignatureTrailer(sigType: number, hashedSubpackets: 
   return out;
 }
 
-function openPgpTrailer(meta: SignedAttrsUploadMeta): { trailer: Uint8Array; sigType: number } {
+const OPENPGP_HASH_IDS: Record<HashAlgorithm, number> = { sha1: 2, sha256: 8, sha384: 9, sha512: 10 };
+const OPENPGP_HASHES_BY_ID: Record<number, HashAlgorithm> = { 2: "sha1", 8: "sha256", 9: "sha384", 10: "sha512" };
+
+function parseOpenPgpHashAlgo(raw: unknown): HashAlgorithm | null {
+  if (typeof raw === "number") return OPENPGP_HASHES_BY_ID[raw] ?? null;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim().toLowerCase();
+    if (/^\d+$/.test(trimmed)) return OPENPGP_HASHES_BY_ID[Number(trimmed)] ?? null;
+    return normalizeHashAlgorithm(trimmed);
+  }
+  return null;
+}
+
+function openPgpTrailer(
+  meta: SignedAttrsUploadMeta,
+  algorithm: HashAlgorithm,
+): { trailer: Uint8Array; sigType: number; algorithm: HashAlgorithm } {
   const info = meta.openpgp;
   if (!info || typeof info !== "object") {
     throw new SigningVerifyError("bad_request", "缺少 meta.openpgp");
@@ -121,9 +164,16 @@ function openPgpTrailer(meta: SignedAttrsUploadMeta): { trailer: Uint8Array; sig
   if (!Number.isInteger(sigType) || sigType < 0 || sigType > 255) {
     throw new SigningVerifyError("bad_request", "meta.openpgp.sigType 不合法");
   }
-  const hashAlgo = info.hashAlgo === undefined ? 8 : info.hashAlgo;
-  if (hashAlgo !== 8 && String(hashAlgo).toLowerCase() !== "sha256") {
-    throw new SigningVerifyError("bad_algorithm", "OpenPGP 签名目前只支持 SHA-256");
+  let hashAlg = algorithm;
+  if (info.hashAlgo !== undefined && info.hashAlgo !== null && info.hashAlgo !== "") {
+    const parsed = parseOpenPgpHashAlgo(info.hashAlgo);
+    if (!parsed) {
+      throw new SigningVerifyError("bad_algorithm", "OpenPGP 签名仅支持 SHA-1 / SHA-256 / SHA-384 / SHA-512");
+    }
+    if (typeof meta.algorithm === "string" && meta.algorithm.trim() && parsed !== algorithm) {
+      throw new SigningVerifyError("bad_algorithm", "meta.algorithm 与 meta.openpgp.hashAlgo 不一致");
+    }
+    hashAlg = parsed;
   }
   if (typeof info.hashedSubpackets !== "string" || !info.hashedSubpackets.trim()) {
     throw new SigningVerifyError("bad_request", "缺少 meta.openpgp.hashedSubpackets");
@@ -137,35 +187,54 @@ function openPgpTrailer(meta: SignedAttrsUploadMeta): { trailer: Uint8Array; sig
   if (hashed.length > 65535) {
     throw new SigningVerifyError("bad_request", "OpenPGP 哈希子包过长");
   }
-  return { trailer: buildOpenPgpSignatureTrailer(sigType, hashed), sigType };
+  return {
+    trailer: buildOpenPgpSignatureTrailer(sigType, hashed, OPENPGP_HASH_IDS[hashAlg]),
+    sigType,
+    algorithm: hashAlg,
+  };
 }
 
-function verifyOpenPgpDetached(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta): VerifiedUpload {
-  const { trailer } = openPgpTrailer(meta);
+function verifyOpenPgpDetached(
+  fileBytes: Uint8Array,
+  meta: SignedAttrsUploadMeta,
+  algorithm: HashAlgorithm,
+): VerifiedUpload {
+  const { trailer, algorithm: hashAlg } = openPgpTrailer(meta, algorithm);
   const sha256 = sha256HexFrom([fileBytes]);
-  const digest = sha256HexFrom([fileBytes, trailer]);
-  return { format: "detached", sha256, digests: [digest] };
+  const digest = hashHexFrom(hashAlg, [fileBytes, trailer]);
+  return { format: "detached", algorithm: hashAlg, sha256, digests: [digest] };
 }
 
-/** DEB / RPM / AppImage：服务端从上传文件推导被签字节，再按 OpenPGP 尾部计算摘要 */
-function verifyOpenPgpPackage(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta, format: "deb" | "rpm" | "appimage"): VerifiedUpload {
-  const { trailer } = openPgpTrailer(meta);
+/** DEB / RPM / AppImage / Flatpak：服务端从上传文件推导被签字节，再按 OpenPGP 尾部计算摘要 */
+function verifyOpenPgpPackage(
+  fileBytes: Uint8Array,
+  meta: SignedAttrsUploadMeta,
+  format: "deb" | "rpm" | "appimage" | "flatpak",
+  algorithm: HashAlgorithm,
+): VerifiedUpload {
+  const { trailer, algorithm: hashAlg } = openPgpTrailer(meta, algorithm);
   const sha256 = sha256HexFrom([fileBytes]);
   if (format === "deb") {
     const signedData = debSignedData(fileBytes);
-    return { format, sha256, digests: [sha256HexFrom([signedData, trailer])] };
+    return { format, algorithm: hashAlg, sha256, digests: [hashHexFrom(hashAlg, [signedData, trailer])] };
   }
   if (format === "rpm") {
     const { header, pkg } = rpmSignedData(fileBytes);
     return {
       format,
+      algorithm: hashAlg,
       sha256,
-      digests: [sha256HexFrom([header, trailer]), sha256HexFrom([pkg, trailer])],
+      digests: [hashHexFrom(hashAlg, [header, trailer]), hashHexFrom(hashAlg, [pkg, trailer])],
     };
   }
-  const digestText = appimageDigestHex(fileBytes);
+  if (format === "flatpak") {
+    // Flatpak/GPG 对 superblock 内 commit 对象的原始序列化字节做分离签名
+    const commit = flatpakCommitBytes(fileBytes);
+    return { format, algorithm: hashAlg, sha256, digests: [hashHexFrom(hashAlg, [commit, trailer])] };
+  }
+  const digestText = appimageDigestHex(fileBytes, hashAlg);
   const ascii = new TextEncoder().encode(digestText);
-  return { format, sha256, digests: [sha256HexFrom([ascii, trailer])] };
+  return { format, algorithm: hashAlg, sha256, digests: [hashHexFrom(hashAlg, [ascii, trailer])] };
 }
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -175,36 +244,46 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-function verifyDetachedOrKo(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta, format: "detached" | "ko"): VerifiedUpload {
+function verifyDetachedOrKo(
+  fileBytes: Uint8Array,
+  meta: SignedAttrsUploadMeta,
+  format: "detached" | "ko",
+  algorithm: HashAlgorithm,
+): VerifiedUpload {
   if (format === "detached" && meta.openpgp) {
-    return verifyOpenPgpDetached(fileBytes, meta);
+    return verifyOpenPgpDetached(fileBytes, meta, algorithm);
+  }
+  if (format === "ko") {
+    return verifyKo(fileBytes, meta, algorithm);
   }
   const sha256 = sha256HexFrom([fileBytes]);
   const submitted = decodeSignedAttrs(meta);
-  const expected = buildDetachedSignedAttrs(sha256);
+  const digest = hashHexFrom(algorithm, [fileBytes]);
+  const expected = buildDetachedSignedAttrs(digest, algorithm);
   if (!bytesEqual(submitted, expected)) {
     throw new SigningVerifyError(
       "signed_attrs_mismatch",
       "提交的 signedAttrs 与上传文件重算出的摘要不一致",
     );
   }
-  return { format, sha256, digests: [sha256HexFrom([expected])] };
+  return { format, algorithm, sha256, digests: [hashHexFrom(algorithm, [expected])] };
 }
 
 /**
- * 内核模块 .ko：按 scripts/sign-file 生成不带 signedAttrs 的 CMS，签名输入就是模块内容的 SHA-256。
+ * 内核模块 .ko：按 scripts/sign-file 生成不带 signedAttrs 的 CMS，签名输入就是模块内容的摘要。
  * 服务端从上传模块字节重算摘要，核对客户端可选提交的 digest 后直接返回该摘要。
  */
-function verifyKo(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta): VerifiedUpload {
+function verifyKo(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta, algorithm: HashAlgorithm): VerifiedUpload {
   const sha256 = sha256HexFrom([fileBytes]);
+  const digest = hashHexFrom(algorithm, [fileBytes]);
   const declared = typeof meta.digest === "string" ? meta.digest.toLowerCase().replace(/^0x/, "") : "";
-  if (declared && declared !== sha256) {
+  if (declared && declared !== digest) {
     throw new SigningVerifyError("digest_mismatch", "提交的模块摘要与上传文件重算结果不一致");
   }
-  return { format: "ko", sha256, digests: [sha256] };
+  return { format: "ko", algorithm, sha256, digests: [digest] };
 }
 
-function verifyPdf(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta): VerifiedUpload {
+function verifyPdf(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta, algorithm: HashAlgorithm): VerifiedUpload {
   // 转成 latin1 字符串只用于定位 PDF 语法字段；摘要仍直接对原始字节计算
   let text = "";
   const chunk = 8192;
@@ -227,13 +306,18 @@ function verifyPdf(fileBytes: Uint8Array, meta: SignedAttrsUploadMeta): Verified
   if (fileBytes[b] !== 0x3c || fileBytes[c - 1] !== 0x3e) {
     throw new SigningVerifyError("bad_pdf", "ByteRange 挖空区域不是合法的 /Contents <hex>");
   }
-  const sha = sha256HexFrom([fileBytes.subarray(0, b), fileBytes.subarray(c)]);
+  const digest = hashHexFrom(algorithm, [fileBytes.subarray(0, b), fileBytes.subarray(c)]);
   const submitted = decodeSignedAttrs(meta);
-  const expected = buildDetachedSignedAttrs(sha);
+  const expected = buildDetachedSignedAttrs(digest, algorithm);
   if (!bytesEqual(submitted, expected)) {
     throw new SigningVerifyError("signed_attrs_mismatch", "PDF ByteRange 摘要与提交的 signedAttrs 不一致");
   }
-  return { format: "pdf", sha256: sha256HexFrom([fileBytes]), digests: [sha256HexFrom([expected])] };
+  return {
+    format: "pdf",
+    algorithm,
+    sha256: sha256HexFrom([fileBytes]),
+    digests: [hashHexFrom(algorithm, [expected])],
+  };
 }
 
 function normalizeFormat(raw: unknown): ArtifactFormat {
@@ -275,9 +359,14 @@ export async function verifyUploadedArtifact(
     throw new SigningVerifyError("bad_request", "缺少 meta");
   }
   const format = normalizeFormat((meta as { format?: unknown }).format);
-  const algorithm = (meta as { algorithm?: unknown }).algorithm;
-  if (typeof algorithm === "string" && algorithm.toLowerCase() !== "sha256") {
-    throw new SigningVerifyError("bad_algorithm", "严格模式目前只支持 SHA-256");
+  const rawAlgorithm = (meta as { algorithm?: unknown }).algorithm;
+  let algorithm: HashAlgorithm = "sha256";
+  if (rawAlgorithm !== undefined && rawAlgorithm !== null && rawAlgorithm !== "") {
+    const parsed = normalizeHashAlgorithm(rawAlgorithm);
+    if (!parsed) {
+      throw new SigningVerifyError("bad_algorithm", "严格模式仅支持 SHA-1 / SHA-256 / SHA-384 / SHA-512");
+    }
+    algorithm = parsed;
   }
   if (fileBytes.length === 0) throw new SigningVerifyError("bad_request", "上传文件为空");
 
@@ -285,12 +374,12 @@ export async function verifyUploadedArtifact(
 
   if (format === "pe" || format === "efi" || format === "sys") {
     // 旧客户端只传 format=pe；新版 .efi / .sys 同样走 Authenticode
-    const fileDigest = peAuthenticodeSha256(fileBytes);
+    const fileDigest = peAuthenticodeSha256(fileBytes, algorithm);
     const declared = (meta as PeUploadMeta).digest;
     if (typeof declared === "string" && declared.toLowerCase() !== fileDigest) {
       throw new SigningVerifyError("pe_digest_mismatch", "提交的 Authenticode 摘要与上传文件重算结果不一致");
     }
-    return { format, sha256, digests: [peSignedAttrsDigest(fileDigest)] };
+    return { format, algorithm, sha256, digests: [peSignedAttrsDigest(fileDigest, algorithm)] };
   }
 
   if (format === "jar") {
@@ -302,46 +391,55 @@ export async function verifyUploadedArtifact(
       typeof jarMeta.manifest === "string" ? jarMeta.manifest : "",
       typeof jarMeta.sf === "string" ? jarMeta.sf : "",
       typeof jarMeta.digest === "string" ? jarMeta.digest : "",
+      algorithm,
     );
-    return { format, sha256, digests: [digest] };
+    return { format, algorithm, sha256, digests: [digest] };
   }
 
   if (format === "apk") {
     const apkMeta = meta as ApkUploadMeta;
-    const result = await verifyApkUpload(fileBytes, apkMeta.signers, clientCertDer);
-    return { format, sha256, digests: result.digests };
+    const result = await verifyApkUpload(fileBytes, apkMeta.signers, clientCertDer, algorithm);
+    return { format, algorithm, sha256, digests: result.digests };
   }
 
   if (format === "detached") {
-    return verifyDetachedOrKo(fileBytes, meta as SignedAttrsUploadMeta, format);
+    return verifyDetachedOrKo(fileBytes, meta as SignedAttrsUploadMeta, format, algorithm);
   }
 
   if (format === "ko") {
-    return verifyKo(fileBytes, meta as SignedAttrsUploadMeta);
+    return verifyKo(fileBytes, meta as SignedAttrsUploadMeta, algorithm);
   }
 
   if (format === "pdf") {
-    return verifyPdf(fileBytes, meta as SignedAttrsUploadMeta);
+    return verifyPdf(fileBytes, meta as SignedAttrsUploadMeta, algorithm);
   }
 
   if (format === "cat") {
     const catalogMeta = meta as SignedAttrsUploadMeta;
-    const digest = verifyCatalogUpload(fileBytes, {
-      signedAttrs: typeof catalogMeta.signedAttrs === "string" ? catalogMeta.signedAttrs : undefined,
-    });
-    return { format, sha256, digests: [digest] };
+    const digest = verifyCatalogUpload(
+      fileBytes,
+      {
+        signedAttrs: typeof catalogMeta.signedAttrs === "string" ? catalogMeta.signedAttrs : undefined,
+      },
+      algorithm,
+    );
+    return { format, algorithm, sha256, digests: [digest] };
   }
 
   if (format === "ooxml") {
     const ooxmlMeta = meta as SignedAttrsUploadMeta;
-    const result = await verifyOoxmlUpload(fileBytes, {
-      signedInfo: typeof ooxmlMeta.signedInfo === "string" ? ooxmlMeta.signedInfo : undefined,
-    });
-    return { format, sha256, digests: [result.digest] };
+    const result = await verifyOoxmlUpload(
+      fileBytes,
+      {
+        signedInfo: typeof ooxmlMeta.signedInfo === "string" ? ooxmlMeta.signedInfo : undefined,
+      },
+      algorithm,
+    );
+    return { format, algorithm, sha256, digests: [result.digest] };
   }
 
-  if (format === "deb" || format === "rpm" || format === "appimage") {
-    return verifyOpenPgpPackage(fileBytes, meta as SignedAttrsUploadMeta, format);
+  if (format === "deb" || format === "rpm" || format === "appimage" || format === "flatpak") {
+    return verifyOpenPgpPackage(fileBytes, meta as SignedAttrsUploadMeta, format, algorithm);
   }
 
   throw new SigningVerifyError("strict_format_unsupported", `严格模式暂不支持该格式：${format}`);

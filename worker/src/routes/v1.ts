@@ -439,6 +439,7 @@ v1.post("/sign/file", async (c) => {
   const strict = credentialStrictSigning(credential);
   const policy = effectiveScanPolicy(credential);
   let format: ArtifactFormat | undefined;
+  let algorithm: SignAlgorithm = "sha256";
   let digestPrefix = "";
   let count = 0;
 
@@ -479,6 +480,7 @@ v1.post("/sign/file", async (c) => {
       format = normalizeArtifactFormat((meta as { format: string }).format);
       assertUsageForFormat(credential, format);
     }
+    algorithm = safeAlgorithm((meta as { algorithm?: string } | null)?.algorithm);
 
     const fileBytes = new Uint8Array(await blob.arrayBuffer());
     const artifactSha256 = await sha256Hex(fileBytes);
@@ -534,6 +536,7 @@ v1.post("/sign/file", async (c) => {
     const clientCertDer = pemToDer(preIdentity.certificatePem);
     const verified = await verifyUploadedArtifact(meta, fileBytes, clientCertDer);
     format = verified.format;
+    algorithm = verified.algorithm;
     count = verified.digests.length;
     digestPrefix = verified.digests[0]!.slice(0, 16);
 
@@ -559,14 +562,14 @@ v1.post("/sign/file", async (c) => {
       }
     }
 
-    const { signatures, identity } = await signDigestsWithCredential(c.env, credential, verified.digests, "sha256");
+    const { signatures, identity } = await signDigestsWithCredential(c.env, credential, verified.digests, algorithm);
     const duration = Date.now() - started;
     const log: SignLogRecord = {
       id: randomId(),
       at: started,
       keyId: key.id,
       keyName: key.name,
-      algorithm: "sha256",
+      algorithm,
       digestPrefix,
       count,
       ok: true,
@@ -585,7 +588,7 @@ v1.post("/sign/file", async (c) => {
     };
     c.executionCtx.waitUntil(
       (async () => {
-        await recordSign(c.env, { record: log, algorithm: "sha256", ok: true, count });
+        await recordSign(c.env, { record: log, algorithm, ok: true, count });
         await touchApiKey(c.env, key, count);
         await bumpDailyUsage(c.env, key.id, count);
         if (key.userId) await bumpUserDailyUsage(c.env, key.userId, count);
@@ -594,7 +597,7 @@ v1.post("/sign/file", async (c) => {
 
     return c.json({
       ok: true,
-      algorithm: "sha256",
+      algorithm,
       binding: "verified",
       format: verified.format,
       fileSha256: verified.sha256,
@@ -624,7 +627,7 @@ v1.post("/sign/file", async (c) => {
       at: started,
       keyId: key.id,
       keyName: key.name,
-      algorithm: "sha256",
+      algorithm,
       digestPrefix,
       count,
       ok: false,
@@ -637,7 +640,7 @@ v1.post("/sign/file", async (c) => {
       binding: "verified",
       ...(format ? { format } : {}),
     };
-    c.executionCtx.waitUntil(recordSign(c.env, { record: log, algorithm: "sha256", ok: false, count: 0 }));
+    c.executionCtx.waitUntil(recordSign(c.env, { record: log, algorithm, ok: false, count: 0 }));
     return c.json({ ok: false, error: { code, message } }, status as ContentfulStatusCode);
   }
 });

@@ -1,5 +1,6 @@
 #include "apk.h"
 
+#include "digest.h"
 #include "pkcs7.h"
 #include "util.h"
 #include "zipfmt.h"
@@ -14,6 +15,7 @@ namespace apk {
 namespace {
 
 constexpr uint32_t kAlgRsaPkcs1Sha256 = 0x0103;
+constexpr uint32_t kAlgRsaPkcs1Sha512 = 0x0104;
 constexpr uint32_t kSdkV3Min = 28;  // v3 从 Android 9（API 28）开始支持
 constexpr uint32_t kSdkV3Max = 0x7FFFFFFFu;
 constexpr uint32_t kV2BlockId = 0x7109871Au;
@@ -110,8 +112,14 @@ bool locate(const std::string &data, Layout &layout, std::string &err) {
     return true;
 }
 
-/** 按 Android 规范计算 sections 1/3/4 的 1 MB 分块内容摘要（32 字节） */
-bool chunked_content_digest(const std::string &data, const Layout &layout, std::string &digest, std::string &err) {
+/** 按 Android 规范计算 sections 1/3/4 的 1 MB 分块内容摘要 */
+bool chunked_content_digest(const std::string &data, const Layout &layout, const std::string &algorithm,
+                            std::string &digest, std::string &err) {
+    const size_t digest_len = digest::byte_length(algorithm);
+    if (digest_len == 0) {
+        err = "不支持的摘要算法：" + algorithm;
+        return false;
+    }
     std::string eocd(data, layout.eocd_offset, data.size() - layout.eocd_offset);
     if (eocd.size() < 22) {
         err = "APK 的 EOCD 不完整";
@@ -133,8 +141,8 @@ bool chunked_content_digest(const std::string &data, const Layout &layout, std::
             prefixed.push_back(static_cast<char>(0xA5));
             push32(prefixed, static_cast<uint32_t>(length));
             prefixed.append(*section, offset, length);
-            const std::string chunk_digest = hash_bytes(prefixed, "sha256");
-            if (chunk_digest.size() != 32) {
+            const std::string chunk_digest = hash_bytes(prefixed, algorithm);
+            if (chunk_digest.size() != digest_len) {
                 err = "计算 APK 分块摘要失败";
                 return false;
             }
@@ -142,7 +150,7 @@ bool chunked_content_digest(const std::string &data, const Layout &layout, std::
         }
     }
 
-    const size_t chunk_count = chunk_digests.size() / 32;
+    const size_t chunk_count = chunk_digests.size() / digest_len;
     if (chunk_count > 0xFFFFFFFFull) {
         err = "APK 分块数量超出上限";
         return false;
@@ -152,8 +160,8 @@ bool chunked_content_digest(const std::string &data, const Layout &layout, std::
     top.push_back(static_cast<char>(0x5A));
     push32(top, static_cast<uint32_t>(chunk_count));
     top += chunk_digests;
-    digest = hash_bytes(top, "sha256");
-    if (digest.size() != 32) {
+    digest = hash_bytes(top, algorithm);
+    if (digest.size() != digest_len) {
         err = "计算 APK 内容摘要失败";
         return false;
     }
@@ -161,10 +169,11 @@ bool chunked_content_digest(const std::string &data, const Layout &layout, std::
 }
 
 /** 构造 signedData 前缀（digests + certificates + 可选 SDK 范围 + empty attrs） */
-std::string build_signed_data(const std::string &content_digest, const std::string &cert_der, bool v3) {
+std::string build_signed_data(const std::string &content_digest, const std::string &cert_der, bool v3,
+                              uint32_t algorithm_id) {
     // digests：长度前缀序列，每项本身也是长度前缀：LP(算法 ID + LP(摘要))
     std::string digest_entry;
-    push32(digest_entry, kAlgRsaPkcs1Sha256);
+    push32(digest_entry, algorithm_id);
     digest_entry += length_prefixed(content_digest);
     std::string digests = length_prefixed(length_prefixed(digest_entry));
     std::string certificates = length_prefixed(length_prefixed(cert_der));
@@ -180,9 +189,9 @@ std::string build_signed_data(const std::string &content_digest, const std::stri
 
 /** 单个签名方案的 signer block 主体（不含 signer 与 signers 自身的长度前缀） */
 std::string build_signer_body(const SchemePlan &plan, bool v3, const std::string &signature,
-                              const std::string &public_key_spki) {
+                              const std::string &public_key_spki, uint32_t algorithm_id) {
     std::string signature_entry;
-    push32(signature_entry, kAlgRsaPkcs1Sha256);
+    push32(signature_entry, algorithm_id);
     signature_entry += length_prefixed(signature);
     std::string signatures = length_prefixed(length_prefixed(signature_entry));
 
@@ -209,7 +218,8 @@ std::string build_signing_block(const Prepared &prepared, const std::vector<std:
     for (size_t i = 0; i < prepared.plans.size(); i++) {
         const SchemePlan &plan = prepared.plans[i];
         const bool v3 = plan.scheme == "v3";
-        const std::string signer = build_signer_body(plan, v3, signatures[i], prepared.public_key_spki);
+        const std::string signer =
+            build_signer_body(plan, v3, signatures[i], prepared.public_key_spki, prepared.signature_algorithm_id);
         // 方案块 = 长度前缀的 signers 序列（内含单个长度前缀 signer）
         const std::string scheme_value = length_prefixed(length_prefixed(signer));
         pairs += build_pair(v3 ? kV3BlockId : kV2BlockId, scheme_value);
@@ -226,11 +236,22 @@ std::string build_signing_block(const Prepared &prepared, const std::vector<std:
 
 } // namespace
 
-bool prepare(const std::string &path, const std::string &cert_der, Prepared &out, std::string &err) {
+bool prepare(const std::string &path, const std::string &cert_der, Prepared &out, std::string &err,
+             const std::string &algorithm) {
     out = Prepared();
     err.clear();
     if (cert_der.empty()) {
         err = "缺少签名证书";
+        return false;
+    }
+    const std::string alg = digest::normalize(algorithm);
+    uint32_t algorithm_id = 0;
+    if (alg == "sha256") {
+        algorithm_id = kAlgRsaPkcs1Sha256;
+    } else if (alg == "sha512") {
+        algorithm_id = kAlgRsaPkcs1Sha512;
+    } else {
+        err = "APK v2/v3 签名仅支持 SHA-256 / SHA-512";
         return false;
     }
     std::string data;
@@ -239,10 +260,10 @@ bool prepare(const std::string &path, const std::string &cert_der, Prepared &out
     if (!locate(data, layout, err)) return false;
 
     std::string content_digest;
-    if (!chunked_content_digest(data, layout, content_digest, err)) return false;
+    if (!chunked_content_digest(data, layout, alg, content_digest, err)) return false;
 
-    const std::string signed_v2 = build_signed_data(content_digest, cert_der, false);
-    const std::string signed_v3 = build_signed_data(content_digest, cert_der, true);
+    const std::string signed_v2 = build_signed_data(content_digest, cert_der, false, algorithm_id);
+    const std::string signed_v3 = build_signed_data(content_digest, cert_der, true, algorithm_id);
 
     std::string spki = certificate_spki_der(cert_der, err);
     if (spki.empty()) return false;
@@ -251,8 +272,8 @@ bool prepare(const std::string &path, const std::string &cert_der, Prepared &out
         SchemePlan plan;
         plan.scheme = i == 0 ? "v2" : "v3";
         plan.signed_data = i == 0 ? signed_v2 : signed_v3;
-        const std::string digest = hash_bytes(plan.signed_data, "sha256");
-        if (digest.size() != 32) {
+        const std::string digest = hash_bytes(plan.signed_data, alg);
+        if (digest.size() != digest::byte_length(alg)) {
             err = "计算 APK signedData 摘要失败";
             return false;
         }
@@ -260,6 +281,7 @@ bool prepare(const std::string &path, const std::string &cert_der, Prepared &out
         out.plans.push_back(std::move(plan));
     }
     out.public_key_spki = std::move(spki);
+    out.signature_algorithm_id = algorithm_id;
     return true;
 }
 

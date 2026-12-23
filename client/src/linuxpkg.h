@@ -56,8 +56,9 @@ struct ElfSections {
 /** 定位 AppImage Type 2 的 .sha256_sig / .sig_key 段 */
 bool appimage_locate(const std::string &file, ElfSections &sections, std::string &err);
 
-/** 计算 AppImage 的 SHA-256（.sha256_sig 与 .sig_key 段按全 0 参与），返回小写十六进制 */
-std::string appimage_digest_hex(const std::string &file, const ElfSections &sections);
+/** 计算 AppImage 的文件摘要（.sha256_sig 与 .sig_key 段按全 0 参与），返回小写十六进制 */
+std::string appimage_digest_hex(const std::string &file, const ElfSections &sections,
+                                const std::string &algorithm = "sha256");
 
 /** 把 ASCII Armor 签名写入 .sha256_sig，把公钥写入 .sig_key（可选），其余字节补 0 */
 bool appimage_embed(const std::string &file, const ElfSections &sections, const std::string &signature_armor,

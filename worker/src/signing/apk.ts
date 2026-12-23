@@ -4,12 +4,20 @@
  */
 import { SigningVerifyError } from "./error.ts";
 import { base64Decode } from "../lib/pem.ts";
-import { sha256HexFrom } from "./digest.ts";
+import { hashByteLength, hashHexFrom, hexToBytes, type HashAlgorithm } from "./digest.ts";
 import { readU32, readU64, parseZipLayout } from "./zip.ts";
 
 const APK_SIG_BLOCK_MAGIC = "APK Sig Block 42";
 const ALG_RSA_PKCS1_SHA256 = 0x0103;
+const ALG_RSA_PKCS1_SHA512 = 0x0104;
 const ONE_MB = 1024 * 1024;
+
+/** APK v2/v3 的 RSA PKCS#1 v1.5 签名算法 id 只有 SHA-256 与 SHA-512 两种 */
+export function apkSignatureAlgorithmId(algorithm: HashAlgorithm): number {
+  if (algorithm === "sha256") return ALG_RSA_PKCS1_SHA256;
+  if (algorithm === "sha512") return ALG_RSA_PKCS1_SHA512;
+  throw new SigningVerifyError("bad_algorithm", "APK v2/v3 签名仅支持 SHA-256 / SHA-512");
+}
 
 export interface ApkSignerMeta {
   scheme: "v2" | "v3";
@@ -72,7 +80,9 @@ function writeU32(target: Uint8Array, offset: number, value: number): void {
 }
 
 /** 按 Android 规范计算 sections 1/3/4 的分块摘要（1 MB 分块，0xa5/0x5a 前缀） */
-export function apkChunkedContentDigest(data: Uint8Array, layout: ApkLayout): string {
+export function apkChunkedContentDigest(data: Uint8Array, layout: ApkLayout, algorithm: HashAlgorithm = "sha256"): string {
+  apkSignatureAlgorithmId(algorithm);
+  const digestLength = hashByteLength(algorithm);
   const eocd = data.slice(layout.eocdOffset);
   // 计算摘要时 EOCD 里的中央目录偏移指向 APK Signing Block 起始位置
   writeU32(eocd, 16, layout.blockStart);
@@ -89,13 +99,13 @@ export function apkChunkedContentDigest(data: Uint8Array, layout: ApkLayout): st
       prefixed[0] = 0xa5;
       writeU32(prefixed, 1, chunk.length);
       prefixed.set(chunk, 5);
-      chunkDigests.push(hexToBytes(sha256HexFrom([prefixed])));
+      chunkDigests.push(hexToBytes(hashHexFrom(algorithm, [prefixed])));
     }
   }
   if (chunkDigests.length > 0xffffffff) {
     throw new SigningVerifyError("bad_apk", "APK 分块数量超出上限");
   }
-  const top = new Uint8Array(5 + chunkDigests.length * 32);
+  const top = new Uint8Array(5 + chunkDigests.length * digestLength);
   top[0] = 0x5a;
   writeU32(top, 1, chunkDigests.length);
   let cursor = 5;
@@ -103,14 +113,9 @@ export function apkChunkedContentDigest(data: Uint8Array, layout: ApkLayout): st
     top.set(digest, cursor);
     cursor += digest.length;
   }
-  return sha256HexFrom([top]);
+  return hashHexFrom(algorithm, [top]);
 }
 
-function hexToBytes(hex: string): Uint8Array {
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return out;
-}
 
 function readLengthPrefixed(data: Uint8Array, cursor: number): { value: Uint8Array; next: number } {
   if (cursor + 4 > data.length) throw new SigningVerifyError("bad_apk", "signed data 长度越界");
@@ -183,7 +188,10 @@ export async function verifyApkUpload(
   fileBytes: Uint8Array,
   signers: ApkSignerMeta[],
   clientCertDer: Uint8Array | null,
+  algorithm: HashAlgorithm = "sha256",
 ): Promise<ApkVerifyResult> {
+  const algorithmId = apkSignatureAlgorithmId(algorithm);
+  const display = algorithm === "sha512" ? "SHA-512" : "SHA-256";
   if (!Array.isArray(signers) || signers.length === 0) {
     throw new SigningVerifyError("apk_bad_request", "缺少 APK 签名方案（v2 / v3）");
   }
@@ -192,8 +200,9 @@ export async function verifyApkUpload(
   }
   const seen = new Set<string>();
   const layout = locateApkLayout(fileBytes);
-  const contentDigest = apkChunkedContentDigest(fileBytes, layout);
+  const contentDigest = apkChunkedContentDigest(fileBytes, layout, algorithm);
   const expectedContent = hexToBytes(contentDigest);
+  const digestLength = hashByteLength(algorithm);
 
   const digests: string[] = [];
   for (const signer of signers) {
@@ -214,11 +223,11 @@ export async function verifyApkUpload(
       throw new SigningVerifyError("apk_bad_request", `${signer.scheme} signed data 为空`);
     }
     const parsed = parseSignedData(signedData, signer.scheme);
-    const digest = parsed.digests.get(ALG_RSA_PKCS1_SHA256);
+    const digest = parsed.digests.get(algorithmId);
     if (!digest) {
-      throw new SigningVerifyError("apk_bad_algorithm", `${signer.scheme} 必须包含 RSA PKCS#1 v1.5 + SHA-256 摘要`);
+      throw new SigningVerifyError("apk_bad_algorithm", `${signer.scheme} 必须包含 RSA PKCS#1 v1.5 + ${display} 摘要`);
     }
-    if (digest.length !== 32 || !bytesEqual(digest, expectedContent)) {
+    if (digest.length !== digestLength || !bytesEqual(digest, expectedContent)) {
       throw new SigningVerifyError("apk_digest_mismatch", `${signer.scheme} signed data 里的分块摘要与上传的 APK 不一致`);
     }
     if (parsed.certificates.length === 0) {
@@ -232,7 +241,7 @@ export async function verifyApkUpload(
         throw new SigningVerifyError("apk_bad_request", "v3 SDK 范围不合法");
       }
     }
-    const signedDataDigest = sha256HexFrom([signedData]);
+    const signedDataDigest = hashHexFrom(algorithm, [signedData]);
     if (signer.digest && signer.digest.toLowerCase() !== signedDataDigest) {
       throw new SigningVerifyError("apk_signed_data_digest_mismatch", `${signer.scheme} 提交的摘要与 signed data 不一致`);
     }

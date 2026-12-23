@@ -519,7 +519,8 @@ bool appimage_locate(const std::string &file, ElfSections &sections, std::string
     return true;
 }
 
-std::string appimage_digest_hex(const std::string &file, const ElfSections &sections) {
+std::string appimage_digest_hex(const std::string &file, const ElfSections &sections,
+                                const std::string &algorithm) {
     std::string copy = file;
     if (sections.signature_offset + sections.signature_size <= copy.size()) {
         std::fill(copy.begin() + static_cast<std::ptrdiff_t>(sections.signature_offset),
@@ -529,7 +530,7 @@ std::string appimage_digest_hex(const std::string &file, const ElfSections &sect
         std::fill(copy.begin() + static_cast<std::ptrdiff_t>(sections.key_offset),
                   copy.begin() + static_cast<std::ptrdiff_t>(sections.key_offset + sections.key_size), '\0');
     }
-    return to_hex(hash_bytes(copy, "sha256"));
+    return to_hex(hash_bytes(copy, algorithm));
 }
 
 bool appimage_embed(const std::string &file, const ElfSections &sections, const std::string &signature_armor,

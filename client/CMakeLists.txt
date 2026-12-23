@@ -34,6 +34,7 @@ add_executable(certumsigner
     src/verify.cpp
     src/openpgp.cpp
     src/linuxpkg.cpp
+    src/flatpak.cpp
     src/proxy_server.cpp
     src/tsa.cpp
     src/zipfmt.cpp

@@ -3,7 +3,7 @@
  * 只从上传文件字节推导出被签名的数据，不依赖客户端声明。
  */
 import { SigningVerifyError } from "./error.ts";
-import { sha256HexFrom } from "./digest.ts";
+import { hashHexFrom, type HashAlgorithm } from "./digest.ts";
 
 function trimSpace(value: string): string {
   return value.replace(/^ +| +$/g, "");
@@ -80,7 +80,7 @@ export function rpmSignedData(file: Uint8Array): { header: Uint8Array; pkg: Uint
 }
 
 /** 解析 AppImage Type 2 的 ELF 节表，返回 .sha256_sig / .sig_key 段并按全 0 重算摘要 */
-export function appimageDigestHex(file: Uint8Array): string {
+export function appimageDigestHex(file: Uint8Array, algorithm: HashAlgorithm = "sha256"): string {
   if (file.length < 64) throw new SigningVerifyError("bad_appimage", "不是 ELF 可执行文件");
   if (file[0] !== 0x7f || file[1] !== 0x45 || file[2] !== 0x4c || file[3] !== 0x46) {
     throw new SigningVerifyError("bad_appimage", "不是 ELF 可执行文件");
@@ -168,5 +168,5 @@ export function appimageDigestHex(file: Uint8Array): string {
     }
   }
   if (cursor < file.length) parts.push(file.subarray(cursor));
-  return sha256HexFrom(parts);
+  return hashHexFrom(algorithm, parts);
 }

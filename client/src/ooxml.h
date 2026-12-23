@@ -21,7 +21,7 @@ struct Prepared {
 };
 
 /** 解析 OPC 包，准备签名清单与 SignedInfo（使用当前时间作为签名时间） */
-bool prepare(const std::string &path, Prepared &out, std::string &err);
+bool prepare(const std::string &path, Prepared &out, std::string &err, const std::string &algorithm = "sha256");
 
 /** 写入签名部件并重写 ZIP 包；signature 是 SHA-256(signed_info) 的 RSA PKCS#1 原始签名 */
 bool write_signed(const std::string &path, const Prepared &prepared, const std::string &signature,

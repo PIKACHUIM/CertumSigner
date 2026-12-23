@@ -44,14 +44,14 @@ certumsigner sign dist/ --recursive --yes         # 整个目录
 certumsigner sign app.exe --sha256 --sha384       # 同一文件写多份签名
 certumsigner sign legacy.dll --sha1               # 老系统要求时（EV 卡片会拒绝）
 certumsigner sign app.exe --no-timestamp --backup # 不加时间戳、保留原文件
-certumsigner sign lib.jar                         # JAR：MANIFEST.MF + CERT.SF + CERT.RSA（SHA-256）
-certumsigner sign app.apk                         # APK：v2 + v3 签名块（SHA-256）
-certumsigner sign doc.pdf                         # PDF：追加增量签名（SHA-256）
+certumsigner sign lib.jar                         # JAR：MANIFEST.MF + CERT.SF + CERT.RSA（SHA-256，可用 --sha1/--sha384/--sha512）
+certumsigner sign app.apk                         # APK：v2 + v3 签名块（SHA-256 或 --sha512）
+certumsigner sign doc.pdf                         # PDF：追加增量签名（默认 SHA-256，可选其他算法）
 certumsigner sign report.docx                     # Office：DOCX / XLSX / PPTX OPC 数字签名
 certumsigner sign driver.cat                      # Windows 目录：签名现有 .cat
 certumsigner sign module.ko                       # 内核模块：PKCS#7 追加签名
-certumsigner sign app.exe --detached              # 分离式签名：生成 app.exe.p7s
-certumsigner sign pkg.deb                         # DEB / RPM / AppImage（OpenPGP 凭据）
+certumsigner sign app.exe --detached              # 分离式签名：CMS 输出 app.exe.p7s，OpenPGP 凭据输出 app.exe.sig
+certumsigner sign pkg.deb                         # DEB / RPM / AppImage / Flatpak（OpenPGP 凭据）
 
 # 代理智能卡服务（在插卡 PC 上运行）
 certumsigner proxy --print-key                    # 显示本机 X25519 公钥
@@ -105,7 +105,7 @@ GUI 和 CLI 共用同一份配置文件：
 - 自动上传：文件未收录时，客户端经 Worker 中转上传并轮询，完成后继续签名。
 - 手动上传：客户端报错并给出两个入口：打开 `https://你的域名/user/scan` 上传，或运行 `certumsigner scan app.exe`。
 
-严格签名模式按证书在后台单独设置，新凭据默认开启且不允许直传。开启后所有签名都要把待签文件通过 `POST /v1/sign/file` 上传：PE / EFI / SYS / JAR / APK / PDF / `.ko` / 分离式 / `.cat` / OpenPGP RPM / DEB / AppImage 上传原文件，Office 上传带占位签名部件的临时文档；Worker 重算整文件 SHA-256、强制查杀，再按格式重算或核对摘要，一致才签发。严格模式目前只支持 SHA-256，单文件上传受服务端上限（默认 100 MB）与域名入站上限约束。
+严格签名模式按证书在后台单独设置，新凭据默认开启且不允许直传。开启后所有签名都要把待签文件通过 `POST /v1/sign/file` 上传：PE / EFI / SYS / JAR / APK / PDF / `.ko` / 分离式 / `.cat` / OpenPGP RPM / DEB / AppImage / Flatpak 上传原文件，Office 上传带占位签名部件的临时文档；Worker 重算整文件 SHA-256、强制查杀，再按格式重算或核对摘要，一致才签发。严格模式支持 SHA-1 / SHA-256 / SHA-384 / SHA-512（`meta.algorithm`，OpenPGP 同时带 `openpgp.hashAlgo`），APK 仅支持 SHA-256 / SHA-512；单文件上传受服务端上限（默认 100 MB）与域名入站上限约束。
 
 ## 代理智能卡服务（Windows）
 
@@ -120,11 +120,11 @@ certumsigner proxy --port 8443 --cert <SHA-256>   # 启动 HTTPS 代理签名服
 
 ## 客户端限制
 
-- 支持 PE（`.exe/.dll/.sys/.efi/.ocx` 等）、Windows 目录（`.cat`）、JAR、APK（v2 + v3 签名块）、PDF、Office（`.docx/.xlsx/.pptx`）、`.ko`、分离式 `.p7s`/`.sig` 以及 OpenPGP 的 RPM / DEB / AppImage。MSI、CAB、PowerShell 脚本不在范围内；APK 不写 v1（JAR）签名。Flatpak 需要在打包 / 构建 OSTree 提交时签名，客户端不支持对成品 `.flatpak` 后补签名。
-- JAR / APK / Office / PDF / `.cat` / `.ko` / DEB / RPM / AppImage 目前固定 SHA-256，不参与 PE 的多算法嵌套签名；APK 签名块与 Office 签名不含 RFC3161 时间戳；JAR / APK 只支持单卷、非 ZIP64 的普通 ZIP，加密条目与 ZIP64 会被拒绝。
+- 支持 PE（`.exe/.dll/.sys/.efi/.ocx` 等）、Windows 目录（`.cat`）、JAR、APK（v2 + v3 签名块）、PDF、Office（`.docx/.xlsx/.pptx`）、`.ko`、分离式 `.p7s`/`.sig` 以及 OpenPGP 的 RPM / DEB / AppImage / Flatpak。MSI、CAB、PowerShell 脚本不在范围内；APK 不写 v1（JAR）签名。Flatpak 支持对成品 `.flatpak` 后补签名：解析 OSTree static-delta superblock 中的 commit，对 commit 字节做 OpenPGP 分离签名后写入 commitmeta 的 `ostree.gpgsigs`，并把公钥追加到 `gpg-keys`；已带 `OSTSGNDT` delta 签名的 bundle 暂不支持。OpenPGP 输出的 `.sig` 为二进制签名包，客户端 `verify` 暂不能直接校验，请用 `gpg --verify <sig> <文件>`；Flatpak 可用 `flatpak install` 或 `ostree` 工具验证。
+- 算法支持：PE 严格与非严格模式都支持 `--sha1/--sha256/--sha384/--sha512` 叠加，多算法以嵌套签名（SPC_NESTED_SIGNATURE）写入；JAR / APK / PDF / Office / `.cat` / `.ko` / 分离式 / DEB / RPM / AppImage 支持所选算法，但仅单签名，多选时取第一个（APK 取第一个 SHA-256 或 SHA-512，两者都没有时报错）；Flatpak 可为每个所选算法各追加一个 OpenPGP 签名包；OpenPGP 支持 SHA-1 / SHA-256 / SHA-384 / SHA-512（JAR 用 `${ALG}-Digest`，Office 用对应 XMLDSig URI）。APK 签名块与 Office 签名不含 RFC3161 时间戳；JAR / APK 只支持单卷、非 ZIP64 的普通 ZIP，加密条目与 ZIP64 会被拒绝。
 - `hash` 仍按 PE Authenticode 摘要设计；JAR / APK 可以用 `jarsigner -verify`、`apksigner verify`、`keytool -printcert -jarfile` 等工具复核。
 - 签名会改动文件，请自行保证构建产物可重写；`--backup` 可留一份 `.orig`。
 - MSVC 默认 `/MD` 构建出的 exe 依赖 `MSVCP140.dll` / `VCRUNTIME140.dll`；要单文件分发就静态链接 CRT（`-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded`），此时 OpenSSL 也得用 `/MT` 编。
 - Linux 上无法用 `WinVerifyTrust` 校验，请用 `osslsigncode verify` 或回 Windows 用 `signtool verify /pa`。
-- SHA-1 摘要对真实 Certum EV 卡片会被云端拒绝（`digest.algorithm.error`），实际只能用 SHA-256；客户端会原样显示 Worker 返回的原因。
+- SHA-1 摘要对真实 Certum EV 卡片会被云端拒绝（`digest.algorithm.error`），实际只能用 SHA-256 / SHA-384 / SHA-512（以卡片与凭据实际支持为准）；客户端会原样显示 Worker 返回的原因。
 - 病毒查杀按原始文件 SHA-256：VirusTotal 免费版单文件直传 32 MB；经 Worker 上传受后台单文件上限（默认 100 MB）与 Cloudflare 域名入站上限约束，自动扫描受服务商免费配额限制，首次扫描通常要等 1–2 分钟。严格模式下完整文件会读入 Worker 内存校验，大文件接近 Workers 的 128 MB 内存上限。

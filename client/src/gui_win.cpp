@@ -262,7 +262,7 @@ const TextRow kTexts[] = {
     {"sign.log", L"日志", L"Log"},
     {"sign.logClear", L"清空", L"Clear"},
     {"sign.skipSigned", L"跳过已有签名", L"Skip signed files"},
-    {"sign.detached", L"分离式签名（.p7s）", L"Detached signature (.p7s)"},
+    {"sign.detached", L"分离式签名（.p7s / .sig）", L"Detached signature (.p7s / .sig)"},
     {"sign.ready", L"就绪", L"Ready"},
     {"sign.valid", L"签名有效", L"Signature valid"},
     {"sign.invalid", L"签名无效", L"Signature invalid"},

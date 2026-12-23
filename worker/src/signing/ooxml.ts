@@ -1,10 +1,10 @@
 /**
  * Office Open XML（.docx/.xlsx/.pptx）严格模式校验：
  * 客户端上传带占位签名部件的文档，服务端从上传 ZIP 里取出 _xmlsignatures/sig1.xml，
- * 按 C14N 1.0 规范化 SignedInfo 并计算 SHA-256 作为签名输入，客户端不能伪造 meta 摘要。
+ * 按 C14N 1.0 规范化 SignedInfo 并按所选摘要算法计算哈希作为签名输入，客户端不能伪造 meta 摘要。
  */
 import { SigningVerifyError } from "./error.ts";
-import { sha256HexFrom } from "./digest.ts";
+import { hashHexFrom, type HashAlgorithm } from "./digest.ts";
 import { extractZipEntry, parseZipLayout } from "./zip.ts";
 import { base64Decode } from "../lib/pem.ts";
 
@@ -323,7 +323,11 @@ function findZipEntry(fileBytes: Uint8Array, wanted: string) {
   return null;
 }
 
-export async function verifyOoxmlUpload(fileBytes: Uint8Array, meta: { signedInfo?: string }): Promise<{ digest: string }> {
+export async function verifyOoxmlUpload(
+  fileBytes: Uint8Array,
+  meta: { signedInfo?: string },
+  algorithm: HashAlgorithm = "sha256",
+): Promise<{ digest: string }> {
   const entry = findZipEntry(fileBytes, "_xmlsignatures/sig1.xml");
   if (!entry) throw new SigningVerifyError("bad_ooxml", "Office 文档缺少签名部件 _xmlsignatures/sig1.xml");
   const xmlBytes = await extractZipEntry(fileBytes, entry);
@@ -354,5 +358,5 @@ export async function verifyOoxmlUpload(fileBytes: Uint8Array, meta: { signedInf
       throw new SigningVerifyError("signed_attrs_mismatch", "提交的 SignedInfo 与上传文档重算结果不一致");
     }
   }
-  return { digest: sha256HexFrom([canonicalBytes]) };
+  return { digest: hashHexFrom(algorithm, [canonicalBytes]) };
 }

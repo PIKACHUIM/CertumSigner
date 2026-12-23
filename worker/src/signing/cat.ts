@@ -3,7 +3,7 @@
  * 与客户端提交的 signedAttrs 核对后返回其 SHA-256 作为服务端签名输入。
  */
 import { SigningVerifyError } from "./error.ts";
-import { sha256HexFrom } from "./digest.ts";
+import { hashByteLength, hashHexFrom, hexToBytes, type HashAlgorithm } from "./digest.ts";
 import { bytesCompare, concatBytes, derOctetString, derOid, derSequence, derSet } from "./der.ts";
 import { base64Decode } from "../lib/pem.ts";
 
@@ -121,13 +121,18 @@ export function parseCatalogContent(data: Uint8Array): { contentTypeOid: string;
 }
 
 /** 按目录签名规则（contentType + messageDigest(CTL 内容) + SpcSpOpusInfo）重建 authenticatedAttributes */
-export function buildCatalogSignedAttrs(data: Uint8Array): { signedAttrs: Uint8Array; contentTypeOid: string } {
+export function buildCatalogSignedAttrs(
+  data: Uint8Array,
+  algorithm: HashAlgorithm = "sha256",
+): { signedAttrs: Uint8Array; contentTypeOid: string } {
   const { contentTypeOid, ctl } = parseCatalogContent(data);
   const ctlTlv = readTlv(ctl, 0, ctl.length);
   const ctlBody = ctl.subarray(ctlTlv.content, ctlTlv.end);
-  const digest = sha256HexFrom([ctlBody]);
-  const digestBytes = new Uint8Array(32);
-  for (let i = 0; i < 32; i++) digestBytes[i] = parseInt(digest.slice(i * 2, i * 2 + 2), 16);
+  const digest = hashHexFrom(algorithm, [ctlBody]);
+  const digestBytes = hexToBytes(digest);
+  if (digestBytes.length !== hashByteLength(algorithm)) {
+    throw new SigningVerifyError("bad_cat", "目录摘要长度异常");
+  }
 
   const contentTypeAttr = derSequence(derOid(OID_CONTENT_TYPE), derSet(derOid(contentTypeOid)));
   const messageDigestAttr = derSequence(derOid(OID_MESSAGE_DIGEST), derSet(derOctetString(digestBytes)));
@@ -136,8 +141,12 @@ export function buildCatalogSignedAttrs(data: Uint8Array): { signedAttrs: Uint8A
   return { signedAttrs: derSet(concatBytes(...attrs)), contentTypeOid };
 }
 
-export function verifyCatalogUpload(fileBytes: Uint8Array, meta: { signedAttrs?: string }): string {
-  const { signedAttrs: expected } = buildCatalogSignedAttrs(fileBytes);
+export function verifyCatalogUpload(
+  fileBytes: Uint8Array,
+  meta: { signedAttrs?: string },
+  algorithm: HashAlgorithm = "sha256",
+): string {
+  const { signedAttrs: expected } = buildCatalogSignedAttrs(fileBytes, algorithm);
   if (typeof meta.signedAttrs === "string" && meta.signedAttrs.trim()) {
     let submitted: Uint8Array;
     try {
@@ -154,5 +163,5 @@ export function verifyCatalogUpload(fileBytes: Uint8Array, meta: { signedAttrs?:
       throw new SigningVerifyError("signed_attrs_mismatch", "提交的目录签名属性与上传文件重算结果不一致");
     }
   }
-  return sha256HexFrom([expected]);
+  return hashHexFrom(algorithm, [expected]);
 }

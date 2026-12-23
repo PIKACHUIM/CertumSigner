@@ -1,5 +1,6 @@
 #include "jar.h"
 
+#include "digest.h"
 #include "pkcs7.h"
 #include "util.h"
 #include "zipfmt.h"
@@ -67,8 +68,12 @@ void append_header(std::string &out, const std::string &name, const std::string 
     if (line.empty()) out += "\r\n";
 }
 
-std::string entry_sha256(const std::string &content) {
-    return hash_bytes(content, "sha256");
+/** JAR 规范里的算法名：SHA-1 写作 SHA1，其余写作 SHA-256 / SHA-384 / SHA-512 */
+std::string jar_algorithm_name(const std::string &algorithm) {
+    const std::string name = digest::normalize(algorithm);
+    if (name == "sha1") return "SHA1";
+    const char *display = digest::display_name(name);
+    return display ? std::string(display) : std::string();
 }
 
 uint32_t crc_of(const std::string &content) {
@@ -131,9 +136,15 @@ std::string append_stored_entry(std::string &output, const std::string &name, co
 
 } // namespace
 
-bool prepare(const std::string &path, Prepared &out, std::string &err) {
+bool prepare(const std::string &path, Prepared &out, std::string &err, const std::string &algorithm) {
     out = Prepared();
     err.clear();
+    const std::string alg = digest::normalize(algorithm);
+    const std::string alg_name = jar_algorithm_name(alg);
+    if (alg_name.empty()) {
+        err = "不支持的摘要算法：" + algorithm;
+        return false;
+    }
 
     std::string data;
     if (!read_file(path, data, err)) return false;
@@ -146,7 +157,7 @@ bool prepare(const std::string &path, Prepared &out, std::string &err) {
     main_attrs += "\r\n";
 
     std::string manifest = main_attrs;
-    // 保存每个清单段的 (name, sha256(manifest section))，稍后写进 .SF
+    // 保存每个清单段的 (name, 摘要(manifest section))，稍后写进 .SF
     std::vector<std::pair<std::string, std::string>> section_digests;
 
     for (const zipfmt::Entry &entry : archive.entries) {
@@ -157,19 +168,19 @@ bool prepare(const std::string &path, Prepared &out, std::string &err) {
         }
         std::string content;
         if (!zipfmt::extract(data, entry, content, err)) return false;
-        const std::string digest = entry_sha256(content);
-        if (digest.size() != 32) {
-            err = "计算条目 SHA-256 失败：" + entry.name;
+        const std::string digest = hash_bytes(content, alg);
+        if (digest.size() != digest::byte_length(alg)) {
+            err = "计算条目 " + alg_name + " 摘要失败：" + entry.name;
             return false;
         }
 
         std::string section;
         append_header(section, "Name", entry.name);
-        append_header(section, "SHA-256-Digest", base64_encode(digest));
+        append_header(section, alg_name + "-Digest", base64_encode(digest));
         section += "\r\n";
 
         manifest += section;
-        section_digests.emplace_back(entry.name, hash_bytes(section, "sha256"));
+        section_digests.emplace_back(entry.name, hash_bytes(section, alg));
     }
 
     if (section_digests.empty()) {
@@ -177,9 +188,10 @@ bool prepare(const std::string &path, Prepared &out, std::string &err) {
         return false;
     }
 
-    const std::string manifest_digest = hash_bytes(manifest, "sha256");
-    const std::string main_attrs_digest = hash_bytes(main_attrs, "sha256");
-    if (manifest_digest.size() != 32 || main_attrs_digest.size() != 32) {
+    const std::string manifest_digest = hash_bytes(manifest, alg);
+    const std::string main_attrs_digest = hash_bytes(main_attrs, alg);
+    if (manifest_digest.size() != digest::byte_length(alg) ||
+        main_attrs_digest.size() != digest::byte_length(alg)) {
         err = "计算 MANIFEST.MF 摘要失败";
         return false;
     }
@@ -187,24 +199,24 @@ bool prepare(const std::string &path, Prepared &out, std::string &err) {
     std::string sf;
     append_header(sf, "Signature-Version", "1.0");
     append_header(sf, "Created-By", "CertumSigner");
-    append_header(sf, "SHA-256-Digest-Manifest", base64_encode(manifest_digest));
-    append_header(sf, "SHA-256-Digest-Manifest-Main-Attributes", base64_encode(main_attrs_digest));
+    append_header(sf, alg_name + "-Digest-Manifest", base64_encode(manifest_digest));
+    append_header(sf, alg_name + "-Digest-Manifest-Main-Attributes", base64_encode(main_attrs_digest));
     sf += "\r\n";
     for (const auto &item : section_digests) {
         std::string section;
         append_header(section, "Name", item.first);
-        append_header(section, "SHA-256-Digest", base64_encode(item.second));
+        append_header(section, alg_name + "-Digest", base64_encode(item.second));
         section += "\r\n";
         sf += section;
     }
 
-    const std::string signed_attrs = build_data_signed_attributes(sf, "sha256");
+    const std::string signed_attrs = build_data_signed_attributes(sf, alg);
     if (signed_attrs.empty()) {
         err = "生成 JAR signedAttributes 失败";
         return false;
     }
-    const std::string attrs_digest = hash_bytes(signed_attrs, "sha256");
-    if (attrs_digest.size() != 32) {
+    const std::string attrs_digest = hash_bytes(signed_attrs, alg);
+    if (attrs_digest.size() != digest::byte_length(alg)) {
         err = "计算 JAR 签名输入摘要失败";
         return false;
     }

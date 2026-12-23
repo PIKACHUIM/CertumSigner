@@ -1083,6 +1083,26 @@ std::string signature_alg_from_uri(const std::string &uri) {
     return std::string();
 }
 
+/** XMLDSig DigestMethod Algorithm URI */
+std::string digest_method_uri(const std::string &algorithm) {
+    const std::string alg = digest::normalize(algorithm);
+    if (alg == "sha1") return "http://www.w3.org/2000/09/xmldsig#sha1";
+    if (alg == "sha256") return "http://www.w3.org/2001/04/xmlenc#sha256";
+    if (alg == "sha384") return "http://www.w3.org/2001/04/xmldsig-more#sha384";
+    if (alg == "sha512") return "http://www.w3.org/2001/04/xmlenc#sha512";
+    return std::string();
+}
+
+/** XMLDSig SignatureMethod Algorithm URI（RSA PKCS#1 v1.5） */
+std::string signature_method_uri(const std::string &algorithm) {
+    const std::string alg = digest::normalize(algorithm);
+    if (alg == "sha1") return "http://www.w3.org/2000/09/xmldsig#rsa-sha1";
+    if (alg == "sha256") return "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
+    if (alg == "sha384") return "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384";
+    if (alg == "sha512") return "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512";
+    return std::string();
+}
+
 bool is_c14n_uri(const std::string &uri) {
     return uri == "http://www.w3.org/TR/2001/REC-xml-c14n-20010315" ||
            uri == "http://www.w3.org/TR/2001/REC-xml-c14n-20010315#WithComments";
@@ -1146,7 +1166,14 @@ bool parse_signature_dom(const std::string &xml, XmlNode &root, std::string &err
 
 bool build_signature_parts(const std::vector<Relationship> &root_rels, const std::string &old_ct_xml,
                            const ContentTypes &old_types, PackageFiles &pkg, const std::map<std::string, bool> &skip,
-                           Prepared &out, std::string &err) {
+                           const std::string &algorithm, Prepared &out, std::string &err) {
+    const std::string alg = digest::normalize(algorithm);
+    const std::string digest_uri = digest_method_uri(alg);
+    const std::string signature_method = signature_method_uri(alg);
+    if (digest_uri.empty() || signature_method.empty()) {
+        err = "不支持的 Office 签名摘要算法：" + algorithm;
+        return false;
+    }
     bool has_rels_default = false;
     auto rels_default = old_types.defaults.find("rels");
     if (rels_default != old_types.defaults.end() && rels_default->second == kRelationshipsContentType) {
@@ -1168,7 +1195,6 @@ bool build_signature_parts(const std::vector<Relationship> &root_rels, const std
     std::string root_rels_xml = build_relationships_xml(new_root_rels);
 
     std::string manifest;
-    const std::string sha256_uri = "http://www.w3.org/2001/04/xmlenc#sha256";
     for (const auto &item : pkg.archive.entries) {
         if (item.name.empty() || zipfmt::is_directory(item)) continue;
         const std::string lower = to_lower(item.name);
@@ -1197,7 +1223,7 @@ bool build_signature_parts(const std::vector<Relationship> &root_rels, const std
             std::vector<Relationship> selected = digital_signature_filtered(rels);
             if (selected.empty()) continue;
             const std::string transformed = relationship_transform_output(selected);
-            const std::string digest = base64_of_hash(transformed, "sha256");
+            const std::string digest = base64_of_hash(transformed, alg);
             if (digest.empty()) {
                 err = "计算关系部件摘要失败";
                 return false;
@@ -1208,15 +1234,15 @@ bool build_signature_parts(const std::vector<Relationship> &root_rels, const std
                 manifest += "<opc:RelationshipReference SourceId=\"" + escape_attr(rel.id) + "\" />";
             }
             manifest += "</Transform><Transform Algorithm=\"" + std::string(kC14N) +
-                        "\" /></Transforms><DigestMethod Algorithm=\"" + sha256_uri + "\" /><DigestValue>" +
+                        "\" /></Transforms><DigestMethod Algorithm=\"" + digest_uri + "\" /><DigestValue>" +
                         digest + "</DigestValue></Reference>";
         } else {
-            const std::string digest = base64_of_hash(content, "sha256");
+            const std::string digest = base64_of_hash(content, alg);
             if (digest.empty()) {
                 err = "计算部件摘要失败";
                 return false;
             }
-            manifest += "<Reference URI=\"" + escape_attr(uri) + "\"><DigestMethod Algorithm=\"" + sha256_uri +
+            manifest += "<Reference URI=\"" + escape_attr(uri) + "\"><DigestMethod Algorithm=\"" + digest_uri +
                         "\" /><DigestValue>" + digest + "</DigestValue></Reference>";
         }
     }
@@ -1248,7 +1274,7 @@ bool build_signature_parts(const std::vector<Relationship> &root_rels, const std
         "<ColorDepth>32</ColorDepth><SignatureProviderId>{00000000-0000-0000-0000-000000000000}"
         "</SignatureProviderId><SignatureProviderUrl></SignatureProviderUrl>"
         "<SignatureProviderDetails>9</SignatureProviderDetails>"
-        "<ManifestHashAlgorithm>http://www.w3.org/2001/04/xmlenc#sha256</ManifestHashAlgorithm>"
+        "<ManifestHashAlgorithm>" + digest_uri + "</ManifestHashAlgorithm>"
         "<SignatureType>1</SignatureType></SignatureInfoV1></SignatureProperty></SignatureProperties></Object>";
 
     // 用 DOM + C14N 计算对象摘要，保证与校验端一致
@@ -1271,7 +1297,7 @@ bool build_signature_parts(const std::vector<Relationship> &root_rels, const std
             error = "生成 Office 签名对象失败";
             return false;
         }
-        digest = base64_of_hash(canonicalize(*node), "sha256");
+        digest = base64_of_hash(canonicalize(*node), alg);
         if (digest.empty()) {
             error = "计算 Office 签名对象摘要失败";
             return false;
@@ -1285,13 +1311,13 @@ bool build_signature_parts(const std::vector<Relationship> &root_rels, const std
 
     const std::string signed_info_xml =
         "<SignedInfo><CanonicalizationMethod Algorithm=\"" + std::string(kC14N) +
-        "\" /><SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\" />"
+        "\" /><SignatureMethod Algorithm=\"" + signature_method + "\" />"
         "<Reference URI=\"#idPackageObject\" Type=\"http://www.w3.org/2000/09/xmldsig#Object\">"
         "<DigestMethod Algorithm=\"" +
-        sha256_uri + "\" /><DigestValue>" + object_digest + "</DigestValue></Reference>"
+        digest_uri + "\" /><DigestValue>" + object_digest + "</DigestValue></Reference>"
         "<Reference URI=\"#idOfficeObject\" Type=\"http://www.w3.org/2000/09/xmldsig#Object\">"
         "<DigestMethod Algorithm=\"" +
-        sha256_uri + "\" /><DigestValue>" + office_object_digest + "</DigestValue></Reference></SignedInfo>";
+        digest_uri + "\" /><DigestValue>" + office_object_digest + "</DigestValue></Reference></SignedInfo>";
 
     XmlNode signed_info_doc;
     if (!parse_xml(wrapper_open + signed_info_xml + "</Signature>", signed_info_doc, err)) {
@@ -1304,8 +1330,8 @@ bool build_signature_parts(const std::vector<Relationship> &root_rels, const std
         return false;
     }
     const std::string canonical_signed_info = canonicalize(*signed_info_node);
-    const std::string signed_info_raw = hash_bytes(canonical_signed_info, "sha256");
-    if (signed_info_raw.size() != 32) {
+    const std::string signed_info_raw = hash_bytes(canonical_signed_info, alg);
+    if (signed_info_raw.size() != digest::byte_length(alg)) {
         err = "计算 Office SignedInfo 摘要失败";
         return false;
     }
@@ -1501,7 +1527,7 @@ bool verify_reference(const PackageFiles &pkg, const ContentTypes &types, const 
 
 // ---------------- 对外接口 ----------------
 
-bool prepare(const std::string &path, Prepared &out, std::string &err) {
+bool prepare(const std::string &path, Prepared &out, std::string &err, const std::string &algorithm) {
     err.clear();
     PackageFiles pkg;
     if (!pkg.load(path, err)) return false;
@@ -1546,7 +1572,7 @@ bool prepare(const std::string &path, Prepared &out, std::string &err) {
     }
     if (!pkg.extract_all(skip, err)) return false;
 
-    return build_signature_parts(old_rels, old_ct_xml, old_types, pkg, skip, out, err);
+    return build_signature_parts(old_rels, old_ct_xml, old_types, pkg, skip, algorithm, out, err);
 }
 
 bool write_signed(const std::string &path, const Prepared &prepared, const std::string &signature,

@@ -114,7 +114,13 @@ VerifyResult verify_file(const std::string &path, const std::string &sig_path_ar
         std::string err;
         if (!read_file(sig_path, sig, err)) return invalid(err);
         if (!read_file(target, content, err)) return invalid("找不到被签名的原始文件：" + target);
-        if (sig.find("-----BEGIN PGP SIGNATURE-----") != std::string::npos) {
+        bool openpgp_signature = sig.find("-----BEGIN PGP SIGNATURE-----") != std::string::npos;
+        if (!openpgp_signature && !sig.empty()) {
+            // OpenPGP 二进制签名包：新式包头 0xC2，或旧式包头 tag=2
+            const unsigned char first = static_cast<unsigned char>(sig[0]);
+            openpgp_signature = first == 0xc2 || ((first & 0x80) != 0 && (first & 0x40) == 0 && ((first >> 2) & 0x0f) == 2);
+        }
+        if (openpgp_signature) {
             return VerifyResult{false, 2,
                                 "暂不支持在客户端直接校验 OpenPGP 签名，请使用 gpg --verify " + sig_path + " " +
                                     target};

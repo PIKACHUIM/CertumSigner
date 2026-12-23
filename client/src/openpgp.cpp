@@ -1,5 +1,6 @@
 #include "openpgp.h"
 
+#include "digest.h"
 #include "util.h"
 
 #include <algorithm>
@@ -108,12 +109,21 @@ std::string unhashed_issuer_key_id(const OpenPgpIdentity &identity) {
     return out;
 }
 
-std::string signature_trailer(uint8_t sig_type, const std::string &hashed_subpackets) {
+uint8_t hash_algo_id(const std::string &algorithm) {
+    const std::string name = digest::normalize(algorithm);
+    if (name == "sha1") return 2;
+    if (name == "sha256") return 8;
+    if (name == "sha384") return 9;
+    if (name == "sha512") return 10;
+    return 0;
+}
+
+std::string signature_trailer(uint8_t sig_type, const std::string &hashed_subpackets, uint8_t hash_algo) {
     std::string out;
     out.push_back('\x04');  // version 4
     out.push_back(static_cast<char>(sig_type));
     out.push_back('\x01');  // RSA
-    out.push_back('\x08');  // SHA-256
+    out.push_back(static_cast<char>(hash_algo));
     append_u16_be(out, static_cast<uint32_t>(hashed_subpackets.size()));
     out += hashed_subpackets;
     out.push_back('\x04');
@@ -124,12 +134,12 @@ std::string signature_trailer(uint8_t sig_type, const std::string &hashed_subpac
 
 std::string build_signature_packet(uint8_t sig_type, const std::string &hashed_subpackets,
                                    const std::string &unhashed_subpackets, const std::string &digest,
-                                   const std::string &rsa_signature) {
+                                   const std::string &rsa_signature, uint8_t hash_algo) {
     std::string body;
     body.push_back('\x04');
     body.push_back(static_cast<char>(sig_type));
     body.push_back('\x01');
-    body.push_back('\x08');
+    body.push_back(static_cast<char>(hash_algo));
     append_u16_be(body, static_cast<uint32_t>(hashed_subpackets.size()));
     body += hashed_subpackets;
     append_u16_be(body, static_cast<uint32_t>(unhashed_subpackets.size()));

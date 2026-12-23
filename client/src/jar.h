@@ -10,14 +10,14 @@ struct Prepared {
     std::string manifest;      // 新的 META-INF/MANIFEST.MF 字节
     std::string sf;            // 新的 META-INF/CERT.SF 字节
     std::string signed_attrs;  // 待签的 authenticatedAttributes（DER SET OF，含 tag 0x31）
-    std::string digest_hex;    // SHA-256(signed_attrs) 十六进制，提交服务端核对
+    std::string digest_hex;    // 所选算法(signed_attrs) 十六进制，提交服务端核对
 };
 
 /**
- * 读取原始 JAR，按条目解压内容生成 MANIFEST.MF 与 CERT.SF（固定 SHA-256）。
- * 旧的 META-INF 签名相关条目会被忽略并替换。
+ * 读取原始 JAR，按条目解压内容生成 MANIFEST.MF 与 CERT.SF。
+ * algorithm 为 sha1 / sha256 / sha384 / sha512；旧的 META-INF 签名相关条目会被忽略并替换。
  */
-bool prepare(const std::string &path, Prepared &out, std::string &err);
+bool prepare(const std::string &path, Prepared &out, std::string &err, const std::string &algorithm = "sha256");
 
 /**
  * 用云端返回的 PKCS#7（CMS SignedData，eContent 为 .SF）重写 JAR：
