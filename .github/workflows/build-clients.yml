@@ -193,6 +193,20 @@ jobs:
           }
           Write-Host "签名服务：$server（API Key 长度 $(($key.Trim()).Length)）"
 
+          # 先探测一次服务地址，把 Secret 配置、DNS 与中间层拦截区分开（只打印主机名与响应头/正文前缀）
+          try {
+            $uri = [Uri]$server.Trim()
+            Write-Host "探测地址：$($uri.Scheme)://$($uri.Host) 端口 $($uri.Port) 路径 '$($uri.AbsolutePath)'"
+            $ips = @(Resolve-DnsName -Name $uri.Host -Type A -ErrorAction SilentlyContinue |
+              ForEach-Object { $_.IPAddress } | Where-Object { $_ })
+            Write-Host "解析 IP：$($ips -join ', ')"
+            $raw = & curl.exe -sS -i --max-time 20 "$($server.Trim().TrimEnd('/'))/v1/certificate" 2>&1 | Out-String
+            if ($raw.Length -gt 900) { $raw = $raw.Substring(0, 900) }
+            Write-Host ("探测响应：`n" + $raw)
+          } catch {
+            Write-Host "探测异常：$_"
+          }
+
           # 用 x64 的 CLI 签所有架构；先复制到临时目录，避免改正在运行的 exe
           $host_cli = (Get-ChildItem -Path raw -Recurse -Filter certumsigner-cli.exe |
             Where-Object { $_.FullName -match 'win-exe-x64' } | Select-Object -First 1).FullName
