@@ -1,10 +1,10 @@
 # Overview and deployment
 
-Certum SimplySign only offers "sign this RSA digest". The usual setup requires signtool on a Windows machine with SimplySign Desktop and a manually entered one-time password.
+Certum SimplySign only offers RSA signing of a digest. The usual setup runs signtool on Windows with SimplySign Desktop and requires a manually entered one-time password.
 
-CertumSigner moves the chain to Cloudflare Workers: the Worker signs in to Certum with email + TOTP, fetches the card and certificate, and wraps signing in an HTTP API with a Bearer key. The C++ client builds and writes the signature for each format.
+CertumSigner proxies the SimplySign signing flow on Cloudflare Workers. The Worker replaces SimplySign Desktop on the local machine, signs in with the Certum account and proxies cloud signing; the client requests signatures over HTTP API for PE, JAR, APK, PDF, Office, Windows catalogs, kernel modules and Linux packages.
 
-Since 2.0 the admin console can also import X.509 / OpenPGP RSA private keys or use a proxy smart card via the local `certumsigner proxy`.
+Since 2.0 credentials can also come from imported X.509 / OpenPGP private keys or a proxy smart card (the local `certumsigner proxy` provides HTTPS + X25519 signing), with certificate usage restrictions on allowed formats.
 
 ## Architecture
 

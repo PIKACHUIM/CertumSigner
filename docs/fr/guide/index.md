@@ -1,8 +1,10 @@
 # Présentation et déploiement
 
-Certum SimplySign ne fournit que « signer une empreinte RSA ». En pratique, cela implique signtool sur une machine Windows avec SimplySign Desktop et une saisie manuelle du mot de passe à usage unique.
+Certum SimplySign ne fournit que la signature RSA d'une empreinte. En pratique, il faut signtool sur Windows avec SimplySign Desktop et saisir manuellement un mot de passe à usage unique.
 
-CertumSigner déplace toute la chaîne vers Cloudflare Workers : le Worker se connecte à Certum avec e-mail + TOTP, récupère la carte et le certificat, puis expose la signature via une API HTTP protégée par une clé Bearer. Le client C++ calcule les empreintes, assemble et écrit les signatures pour chaque format. Depuis la version 2.0, la console permet aussi d'importer des clés privées X.509 / OpenPGP ou d'utiliser une carte à puce proxy via `certumsigner proxy`.
+CertumSigner relaie le flux de signature SimplySign sur Cloudflare Workers. Le Worker remplace SimplySign Desktop en local, se connecte au compte Certum et relaie la signature cloud ; le client demande les signatures via l'API HTTP pour PE, JAR, APK, PDF, Office, catalogues Windows, modules noyau et paquets Linux.
+
+Depuis la version 2.0, les identifiants peuvent aussi être des clés privées X.509 / OpenPGP importées ou une carte à puce proxy (`certumsigner proxy` local fournit la signature HTTPS + X25519), avec restriction des formats selon l'usage du certificat.
 
 ## Architecture
 

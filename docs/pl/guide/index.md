@@ -1,8 +1,10 @@
 # Przegląd i wdrożenie
 
-Certum SimplySign oferuje tylko „podpisz skrót RSA”. Zwykle oznacza to signtool na Windows z SimplySign Desktop i ręczne wpisanie hasła jednorazowego.
+Certum SimplySign udostępnia tylko podpisywanie skrótu RSA. Zwykle używa się signtool w Windows z SimplySign Desktop i ręcznie wpisuje hasło jednorazowe.
 
-CertumSigner przenosi cały łańcuch na Cloudflare Workers: Worker loguje się do Certum przez email + TOTP, pobiera kartę i certyfikat i udostępnia podpisywanie jako API HTTP z kluczem Bearer. Klient C++ oblicza skróty, składa podpis i zapisuje go w pliku. Od wersji 2.0 panel pozwala też zaimportować klucze prywatne X.509 / OpenPGP lub użyć karty inteligentnej proxy przez `certumsigner proxy`.
+CertumSigner pośredniczy w przepływie podpisywania SimplySign na Cloudflare Workers. Worker zastępuje lokalny SimplySign Desktop, loguje się na konto Certum i przekazuje podpisywanie w chmurze; klient zleca podpisy przez API HTTP dla PE, JAR, APK, PDF, Office, katalogów Windows, modułów jądra i pakietów Linux.
+
+Od wersji 2.0 danymi uwierzytelniającymi mogą być także zaimportowane klucze prywatne X.509 / OpenPGP lub karta inteligentna proxy (lokalny `certumsigner proxy` udostępnia podpisywanie HTTPS + X25519); dozwolone formaty zależą od przeznaczenia certyfikatu.
 
 ## Architektura
 

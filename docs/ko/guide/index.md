@@ -1,8 +1,10 @@
 # 개요 및 배포
 
-Certum SimplySign은 "RSA 다이제스트에 서명"하는 기능만 제공합니다. 보통은 SimplySign Desktop이 설치된 Windows에서 signtool을 실행하고 일회용 비밀번호를 직접 입력해야 합니다.
+Certum SimplySign은 다이제스트에 대한 RSA 서명만 제공합니다. 일반적으로 SimplySign Desktop이 설치된 Windows에서 signtool을 실행하고 일회용 비밀번호를 직접 입력해야 합니다.
 
-CertumSigner는 이 과정을 Cloudflare Workers로 옮깁니다. Worker가 이메일 + TOTP로 Certum에 로그인해 카드와 인증서를 가져오고, 서명을 Bearer Key가 포함된 HTTP API로 제공합니다. C++ 클라이언트가 형식별 다이제스트를 계산하고 서명을 조립해 파일에 기록합니다. 2.0부터 관리 화면에서 X.509 / OpenPGP RSA 개인 키를 가져오거나 로컬 `certumsigner proxy`로 스마트 카드를 프록시할 수 있습니다.
+CertumSigner는 Cloudflare Workers에서 SimplySign 서명 흐름을 중계합니다. Worker는 로컬의 SimplySign Desktop을 대신해 Certum 계정으로 로그인하고 클라우드 서명을 중계하며, 클라이언트는 HTTP API로 PE, JAR, APK, PDF, Office, Windows 카탈로그, 커널 모듈, Linux 패키지의 서명을 요청합니다.
+
+2.0부터는 가져온 X.509 / OpenPGP 개인 키와 프록시 스마트 카드(로컬 `certumsigner proxy`가 HTTPS + X25519 서명 제공)도 자격 증명으로 사용할 수 있으며, 인증서 용도별로 허용 형식을 제한합니다.
 
 ## 구조
 

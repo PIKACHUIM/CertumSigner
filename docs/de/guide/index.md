@@ -1,8 +1,10 @@
 # Übersicht und Deployment
 
-Certum SimplySign bietet nur „eine RSA-Digest signieren“. Üblich ist signtool auf einem Windows-Rechner mit SimplySign Desktop und die manuelle Eingabe eines Einmalpassworts.
+Certum SimplySign bietet nur das RSA-Signieren eines Digests. Üblich ist signtool unter Windows mit SimplySign Desktop und die manuelle Eingabe eines Einmalpassworts.
 
-CertumSigner verlagert die Kette auf Cloudflare Workers: Der Worker meldet sich mit E-Mail + TOTP bei Certum an, holt Karte und Zertifikat und stellt das Signieren als HTTP-API mit Bearer-Key bereit. Der C++-Client berechnet die Digests je Format, baut die Signatur auf und schreibt sie in die Datei. Seit 2.0 können in der Verwaltung auch X.509- / OpenPGP-RSA-Private Schlüssel importiert oder eine Proxy-Smartcard über `certumsigner proxy` genutzt werden.
+CertumSigner leitet den SimplySign-Signaturablauf über Cloudflare Workers weiter. Der Worker ersetzt SimplySign Desktop auf dem lokalen Rechner, meldet sich mit dem Certum-Konto an und leitet die Cloud-Signatur weiter; der Client fordert Signaturen per HTTP-API für PE, JAR, APK, PDF, Office, Windows-Kataloge, Kernelmodule und Linux-Pakete an.
+
+Seit 2.0 können Zugangsdaten auch importierte X.509- / OpenPGP-Privatschlüssel oder eine Proxy-Smartcard sein (lokales `certumsigner proxy` bietet HTTPS + X25519-Signatur); die zulässigen Formate hängen vom Verwendungszweck des Zertifikats ab.
 
 ## Architektur
 

@@ -1,8 +1,10 @@
 # 概要とデプロイ
 
-Certum SimplySign が提供するのは「RSA ダイジェストへの署名」だけです。通常は SimplySign Desktop が入った Windows で signtool を使い、ワンタイムパスワードを手入力する必要があります。
+Certum SimplySign はダイジェストへの RSA 署名だけを提供します。通常は SimplySign Desktop が入った Windows で signtool を実行し、ワンタイムパスワードを手入力します。
 
-CertumSigner はこの流れを Cloudflare Workers に移します。Worker がメール + TOTP で Certum にログインしてカードと証明書を取得し、署名を Bearer Key 付き HTTP API として公開します。C++ クライアントが形式ごとにダイジェストを計算し、署名を組み立ててファイルに書き戻します。2.0 からは管理画面で X.509 / OpenPGP RSA 秘密鍵のインポートや、ローカルの `certumsigner proxy` によるスマートカード代理も利用できます。
+CertumSigner は Cloudflare Workers 上で SimplySign の署名フローを中継します。Worker はローカルの SimplySign Desktop の代わりに Certum アカウントでログインしてクラウド署名を中継し、クライアントは HTTP API 経由で PE、JAR、APK、PDF、Office、Windows カタログ、カーネルモジュール、Linux パッケージの署名を要求します。
+
+2.0 からはインポートした X.509 / OpenPGP 秘密鍵やプロキシスマートカード（ローカルの `certumsigner proxy` が HTTPS + X25519 署名を提供）も資格情報として使用でき、証明書の用途ごとに対応フォーマットを制限できます。
 
 ## 構成
 

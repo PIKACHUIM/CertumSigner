@@ -1,8 +1,10 @@
 # 概覽與部署
 
-Certum SimplySign 只提供「對一段摘要做 RSA 簽章」的能力。一般做法是在安裝 SimplySign Desktop 的 Windows 上執行 signtool，並手動輸入一次動態密碼。
+Certum SimplySign 只提供對摘要做 RSA 簽章的能力。一般做法是在安裝 SimplySign Desktop 的 Windows 上執行 signtool，並手動輸入一次動態密碼。
 
-CertumSigner 把整條流程搬到 Cloudflare Workers：Worker 以電子郵件 + TOTP 登入 Certum，取得卡片與憑證，再將簽章包裝成帶 Bearer Key 的 HTTP 介面；用戶端負責計算格式摘要、組裝簽章並寫回檔案。2.0 起，後台也可以匯入 X.509 / OpenPGP RSA 私鑰，或透過本機 `certumsigner proxy` 代理智慧卡。
+CertumSigner 在 Cloudflare Workers 上代理 SimplySign 的簽章流程。Worker 取代本機的 SimplySign Desktop，使用 Certum 帳號登入並代理雲端簽章；用戶端透過 HTTP API 請求簽章，涵蓋 PE、JAR、APK、PDF、Office、Windows 目錄、核心模組與 Linux 套件。
+
+2.0 起憑證來源還支援匯入的 X.509 / OpenPGP 私鑰與代理智慧卡（本機 `certumsigner proxy` 提供 HTTPS + X25519 簽章服務），並可依憑證用途限制可簽格式。
 
 ## 架構
 

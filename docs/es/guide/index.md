@@ -1,8 +1,10 @@
 # Resumen y despliegue
 
-Certum SimplySign solo ofrece "firmar un resumen RSA". Lo habitual es usar signtool en un Windows con SimplySign Desktop e introducir manualmente una contraseña de un solo uso.
+Certum SimplySign solo ofrece la firma RSA de un resumen. Lo habitual es usar signtool en Windows con SimplySign Desktop e introducir manualmente una contraseña de un solo uso.
 
-CertumSigner traslada toda la cadena a Cloudflare Workers: el Worker inicia sesión en Certum con correo + TOTP, obtiene la tarjeta y el certificado y expone la firma como una API HTTP con clave Bearer. El cliente C++ calcula los resúmenes, ensambla la firma y la escribe en el archivo. Desde 2.0 la consola también permite importar claves privadas X.509 / OpenPGP o usar una tarjeta inteligente proxy mediante `certumsigner proxy`.
+CertumSigner redirige el flujo de firma de SimplySign en Cloudflare Workers. El Worker sustituye a SimplySign Desktop en local, inicia sesión con la cuenta de Certum y redirige la firma en la nube; el cliente solicita firmas por API HTTP para PE, JAR, APK, PDF, Office, catálogos de Windows, módulos del kernel y paquetes Linux.
+
+Desde la versión 2.0 las credenciales también pueden ser claves privadas X.509 / OpenPGP importadas o una tarjeta inteligente proxy (`certumsigner proxy` local ofrece firma HTTPS + X25519), con formatos permitidos según el uso del certificado.
 
 ## Arquitectura
 
