@@ -164,6 +164,7 @@ jobs:
 
       - name: Sign with Certum certificate
         shell: pwsh
+        # CERTUM_SIGNER_API_KEY 必须是目标 Worker KV 中仍有效的 Key；若该凭据开启严格模式，Worker 还必须已配置查杀 API Key
         env:
           CERTUM_SIGNER_SERVER: ${{ secrets.CERTUM_SIGNER_SERVER }}
           CERTUM_SIGNER_API_KEY: ${{ secrets.CERTUM_SIGNER_API_KEY }}
