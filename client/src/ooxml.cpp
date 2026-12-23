@@ -41,6 +41,7 @@ const char *kSignatureContentType =
 const char *kRelationshipsContentType = "application/vnd.openxmlformats-package.relationships+xml";
 const char *kSignaturePartName = "_xmlsignatures/sig1.xml";
 const char *kOriginPartName = "_xmlsignatures/origin.sigs";
+const char *kMsOfficeSigNs = "http://schemas.microsoft.com/office/2006/digsig";
 
 // ---------------- 通用字符串/编码辅助 ----------------
 
@@ -1224,45 +1225,75 @@ bool build_signature_parts(const std::vector<Relationship> &root_rels, const std
     }
 
     const std::string time_value = utc_now_iso8601();
+    const std::string wrapper_open =
+        "<Signature xmlns=\"" + std::string(kDsNs) + "\" Id=\"idPackageSignature\">";
     const std::string object_xml =
         "<Object Id=\"idPackageObject\"><Manifest xmlns:opc=\"" + std::string(kOpcSigNs) + "\">" + manifest +
         "</Manifest><SignatureProperties><SignatureProperty Id=\"idSignatureTime\" "
-        "Target=\"#SignatureIdValue\"><SignatureTime xmlns=\"" +
+        "Target=\"#idPackageSignature\"><SignatureTime xmlns=\"" +
         std::string(kOpcSigNs) +
         "\"><Format>YYYY-MM-DDThh:mm:ssTZD</Format><Value>" + time_value +
         "</Value></SignatureTime></SignatureProperty></SignatureProperties></Object>";
+    // Word 要求 SignedInfo 同时引用 #idPackageObject 与 #idOfficeObject（MS-OFFCRYPTO 2.5.2.1），
+    // 缺少 idOfficeObject 会被 Word 报「无法读取签名」。
+    const std::string office_object_xml =
+        "<Object Id=\"idOfficeObject\"><SignatureProperties><SignatureProperty Id=\"idOfficeV1Details\" "
+        "Target=\"#idPackageSignature\"><SignatureInfoV1 xmlns=\"" +
+        std::string(kMsOfficeSigNs) +
+        "\"><SetupID></SetupID><SignatureText></SignatureText><SignatureImage></SignatureImage>"
+        "<SignatureComments>CertumSigner</SignatureComments><WindowsVersion>10.0</WindowsVersion>"
+        "<OfficeVersion>16.0</OfficeVersion><ApplicationVersion>16.0</ApplicationVersion><Monitors>1</Monitors>"
+        "<HorizontalResolution>1024</HorizontalResolution><VerticalResolution>768</VerticalResolution>"
+        "<ColorDepth>32</ColorDepth><SignatureProviderId>{00000000-0000-0000-0000-000000000000}"
+        "</SignatureProviderId><SignatureProviderUrl></SignatureProviderUrl>"
+        "<SignatureProviderDetails>9</SignatureProviderDetails>"
+        "<ManifestHashAlgorithm>http://www.w3.org/2001/04/xmlenc#sha256</ManifestHashAlgorithm>"
+        "<SignatureType>1</SignatureType></SignatureInfoV1></SignatureProperty></SignatureProperties></Object>";
 
-    // 用 DOM + C14N 计算 Object 摘要，保证与校验端一致
-    XmlNode object_doc;
-    if (!parse_xml("<Signature xmlns=\"" + std::string(kDsNs) + "\" Id=\"SignatureIdValue\">" + object_xml +
-                       "</Signature>",
-                   object_doc, err)) {
-        err = "生成 Office 签名对象失败：" + err;
-        return false;
-    }
-    const XmlNode *object_node = find_child(object_doc, "Object", kDsNs);
-    if (!object_node) {
-        err = "生成 Office 签名对象失败";
-        return false;
-    }
-    const std::string canonical_object = canonicalize(*object_node);
-    const std::string object_digest = base64_of_hash(canonical_object, "sha256");
-    if (object_digest.empty()) {
-        err = "计算 Office 签名对象摘要失败";
-        return false;
-    }
+    // 用 DOM + C14N 计算对象摘要，保证与校验端一致
+    auto canonical_object_digest = [&](const std::string &xml, const std::string &object_id,
+                                       std::string &digest, std::string &error) -> bool {
+        XmlNode document;
+        if (!parse_xml(wrapper_open + xml + "</Signature>", document, error)) {
+            error = "生成 Office 签名对象失败：" + error;
+            return false;
+        }
+        const XmlNode *node = nullptr;
+        for (const auto &child : document.children) {
+            if (child.kind != XmlNode::Kind::Element) continue;
+            if (child.local == "Object" && child.ns_uri == kDsNs && get_attr(child, "Id") == object_id) {
+                node = &child;
+                break;
+            }
+        }
+        if (!node) {
+            error = "生成 Office 签名对象失败";
+            return false;
+        }
+        digest = base64_of_hash(canonicalize(*node), "sha256");
+        if (digest.empty()) {
+            error = "计算 Office 签名对象摘要失败";
+            return false;
+        }
+        return true;
+    };
+    std::string object_digest;
+    if (!canonical_object_digest(object_xml, "idPackageObject", object_digest, err)) return false;
+    std::string office_object_digest;
+    if (!canonical_object_digest(office_object_xml, "idOfficeObject", office_object_digest, err)) return false;
 
     const std::string signed_info_xml =
         "<SignedInfo><CanonicalizationMethod Algorithm=\"" + std::string(kC14N) +
         "\" /><SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\" />"
         "<Reference URI=\"#idPackageObject\" Type=\"http://www.w3.org/2000/09/xmldsig#Object\">"
         "<DigestMethod Algorithm=\"" +
-        sha256_uri + "\" /><DigestValue>" + object_digest + "</DigestValue></Reference></SignedInfo>";
+        sha256_uri + "\" /><DigestValue>" + object_digest + "</DigestValue></Reference>"
+        "<Reference URI=\"#idOfficeObject\" Type=\"http://www.w3.org/2000/09/xmldsig#Object\">"
+        "<DigestMethod Algorithm=\"" +
+        sha256_uri + "\" /><DigestValue>" + office_object_digest + "</DigestValue></Reference></SignedInfo>";
 
     XmlNode signed_info_doc;
-    if (!parse_xml("<Signature xmlns=\"" + std::string(kDsNs) + "\" Id=\"SignatureIdValue\">" + signed_info_xml +
-                       "</Signature>",
-                   signed_info_doc, err)) {
+    if (!parse_xml(wrapper_open + signed_info_xml + "</Signature>", signed_info_doc, err)) {
         err = "生成 Office SignedInfo 失败：" + err;
         return false;
     }
@@ -1289,7 +1320,7 @@ bool build_signature_parts(const std::vector<Relationship> &root_rels, const std
     out.signed_info = canonical_signed_info;
     out.digest_hex = to_hex(signed_info_raw);
     out.signed_info_xml = signed_info_xml;
-    out.object_xml = object_xml;
+    out.object_xml = object_xml + office_object_xml;
     out.content_types_xml = new_ct_xml;
     out.root_rels_xml = root_rels_xml;
     out.origin_rels_xml = build_relationships_xml(origin_rels);
@@ -1539,7 +1570,7 @@ bool write_signed(const std::string &path, const Prepared &prepared, const std::
     if (!parse_content_types(ct_xml, old_types, err)) return false;
 
     std::string signature_xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
-    signature_xml += "<Signature xmlns=\"" + std::string(kDsNs) + "\" Id=\"SignatureIdValue\">";
+    signature_xml += "<Signature xmlns=\"" + std::string(kDsNs) + "\" Id=\"idPackageSignature\">";
     signature_xml += prepared.signed_info_xml;
     signature_xml += "<SignatureValue>" + base64_encode(signature) + "</SignatureValue>";
     signature_xml += "<KeyInfo><X509Data>";
@@ -1706,6 +1737,41 @@ bool verify(const std::string &path, std::string &summary, std::string &err) {
     if (computed_object_digest.empty() ||
         computed_object_digest != trim(text_content(*object_digest_value))) {
         err = "Office 签名对象摘要不匹配（清单被篡改）";
+        return false;
+    }
+
+    // Word 还要求 SignedInfo 引用 #idOfficeObject，并校验其对象摘要
+    const XmlNode *office_node = find_child_with_attr(root, "Object", kDsNs, "Id", "idOfficeObject");
+    if (!office_node) {
+        err = "Office 签名缺少 idOfficeObject 对象";
+        return false;
+    }
+    const XmlNode *office_ref = nullptr;
+    for (const XmlNode *ref : find_children(*signed_info, "Reference", kDsNs)) {
+        if (get_attr(*ref, "URI") == "#idOfficeObject") {
+            office_ref = ref;
+            break;
+        }
+    }
+    if (!office_ref) {
+        err = "Office 签名缺少 idOfficeObject 引用";
+        return false;
+    }
+    const XmlNode *office_digest_method = find_child(*office_ref, "DigestMethod", kDsNs);
+    const XmlNode *office_digest_value = find_child(*office_ref, "DigestValue", kDsNs);
+    if (!office_digest_method || !office_digest_value) {
+        err = "Office 签名缺少 idOfficeObject 摘要";
+        return false;
+    }
+    const std::string office_alg = digest_alg_from_uri(get_attr(*office_digest_method, "Algorithm"));
+    if (office_alg.empty()) {
+        err = "不支持的 idOfficeObject 摘要算法";
+        return false;
+    }
+    const std::string computed_office_digest = base64_of_hash(canonicalize(*office_node), office_alg);
+    if (computed_office_digest.empty() ||
+        computed_office_digest != trim(text_content(*office_digest_value))) {
+        err = "Office 签名 idOfficeObject 摘要不匹配（扩展属性被篡改）";
         return false;
     }
 
