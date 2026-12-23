@@ -8,7 +8,7 @@
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | Français | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | Français<br />[Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
 
 [Documentation](https://certum.opkg.cn/fr/) · [Téléchargements](https://github.com/PIKACHUIM/CertumSigner/releases) · [Déploiement rapide](#déploiement-rapide) · [Licence](LICENSE)
 
@@ -16,11 +16,11 @@
 
 ---
 
-CertumSigner déplace la signature cloud de Certum SimplySign vers Cloudflare Workers, puis utilise un client C++ pour l'assemblage local et l'écriture dans les fichiers.
+CertumSigner est un proxy Cloudflare Workers et un client C++ pour Certum SimplySign.
 
-Le Worker se connecte à Certum par e-mail + TOTP, récupère la carte et le certificat, et expose la signature comme API HTTP protégée par une clé Bearer. Le client calcule les empreintes et assemble les signatures pour PE, JAR, APK, PDF, Office, catalogues Windows, modules noyau et paquets Linux. En plus des identifiants Certum, la console accepte l'import de clés privées X.509 / OpenPGP ou une carte à puce proxy via `certumsigner proxy`.
+Le Worker se connecte à Certum par e-mail + TOTP et fournit une API HTTP de signature. Les identifiants prennent en charge le cloud Certum, les clés privées X.509 / OpenPGP importées et une carte à puce proxy. Le client calcule les empreintes, assemble les signatures et écrit les fichiers localement, pour PE, JAR, APK, PDF, Office, catalogues Windows, modules noyau et paquets Linux.
 
-Documentation complète : **https://certum.opkg.cn/fr/** (déploiement, API, client, sécurité, tests).
+Déploiement, API, client, sécurité et tests : [Documentation](https://certum.opkg.cn/fr/).
 
 ## Déploiement rapide
 

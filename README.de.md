@@ -8,7 +8,7 @@
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | Deutsch | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md)<br />Deutsch | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
 
 [Dokumentation](https://certum.opkg.cn/de/) · [Downloads](https://github.com/PIKACHUIM/CertumSigner/releases) · [Schnelles Deployment](#schnelles-deployment) · [Lizenz](LICENSE)
 
@@ -16,11 +16,11 @@
 
 ---
 
-CertumSigner verlagert die Cloud-Signatur von Certum SimplySign auf Cloudflare Workers und nutzt einen C++-Client für lokalen Signaturaufbau und das Zurückschreiben in Dateien.
+CertumSigner ist ein Cloudflare-Workers-Proxy und C++-Client für Certum SimplySign.
 
-Der Worker meldet sich mit E-Mail + TOTP bei Certum an, holt Karte und Zertifikat und stellt das Signieren als HTTP-API mit Bearer-Key bereit. Der Client berechnet Digests und baut Signaturen für PE, JAR, APK, PDF, Office, Windows-Kataloge, Kernelmodule und Linux-Pakete. Neben Certum-Zugangsdaten akzeptiert die Konsole auch importierte X.509- / OpenPGP-Privatschlüssel oder eine Proxy-Smartcard über `certumsigner proxy`.
+Der Worker meldet sich mit E-Mail + TOTP bei Certum an und stellt eine HTTP-Signatur-API bereit. Zugangsdaten unterstützen Certum Cloud, importierte X.509- / OpenPGP-Privatschlüssel und eine Proxy-Smartcard. Der Client berechnet Digests, baut Signaturen auf und schreibt Dateien lokal zurück, für PE, JAR, APK, PDF, Office, Windows-Kataloge, Kernelmodule und Linux-Pakete.
 
-Vollständige Dokumentation: **https://certum.opkg.cn/de/** (Deployment, API, Client, Sicherheit, Tests).
+Deployment, API, Client, Sicherheit und Tests: [Dokumentation](https://certum.opkg.cn/de/).
 
 ## Schnelles Deployment
 

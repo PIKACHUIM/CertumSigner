@@ -8,7 +8,7 @@
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | Español | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md)<br />[Deutsch](README.de.md) | Español | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
 
 [Documentación](https://certum.opkg.cn/es/) · [Descargas](https://github.com/PIKACHUIM/CertumSigner/releases) · [Despliegue rápido](#despliegue-rápido) · [Licencia](LICENSE)
 
@@ -16,11 +16,11 @@
 
 ---
 
-CertumSigner traslada la firma en la nube de Certum SimplySign a Cloudflare Workers y usa un cliente C++ para ensamblar firmas y escribir archivos localmente.
+CertumSigner es un proxy de Cloudflare Workers y un cliente C++ para Certum SimplySign.
 
-El Worker inicia sesión en Certum con correo + TOTP, obtiene la tarjeta y el certificado y expone la firma como API HTTP con clave Bearer. El cliente calcula los resúmenes y ensambla las firmas para PE, JAR, APK, PDF, Office, catálogos de Windows, módulos del kernel y paquetes Linux. Además de credenciales Certum, la consola admite claves privadas X.509 / OpenPGP o una tarjeta inteligente proxy mediante `certumsigner proxy`.
+El Worker inicia sesión en Certum con correo + TOTP y ofrece una API HTTP de firma. Las credenciales admiten Certum Cloud, claves privadas X.509 / OpenPGP importadas y una tarjeta inteligente proxy. El cliente calcula resúmenes, ensambla firmas y escribe archivos localmente para PE, JAR, APK, PDF, Office, catálogos de Windows, módulos del kernel y paquetes Linux.
 
-Documentación completa: **https://certum.opkg.cn/es/** (despliegue, API, cliente, seguridad y pruebas).
+Despliegue, API, cliente, seguridad y pruebas: [Documentación](https://certum.opkg.cn/es/).
 
 ## Despliegue rápido
 

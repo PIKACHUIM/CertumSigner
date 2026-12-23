@@ -8,7 +8,7 @@
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | Italiano | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md)<br />[Deutsch](README.de.md) | [Español](README.es.md) | Italiano | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
 
 [Documentazione](https://certum.opkg.cn/it/) · [Download](https://github.com/PIKACHUIM/CertumSigner/releases) · [Distribuzione rapida](#distribuzione-rapida) · [Licenza](LICENSE)
 
@@ -16,11 +16,11 @@
 
 ---
 
-CertumSigner sposta la firma cloud di Certum SimplySign su Cloudflare Workers e usa un client C++ per assemblaggio locale e scrittura nei file.
+CertumSigner è un proxy Cloudflare Workers e un client C++ per Certum SimplySign.
 
-Il Worker accede a Certum con email + TOTP, recupera scheda e certificato ed espone la firma come API HTTP con chiave Bearer. Il client calcola i digest e assembla le firme per PE, JAR, APK, PDF, Office, cataloghi Windows, moduli kernel e pacchetti Linux. Oltre alle credenziali Certum, la console consente di importare chiavi private X.509 / OpenPGP o usare una smart card proxy tramite `certumsigner proxy`.
+Il Worker accede a Certum con email + TOTP e fornisce un'API HTTP di firma. Le credenziali supportano Certum Cloud, chiavi private X.509 / OpenPGP importate e una smart card proxy. Il client calcola i digest, assembla le firme e scrive i file in locale per PE, JAR, APK, PDF, Office, cataloghi Windows, moduli kernel e pacchetti Linux.
 
-Documentazione completa: **https://certum.opkg.cn/it/** (distribuzione, API, client, sicurezza, test).
+Distribuzione, API, client, sicurezza e test: [Documentazione](https://certum.opkg.cn/it/).
 
 ## Distribuzione rapida
 

@@ -8,7 +8,7 @@
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | 한국어 | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | 한국어 | [Français](README.fr.md)<br />[Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
 
 [문서](https://certum.opkg.cn/ko/) · [클라이언트 다운로드](https://github.com/PIKACHUIM/CertumSigner/releases) · [빠른 배포](#빠른-배포) · [라이선스](LICENSE)
 
@@ -16,11 +16,11 @@
 
 ---
 
-CertumSigner는 Certum SimplySign의 클라우드 서명 기능을 Cloudflare Workers로 옮기고 C++ 클라이언트로 로컬 서명 조립과 파일 기록을 처리합니다.
+CertumSigner는 Certum SimplySign용 Cloudflare Workers 프록시와 C++ 클라이언트입니다.
 
-Worker는 이메일 + TOTP로 Certum에 로그인해 카드와 인증서를 가져오고 서명을 Bearer Key가 포함된 API로 노출합니다. 클라이언트는 다이제스트를 계산하고 서명을 조립하며 PE, JAR, APK, PDF, Office, Windows 카탈로그, 커널 모듈, Linux 패키지를 지원합니다. Certum 클라우드 자격 증명 외에도 X.509 / OpenPGP 개인 키 가져오기와 로컬 `certumsigner proxy`를 통한 스마트 카드 프록시를 지원합니다.
+Worker는 이메일 + TOTP로 Certum에 로그인해 HTTP 서명 API를 제공합니다. 자격 증명은 Certum 클라우드, 가져온 X.509 / OpenPGP 개인 키, 프록시 스마트 카드를 지원합니다. 클라이언트는 로컬에서 다이제스트 계산, 서명 조립, 파일 기록을 처리하며 PE, JAR, APK, PDF, Office, Windows 카탈로그, 커널 모듈, Linux 패키지를 지원합니다.
 
-전체 문서는 **https://certum.opkg.cn/ko/**에 있습니다(배포, API, 클라이언트, 보안, 검증 기록).
+배포, API, 클라이언트, 보안 설계, 검증 기록은 [문서](https://certum.opkg.cn/ko/)를 참고하세요.
 
 ## 빠른 배포
 

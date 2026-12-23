@@ -8,7 +8,7 @@
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | 日本語 | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | 日本語 | [한국어](README.ko.md) | [Français](README.fr.md)<br />[Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
 
 [ドキュメント](https://certum.opkg.cn/ja/) · [クライアントのダウンロード](https://github.com/PIKACHUIM/CertumSigner/releases) · [クイックデプロイ](#クイックデプロイ) · [ライセンス](LICENSE)
 
@@ -16,11 +16,11 @@
 
 ---
 
-CertumSigner は Certum SimplySign のクラウド署名機能を Cloudflare Workers に移し、C++ クライアントでローカルでの署名組み立てと書き戻しを行います。
+CertumSigner は Certum SimplySign の Cloudflare Workers プロキシと C++ クライアントです。
 
-Worker はメール + TOTP で Certum にログインしてカードと証明書を取得し、署名を Bearer Key 付きの API として提供します。クライアントはダイジェスト計算と署名組み立てを行い、PE、JAR、APK、PDF、Office、Windows カタログ、カーネルモジュール、Linux パッケージに対応します。Certum のクラウド資格情報のほか、X.509 / OpenPGP 秘密鍵のインポートや、ローカルの `certumsigner proxy` によるスマートカード代理も利用できます。
+Worker はメール + TOTP で Certum にログインし、HTTP 署名 API を提供します。資格情報は Certum クラウド、インポートした X.509 / OpenPGP 秘密鍵、プロキシスマートカードに対応します。クライアントはローカルでダイジェスト計算、署名組み立て、書き戻しを行い、PE、JAR、APK、PDF、Office、Windows カタログ、カーネルモジュール、Linux パッケージに対応します。
 
-完全なドキュメントは **https://certum.opkg.cn/ja/** にあります（デプロイ、API、クライアント、セキュリティ、検証記録）。
+デプロイ、API、クライアント、セキュリティ設計、検証記録は [ドキュメント](https://certum.opkg.cn/ja/) を参照してください。
 
 ## クイックデプロイ
 

@@ -8,7 +8,7 @@
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | Polski
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md)<br />[Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | Polski
 
 [Dokumentacja](https://certum.opkg.cn/pl/) · [Pobieranie](https://github.com/PIKACHUIM/CertumSigner/releases) · [Szybkie wdrożenie](#szybkie-wdrożenie) · [Licencja](LICENSE)
 
@@ -16,11 +16,11 @@
 
 ---
 
-CertumSigner przenosi chmurowe podpisywanie Certum SimplySign na Cloudflare Workers i używa klienta C++ do lokalnego składania podpisu oraz zapisu plików.
+CertumSigner to proxy Cloudflare Workers i klient C++ dla Certum SimplySign.
 
-Worker loguje się do Certum przez email + TOTP, pobiera kartę i certyfikat, a podpisywanie udostępnia jako API HTTP z kluczem Bearer. Klient liczy skróty i składa podpisy dla PE, JAR, APK, PDF, Office, katalogów Windows, modułów jądra i pakietów Linux. Oprócz danych Certum panel obsługuje import kluczy prywatnych X.509 / OpenPGP oraz kartę inteligentną proxy przez `certumsigner proxy`.
+Worker loguje się do Certum przez email + TOTP i udostępnia HTTP API podpisywania. Dane uwierzytelniające obejmują chmurę Certum, zaimportowane klucze prywatne X.509 / OpenPGP i kartę inteligentną proxy. Klient lokalnie liczy skróty, składa podpisy i zapisuje pliki dla PE, JAR, APK, PDF, Office, katalogów Windows, modułów jądra i pakietów Linux.
 
-Pełna dokumentacja: **https://certum.opkg.cn/pl/** (wdrożenie, API, klient, bezpieczeństwo, testy).
+Wdrożenie, API, klient, bezpieczeństwo i testy: [Dokumentacja](https://certum.opkg.cn/pl/).
 
 ## Szybkie wdrożenie
 

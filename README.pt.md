@@ -8,7 +8,7 @@
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | Português | [Русский](README.ru.md) | [Polski](README.pl.md)
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md)<br />[Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | Português | [Русский](README.ru.md) | [Polski](README.pl.md)
 
 [Documentação](https://certum.opkg.cn/pt/) · [Downloads](https://github.com/PIKACHUIM/CertumSigner/releases) · [Implantação rápida](#implantação-rápida) · [Licença](LICENSE)
 
@@ -16,11 +16,11 @@
 
 ---
 
-O CertumSigner move a assinatura na nuvem do Certum SimplySign para o Cloudflare Workers e usa um cliente C++ para montar assinaturas e gravar arquivos localmente.
+CertumSigner é um proxy Cloudflare Workers e cliente C++ para Certum SimplySign.
 
-O Worker faz login no Certum com e-mail + TOTP, obtém o cartão e o certificado e expõe a assinatura como API HTTP com chave Bearer. O cliente calcula os digests e monta assinaturas para PE, JAR, APK, PDF, Office, catálogos do Windows, módulos do kernel e pacotes Linux. Além das credenciais Certum, o painel aceita chaves privadas X.509 / OpenPGP importadas ou um cartão inteligente proxy via `certumsigner proxy`.
+O Worker faz login no Certum com e-mail + TOTP e oferece uma API HTTP de assinatura. As credenciais suportam Certum Cloud, chaves privadas X.509 / OpenPGP importadas e cartão inteligente proxy. O cliente calcula digests, monta assinaturas e grava arquivos localmente para PE, JAR, APK, PDF, Office, catálogos do Windows, módulos do kernel e pacotes Linux.
 
-Documentação completa: **https://certum.opkg.cn/pt/** (implantação, API, cliente, segurança e testes).
+Implantação, API, cliente, segurança e testes: [Documentação](https://certum.opkg.cn/pt/).
 
 ## Implantação rápida
 

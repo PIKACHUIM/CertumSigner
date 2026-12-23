@@ -2,14 +2,14 @@
   <img src="docs/assets/logo.svg" width="112" height="112" alt="logo" />
 
   <p><em>Certum SimplySign 云签名代理与本地客户端</em></p>
-  <p>跑在 Cloudflare Workers 上，本机不用装 SimplySign Desktop 就能直接签名。</p>
+  <p>部署于 Cloudflare Workers 无需 SimplySign Desktop 即可签名</p>
 
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg" alt="License" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/actions/workflows/beta.yml"><img src="https://img.shields.io/github/actions/workflow/status/PIKACHUIM/CertumSigner/beta.yml?branch=main&label=client%20build" alt="Client build" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-简体中文 | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
+简体中文 | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md)<br />[Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
 
 [文档站](https://certum.opkg.cn/) · [客户端下载](https://github.com/PIKACHUIM/CertumSigner/releases) · [快速部署](#快速部署) · [许可证](LICENSE)
 
@@ -17,11 +17,11 @@
 
 ---
 
-CertumSigner 把 Certum SimplySign 的云签名能力搬到 Cloudflare Workers，再用一个 C++ 客户端完成本地组包和写回。
+CertumSigner 是 Certum SimplySign 的 Cloudflare Workers 代理和 C++ 客户端。
 
-云端用邮箱 + TOTP 登录 Certum，拿到卡片和证书，把签名包装成带 Bearer Key 的接口；客户端自己算摘要、拼签名，支持 PE、JAR、APK、PDF、Office、Windows 目录、内核模块和 Linux 包。除了 Certum 云端凭据，后台也支持导入 X.509 / OpenPGP 私钥，或者通过本机 `certumsigner proxy` 代理实体智能卡。
+Worker 用邮箱 + TOTP 登录 Certum，提供 HTTP 签名接口；凭据支持 Certum 云端、导入的 X.509 / OpenPGP 私钥和代理智能卡。客户端在本地计算摘要、组装签名并写回，支持 PE、JAR、APK、PDF、Office、Windows 目录、内核模块和 Linux 包。
 
-完整文档在 **https://certum.opkg.cn/**，包括部署、接口、客户端、安全设计和实测记录。
+部署、接口、客户端、安全设计和实测记录见 [文档站](https://certum.opkg.cn/)。
 
 ## 快速部署
 

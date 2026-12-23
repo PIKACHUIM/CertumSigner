@@ -8,7 +8,7 @@
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-[简体中文](README.md) | 繁體中文 | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
+[简体中文](README.md) | 繁體中文 | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md)<br />[Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | [Русский](README.ru.md) | [Polski](README.pl.md)
 
 [文件站](https://certum.opkg.cn/zh-TW/) · [下載用戶端](https://github.com/PIKACHUIM/CertumSigner/releases) · [快速部署](#快速部署) · [授權](LICENSE)
 
@@ -16,11 +16,11 @@
 
 ---
 
-CertumSigner 將 Certum SimplySign 的雲端簽章能力搬到 Cloudflare Workers，再用 C++ 用戶端完成本機組裝與寫回。
+CertumSigner 是 Certum SimplySign 的 Cloudflare Workers 代理與 C++ 用戶端。
 
-雲端透過電子郵件 + TOTP 登入 Certum，取得卡片與憑證，並把簽章包裝成帶 Bearer Key 的介面；用戶端自行計算摘要、組裝簽章，支援 PE、JAR、APK、PDF、Office、Windows 目錄、核心模組與 Linux 套件。除了 Certum 雲端憑證，後台也支援匯入 X.509 / OpenPGP 私鑰，或透過本機 `certumsigner proxy` 代理實體智慧卡。
+Worker 以電子郵件 + TOTP 登入 Certum，提供 HTTP 簽章介面；憑證支援 Certum 雲端、匯入的 X.509 / OpenPGP 私鑰與代理智慧卡。用戶端在本機計算摘要、組裝簽章並寫回，支援 PE、JAR、APK、PDF、Office、Windows 目錄、核心模組與 Linux 套件。
 
-完整文件在 **https://certum.opkg.cn/zh-TW/**，包含部署、介面、用戶端、安全設計與實測紀錄。
+部署、介面、用戶端、安全設計與實測紀錄見 [文件站](https://certum.opkg.cn/zh-TW/)。
 
 ## 快速部署
 

@@ -8,7 +8,7 @@
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/stargazers"><img src="https://img.shields.io/github/stars/PIKACHUIM/CertumSigner?color=%23ED8936&logo=github" alt="Stars" /></a>
 
-[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | Русский | [Polski](README.pl.md)
+[简体中文](README.md) | [繁體中文](README.zh-TW.md) | [English](README.en.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md)<br />[Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt.md) | Русский | [Polski](README.pl.md)
 
 [Документация](https://certum.opkg.cn/ru/) · [Загрузки](https://github.com/PIKACHUIM/CertumSigner/releases) · [Быстрое развертывание](#быстрое-развертывание) · [Лицензия](LICENSE)
 
@@ -16,11 +16,11 @@
 
 ---
 
-CertumSigner переносит облачную подпись Certum SimplySign в Cloudflare Workers и использует C++-клиент для локальной сборки подписи и записи файлов.
+CertumSigner — прокси Cloudflare Workers и C++-клиент для Certum SimplySign.
 
-Worker входит в Certum по email + TOTP, получает карту и сертификат и предоставляет подпись как HTTP-API с Bearer-ключом. Клиент вычисляет дайджесты и собирает подписи для PE, JAR, APK, PDF, Office, каталогов Windows, модулей ядра и пакетов Linux. Помимо учётных данных Certum, консоль поддерживает импорт закрытых ключей X.509 / OpenPGP и прокси-смарт-карту через `certumsigner proxy`.
+Worker входит в Certum по email + TOTP и предоставляет HTTP-API подписи. Учётные данные поддерживают облако Certum, импортированные закрытые ключи X.509 / OpenPGP и прокси-смарт-карту. Клиент локально вычисляет дайджесты, собирает подписи и записывает файлы для PE, JAR, APK, PDF, Office, каталогов Windows, модулей ядра и пакетов Linux.
 
-Полная документация: **https://certum.opkg.cn/ru/** (развертывание, API, клиент, безопасность, проверки).
+Развертывание, API, клиент, безопасность и проверки: [Документация](https://certum.opkg.cn/ru/).
 
 ## Быстрое развертывание
 
