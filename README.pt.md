@@ -28,7 +28,9 @@ As credenciais podem ser uma conta Certum, chaves privadas X.509 / OpenPGP impor
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-Faça fork do repositório e preencha seu id de KV e domínio em `worker/wrangler.jsonc`. Após o deploy, abra `/admin` para criar a conta de administrador. Atualização:
+Faça fork do repositório e preencha seu id de KV e domínio em `worker/wrangler.jsonc`.
+
+Após o deploy, abra `/admin` para criar a conta de administrador. Atualização:
 
 ```bash
 cd worker
@@ -40,7 +42,7 @@ Implantação manual, múltiplas instâncias e configuração: veja [Implantaç�
 
 ## Recursos
 
-- API de assinatura na nuvem: credenciais Certum, chaves privadas X.509 / OpenPGP importadas e cartão inteligente proxy; algoritmos SHA-1 / 256 / 384 / 512
+- API de assinatura na nuvem: credenciais Certum, chaves privadas X.509 / OpenPGP importadas e cartão inteligente proxy suportam SHA-1 / 256 / 384 / 512
 - Modo de assinatura estrito opcional: envia o arquivo completo e o Worker recalcula e verifica o digest antes de assinar; os arquivos não são gravados em armazenamento persistente.
 - Verificação antivírus por certificado: desativada / manual / automática, com VirusTotal e MetaDefender Cloud.
 - Suporta PE / EFI / SYS, JAR, APK v2+v3, PDF, Office, `.cat`, `.ko`, `.p7s`, RPM / DEB / AppImage

@@ -28,7 +28,9 @@ PE, JAR, APK, PDF, Office, cat, 커널 모듈, Linux 패키지 서명을 지원�
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-저장소를 Fork한 뒤 `worker/wrangler.jsonc`의 KV id와 도메인을 자신의 값으로 변경합니다. 배포 후 `/admin`을 열어 관리자 계정을 만듭니다. 업데이트:
+저장소를 Fork한 뒤 `worker/wrangler.jsonc`의 KV id와 도메인을 자신의 값으로 변경합니다.
+
+배포 후 `/admin`을 열어 관리자 계정을 만듭니다. 업데이트:
 
 ```bash
 cd worker
@@ -40,7 +42,7 @@ npx wrangler deploy
 
 ## 주요 기능
 
-- 클라우드 서명 API: Certum 클라우드 자격 증명, 가져온 X.509 / OpenPGP 개인 키, 프록시 스마트 카드. 알고리즘 SHA-1 / 256 / 384 / 512
+- 클라우드 서명 API: Certum 클라우드 자격 증명, 가져온 X.509 / OpenPGP 개인 키, 프록시 스마트 카드가 SHA-1 / 256 / 384 / 512를 지원합니다
 - 선택적 엄격 서명 모드: 전체 파일을 업로드하면 Worker가 다이제스트를 다시 계산하고 대조한 뒤 서명합니다. 파일은 영구 저장소에 기록되지 않습니다.
 - 바이러스 검사는 인증서별로 끄기 / 수동 / 자동 설정이 가능하며 VirusTotal과 MetaDefender Cloud를 지원합니다.
 - PE / EFI / SYS, JAR, APK v2+v3, PDF, Office, `.cat`, `.ko`, `.p7s`, RPM / DEB / AppImage 지원

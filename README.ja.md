@@ -28,7 +28,9 @@ PE、JAR、APK、PDF、Office、cat、カーネルモジュール、Linux パッ
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-リポジトリを Fork し、`worker/wrangler.jsonc` の KV id とドメインを自分の値に変更してください。デプロイ後、`/admin` を開いて管理者アカウントを作成します。更新時:
+リポジトリを Fork し、`worker/wrangler.jsonc` の KV id とドメインを自分の値に変更してください。
+
+デプロイ後、`/admin` を開いて管理者アカウントを作成します。更新時:
 
 ```bash
 cd worker
@@ -40,7 +42,7 @@ npx wrangler deploy
 
 ## 主な機能
 
-- クラウド署名 API：Certum クラウド資格情報、インポートした X.509 / OpenPGP 秘密鍵、プロキシスマートカード。アルゴリズムは SHA-1 / 256 / 384 / 512
+- クラウド署名 API：Certum クラウド資格情報、インポートした X.509 / OpenPGP 秘密鍵、プロキシスマートカードは SHA-1 / 256 / 384 / 512 に対応
 - 厳格署名モード（任意）：完全なファイルをアップロードし、Worker がダイジェストを再計算・照合してから署名します。ファイルは永続ストレージに書き込まれません。
 - ウイルススキャンは証明書ごとにオフ / 手動 / 自動を設定でき、VirusTotal と MetaDefender Cloud に対応します。
 - PE / EFI / SYS、JAR、APK v2+v3、PDF、Office、`.cat`、`.ko`、`.p7s`、RPM / DEB / AppImage に対応

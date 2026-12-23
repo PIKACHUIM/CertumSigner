@@ -28,7 +28,9 @@ Worker 取代本機的 SimplySign Desktop，使用 Certum 帳號登入並代理�
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-部署前先 Fork 儲存庫，將 `worker/wrangler.jsonc` 中的 KV id 與網域改為自己的。部署完成後開啟 `/admin` 建立管理員帳號。更新部署：
+部署前先 Fork 儲存庫，將 `worker/wrangler.jsonc` 中的 KV id 與網域改為自己的。
+
+部署完成後開啟 `/admin` 建立管理員帳號。更新部署：
 
 ```bash
 cd worker
@@ -40,7 +42,7 @@ npx wrangler deploy
 
 ## 主要功能
 
-- 雲端簽章介面：Certum 雲端憑證、匯入的 X.509 / OpenPGP 私鑰與代理智慧卡，摘要演算法 SHA-1 / 256 / 384 / 512
+- 雲端簽章介面：Certum 雲端憑證、匯入的 X.509 / OpenPGP 私鑰和代理智慧卡支援 SHA-1 / 256 / 384 / 512
 - 可選嚴格簽章模式：上傳完整檔案，由 Worker 重新計算並核對摘要後簽章，檔案不寫入持久儲存。
 - 病毒掃描依憑證設定不掃描 / 手動上傳 / 自動上傳，支援 VirusTotal 與 MetaDefender Cloud。
 - 支援 PE / EFI / SYS、JAR、APK v2+v3、PDF、Office、`.cat`、`.ko`、`.p7s`、RPM / DEB / AppImage

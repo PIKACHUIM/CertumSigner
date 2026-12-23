@@ -28,7 +28,9 @@ Als Zugangsdaten dienen ein Certum-Konto, importierte X.509- / OpenPGP-Privatsch
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-Repository forken und in `worker/wrangler.jsonc` die eigene KV-ID und Domain eintragen. Nach dem Deployment `/admin` öffnen und das Admin-Konto anlegen. Update:
+Repository forken und in `worker/wrangler.jsonc` die eigene KV-ID und Domain eintragen.
+
+Nach dem Deployment `/admin` öffnen und das Admin-Konto anlegen. Update:
 
 ```bash
 cd worker
@@ -40,7 +42,7 @@ Manuelles Deployment, mehrere Instanzen und Konfiguration: siehe [Deployment](ht
 
 ## Funktionen
 
-- Cloud-Signatur-API: Certum-Cloud-Zugangsdaten, importierte X.509- / OpenPGP-Privatschlüssel und Proxy-Smartcard; Algorithmen SHA-1 / 256 / 384 / 512
+- Cloud-Signatur-API: Certum-Cloud-Zugangsdaten, importierte X.509- / OpenPGP-Privatschlüssel und Proxy-Smartcards unterstützen SHA-1 / 256 / 384 / 512
 - Optionaler strenger Signiermodus: Upload der kompletten Datei, der Worker berechnet und prüft den Digest vor der Signatur; Dateien werden nicht dauerhaft gespeichert.
 - Virenscan pro Zertifikat: aus / manuell / automatisch, mit VirusTotal und MetaDefender Cloud.
 - Unterstützt PE / EFI / SYS, JAR, APK v2+v3, PDF, Office, `.cat`, `.ko`, `.p7s`, RPM / DEB / AppImage

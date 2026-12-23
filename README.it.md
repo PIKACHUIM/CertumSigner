@@ -28,7 +28,9 @@ Le credenziali possono essere un account Certum, chiavi private X.509 / OpenPGP 
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-Fai fork del repository e imposta il tuo id KV e dominio in `worker/wrangler.jsonc`. Dopo la distribuzione apri `/admin` per creare l'account amministratore. Aggiornamento:
+Fai fork del repository e imposta il tuo id KV e dominio in `worker/wrangler.jsonc`.
+
+Dopo la distribuzione apri `/admin` per creare l'account amministratore. Aggiornamento:
 
 ```bash
 cd worker
@@ -40,7 +42,7 @@ Distribuzione manuale, istanze multiple e configurazione: vedi [Distribuzione](h
 
 ## Funzionalità
 
-- API di firma cloud: credenziali Certum, chiavi private X.509 / OpenPGP importate e smart card proxy; algoritmi SHA-1 / 256 / 384 / 512
+- API di firma cloud: credenziali Certum, chiavi private X.509 / OpenPGP importate e smart card proxy supportano SHA-1 / 256 / 384 / 512
 - Modalità firma rigorosa opzionale: si carica il file completo e il Worker ricalcola e verifica il digest prima di firmare; i file non vengono scritti in archivi persistenti.
 - Scansione antivirus per certificato: disattivata / manuale / automatica, con VirusTotal e MetaDefender Cloud.
 - Supporta PE / EFI / SYS, JAR, APK v2+v3, PDF, Office, `.cat`, `.ko`, `.p7s`, RPM / DEB / AppImage

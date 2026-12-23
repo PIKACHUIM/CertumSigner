@@ -28,7 +28,9 @@ Worker заменяет SimplySign Desktop на локальной машине,
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-Сделайте fork репозитория и укажите свой KV id и домен в `worker/wrangler.jsonc`. После развертывания откройте `/admin` и создайте учётную запись администратора. Обновление:
+Сделайте fork репозитория и укажите свой KV id и домен в `worker/wrangler.jsonc`.
+
+После развертывания откройте `/admin` и создайте учётную запись администратора. Обновление:
 
 ```bash
 cd worker
@@ -40,7 +42,7 @@ npx wrangler deploy
 
 ## Возможности
 
-- Облачный API подписи: облачные учётные данные Certum, импортированные закрытые ключи X.509 / OpenPGP и прокси-смарт-карта; алгоритмы SHA-1 / 256 / 384 / 512
+- Облачный API подписи: облачные учётные данные Certum, импортированные закрытые ключи X.509 / OpenPGP и прокси-смарт-карта поддерживают SHA-1 / 256 / 384 / 512
 - Опциональный строгий режим подписи: загружается весь файл, Worker пересчитывает и проверяет дайджест перед подписью; файлы не сохраняются в постоянном хранилище.
 - Антивирусная проверка для каждого сертификата: выкл / вручную / автоматически, с VirusTotal и MetaDefender Cloud.
 - Поддерживаются PE / EFI / SYS, JAR, APK v2+v3, PDF, Office, `.cat`, `.ko`, `.p7s`, RPM / DEB / AppImage

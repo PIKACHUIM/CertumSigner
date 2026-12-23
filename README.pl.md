@@ -28,7 +28,9 @@ Dane uwierzytelniające to konto Certum, zaimportowane klucze prywatne X.509 / O
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-Zrób fork repozytorium i ustaw własny id KV oraz domenę w `worker/wrangler.jsonc`. Po wdrożeniu otwórz `/admin` i utwórz konto administratora. Aktualizacja:
+Zrób fork repozytorium i ustaw własny id KV oraz domenę w `worker/wrangler.jsonc`.
+
+Po wdrożeniu otwórz `/admin` i utwórz konto administratora. Aktualizacja:
 
 ```bash
 cd worker
@@ -40,7 +42,7 @@ Ręczne wdrożenie, wiele instancji i konfiguracja: zobacz [Wdrożenie](https://
 
 ## Funkcje
 
-- API podpisywania w chmurze: dane Certum, zaimportowane klucze prywatne X.509 / OpenPGP i karta inteligentna proxy; algorytmy SHA-1 / 256 / 384 / 512
+- API podpisywania w chmurze: dane Certum, zaimportowane klucze prywatne X.509 / OpenPGP i karta inteligentna proxy obsługują SHA-1 / 256 / 384 / 512
 - Opcjonalny tryb ścisłego podpisywania: przesyłany jest cały plik, Worker przelicza i weryfikuje skrót przed podpisaniem; pliki nie są zapisywane w trwałym magazynie.
 - Skanowanie antywirusowe dla certyfikatu: wyłączone / ręczne / automatyczne, z VirusTotal i MetaDefender Cloud.
 - Obsługa PE / EFI / SYS, JAR, APK v2+v3, PDF, Office, `.cat`, `.ko`, `.p7s`, RPM / DEB / AppImage
