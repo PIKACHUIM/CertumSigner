@@ -21,7 +21,8 @@ namespace scan {
 
 namespace {
 
-constexpr int kPollAttempts = 30;
+// VirusTotal 扫描 6 MB 级安装包常需 2-4 分钟，给足轮询时间（结果会缓存在服务端，重试时秒回）
+constexpr int kPollAttempts = 90;
 constexpr int kPollIntervalSeconds = 5;
 
 std::string verdict_text(const ScanVerdict &verdict) {
