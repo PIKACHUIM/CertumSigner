@@ -1,3 +1,4 @@
+// Office 签名部件遵循 MS-OFFCRYPTO：SignedInfo 同时引用 idPackageObject 与 idOfficeObject。
 #include "ooxml.h"
 
 #include "digest.h"
