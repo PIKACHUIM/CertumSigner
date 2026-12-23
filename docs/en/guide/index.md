@@ -1,0 +1,49 @@
+# Overview and deployment
+
+Certum SimplySign only offers "sign this RSA digest". The usual setup requires signtool on a Windows machine with SimplySign Desktop and a manually entered one-time password.
+
+CertumSigner moves the chain to Cloudflare Workers: the Worker signs in to Certum with email + TOTP, fetches the card and certificate, and wraps signing in an HTTP API with a Bearer key. The C++ client builds and writes the signature for each format.
+
+Since 2.0 the admin console can also import X.509 / OpenPGP RSA private keys or use a proxy smart card via the local `certumsigner proxy`.
+
+## Architecture
+
+```
+Cloudflare Worker (Hono + KV) ──► Certum cloud signing
+    │  email + TOTP login, card/certificate lookup, POST digest → RSA signature
+    ▼
+C++ client (Windows Win32 / Linux GTK3 + CLI)
+    format digest → request signature → assemble → write file
+```
+
+## Quick deploy
+
+[![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
+
+Fork the repository before clicking deploy. Edit `worker/wrangler.jsonc`: replace the KV namespace id and custom domain route. Visit `/admin` after deployment to create the admin account. Updates:
+
+```bash
+cd worker
+npm install
+npx wrangler deploy
+```
+
+Local development and multiple instances are documented in the Chinese guide ([/guide/deploy](/guide/deploy)).
+
+## Features
+
+- Four credential types: Certum cloud (email + TOTP seed + certificate SHA-1), X.509 private key, OpenPGP RSA private key and proxy smart card.
+- Formats: PE / EFI / SYS, JAR, APK v2+v3, PDF, Office OOXML, `.cat`, `.ko`, detached `.p7s`, RPM / DEB / AppImage.
+- Algorithms: SHA-1 / SHA-256 / SHA-384 / SHA-512, up to 16 digests per call.
+- Optional malware scanning per certificate, plus strict signing mode via `POST /v1/sign/file`.
+- Admin console, user portal, quotas, captcha, registration and password reset (Resend).
+
+## Security and limits
+
+- API keys are stored as SHA-256 hashes only; the new client generates the plaintext locally.
+- OTP seeds live in KV credential records and are never sent to clients.
+- Passwords use PBKDF2-HMAC-SHA256 with 10,000 iterations; sessions are revocable in KV.
+- Certum EV cards reject SHA-1 digests (`digest_algorithm_unsupported`).
+- Stats use read-modify-write on KV and may lose counts under high concurrency.
+- JAR / APK / Office / PDF / `.cat` / `.ko` / RPM / DEB / AppImage currently use SHA-256 only; APK and Office signatures carry no RFC3161 timestamp.
+- VirusTotal public API adds samples to its public corpus and is not licensed for commercial use.

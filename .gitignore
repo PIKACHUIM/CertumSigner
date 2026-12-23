@@ -13,5 +13,10 @@ out/
 .vs/
 .idea/
 
+# 文档站
+docs/node_modules/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
+
 # Windows 设备名残留（重定向 2>nul 时误建，系统 API 删不掉），不要提交
 client/NUL
