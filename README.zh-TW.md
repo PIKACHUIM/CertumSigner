@@ -2,7 +2,7 @@
   <img src="docs/assets/logo.svg" width="112" height="112" alt="logo" />
 
   <p><em>Certum SimplySign 雲簽章代理與本機用戶端</em></p>
-  <p>跑在 Cloudflare Workers 上，本機不用裝 SimplySign Desktop 就能直接簽章。</p>
+  <p>Cloudflare Workers 代理，本機簽章不需要安裝 SimplySign Desktop。</p>
 
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg" alt="License" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
@@ -18,15 +18,17 @@
 
 CertumSigner 是 Certum SimplySign 的 Cloudflare Workers 代理與 C++ 用戶端。
 
-Worker 以電子郵件 + TOTP 登入 Certum，提供 HTTP 簽章介面；憑證支援 Certum 雲端、匯入的 X.509 / OpenPGP 私鑰與代理智慧卡。用戶端在本機計算摘要、組裝簽章並寫回，支援 PE、JAR、APK、PDF、Office、Windows 目錄、核心模組與 Linux 套件。
+Worker 取代本機的 SimplySign Desktop，使用 Certum 帳號登入並代理雲端簽章
 
-部署、介面、用戶端、安全設計與實測紀錄見 [文件站](https://certum.opkg.cn/zh-TW/)。
+支援 PE、JAR、APK、PDF、Office、cat、核心模組與 Linux 套件產生簽章。
+
+憑證來源包括 Certum 帳號、匯入的 X.509 / OpenPGP 私鑰與代理智慧卡。
 
 ## 快速部署
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-請先 Fork 儲存庫再點擊部署按鈕，將 `worker/wrangler.jsonc` 裡的 KV id 與網域換成自己的；部署完成後開啟 `/admin` 設定管理員帳號。日常更新：
+部署前先 Fork 儲存庫，將 `worker/wrangler.jsonc` 中的 KV id 與網域改為自己的。部署完成後開啟 `/admin` 建立管理員帳號。更新部署：
 
 ```bash
 cd worker
@@ -38,16 +40,16 @@ npx wrangler deploy
 
 ## 主要功能
 
-- **雲端簽章介面**：Certum 雲端憑證、匯入的 X.509 / OpenPGP 私鑰、代理智慧卡；支援 SHA-1 / SHA-256 / SHA-384 / SHA-512，單次最多 16 筆摘要。
-- **嚴格簽章模式**：可強制上傳完整檔案，由 Worker 重新計算並核對摘要後再簽章；檔案只在請求記憶體中處理。
-- **病毒掃描**：依憑證設定不掃描 / 手動上傳 / 自動上傳，支援 VirusTotal 與 MetaDefender Cloud。
-- **多格式用戶端**：一條命令完成 PE / EFI / SYS、JAR、APK v2+v3、PDF、Office OOXML、`.cat`、`.ko`、分離式 `.p7s`、RPM / DEB / AppImage；Windows 與 Linux 都有圖形介面與命令列。
-- **後台與入口**：管理員後台管理使用者、憑證、Key 與簽章紀錄；使用者入口可自建 Key、查看用量；支援配額、驗證碼、註冊與找回密碼。
-- **中英雙語 + 明暗主題**，頁面由伺服器渲染，無需前端建置。
+- 雲端簽章介面：Certum 雲端憑證、匯入的 X.509 / OpenPGP 私鑰與代理智慧卡，摘要演算法 SHA-1 / 256 / 384 / 512
+- 可選嚴格簽章模式：上傳完整檔案，由 Worker 重新計算並核對摘要後簽章，檔案不寫入持久儲存。
+- 病毒掃描依憑證設定不掃描 / 手動上傳 / 自動上傳，支援 VirusTotal 與 MetaDefender Cloud。
+- 支援 PE / EFI / SYS、JAR、APK v2+v3、PDF、Office、`.cat`、`.ko`、`.p7s`、RPM / DEB / AppImage
+- 管理後台管理使用者、憑證、Key 與簽章紀錄；支援配額、驗證碼、註冊與找回密碼。
+- 介面支援中 / 英與明暗主題，伺服器端渲染，無前端建置。
 
 ## 用戶端
 
-直接下載：Windows / Linux × x64 / arm64 × GUI / CLI 共 8 個產物，由 GitHub Actions 建置，入口在 [Releases](https://github.com/PIKACHUIM/CertumSigner/releases)。
+預編譯產物：[Releases](https://github.com/PIKACHUIM/CertumSigner/releases)。
 
 ```bash
 certumsigner config --server https://sign.example.com --api-key csk_xxx

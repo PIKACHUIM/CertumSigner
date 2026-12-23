@@ -2,7 +2,7 @@
   <img src="docs/assets/logo.svg" width="112" height="112" alt="logo" />
 
   <p><em>Certum SimplySign 云签名代理与本地客户端</em></p>
-  <p>部署于 Cloudflare Workers 无需 SimplySign Desktop 即可签名</p>
+  <p>Cloudflare Workers 代理，本机签名不需要 SimplySign Desktop。</p>
 
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg" alt="License" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
@@ -19,7 +19,11 @@
 
 CertumSigner 是 Certum SimplySign 的 Cloudflare Workers 代理和 C++ 客户端。
 
-Worker 用邮箱 + TOTP 登录 Certum，提供 HTTP 签名接口；凭据支持 Certum 云端、导入的 X.509 / OpenPGP 私钥和代理智能卡。客户端在本地计算摘要、组装签名并写回，支持 PE、JAR、APK、PDF、Office、Windows 目录、内核模块和 Linux 包。
+Worker 代替本机的 SimplySign Desktop，使用 Certum 账号登录并代理云端签名。
+
+支持 PE、JAR、APK、PDF、Office、cat、内核模块和 Linux 包生成签名。
+
+证书来源包括 Certum 账号、导入的 X.509 / OpenPGP 私钥和代理智能卡。
 
 部署、接口、客户端、安全设计和实测记录见 [文档站](https://certum.opkg.cn/)。
 
@@ -27,7 +31,7 @@ Worker 用邮箱 + TOTP 登录 Certum，提供 HTTP 签名接口；凭据支持 
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-先 Fork 仓库再点部署按钮，把 `worker/wrangler.jsonc` 里的 KV id 和域名换成自己的；部署完成后打开 `/admin` 设置管理员账号。日常更新：
+部署前先 Fork 仓库，将 `worker/wrangler.jsonc` 中的 KV id 与域名改为自己的。部署完成后打开 `/admin` 创建管理员账号。更新部署：
 
 ```bash
 cd worker
@@ -39,16 +43,16 @@ npx wrangler deploy
 
 ## 主要功能
 
-- **云端签名接口**：Certum 云端凭据、导入 X.509 / OpenPGP 私钥、代理智能卡；支持 SHA-1 / SHA-256 / SHA-384 / SHA-512，一次最多 16 条摘要。
-- **严格签名模式**：可选强制上传完整文件，由 Worker 重算并核对摘要后再签名；文件只在请求内存中处理。
-- **病毒查杀**：按证书设置不扫描 / 手动上传 / 自动上传，支持 VirusTotal 与 MetaDefender Cloud。
-- **多格式客户端**：一条命令签完 PE / EFI / SYS、JAR、APK v2+v3、PDF、Office OOXML、`.cat`、`.ko`、分离式 `.p7s`、RPM / DEB / AppImage；Windows 和 Linux 都有图形界面和命令行。
-- **后台与门户**：管理员后台管理用户、凭据、Key 和签名记录；用户门户可自建 Key、查看用量；支持限额、验证码、注册与找回密码。
-- **中英双语 + 明暗主题**，页面由服务端渲染，无需前端构建。
+- 云端签名接口：Certum 云端凭据、导入的 X.509 / OpenPGP 私钥和代理智能卡，摘要算法 SHA-1 / 256 / 384 / 512
+- 可选严格签名模式：上传完整文件，由 Worker 重算并核对摘要后签名，文件不写入持久存储。
+- 病毒查杀按证书配置不扫描 / 手动上传 / 自动上传，支持 VirusTotal 与 MetaDefender Cloud。
+- 支持 PE / EFI / SYS、JAR、APK v2+v3、PDF、Office、`.cat`、`.ko`、`.p7s`、RPM / DEB / AppImage
+- 管理后台管理用户、凭据、Key 和签名记录；支持限额、验证码、注册与找回密码。
+- 界面支持中 / 英与明暗主题，服务端渲染，无前端构建。
 
 ## 客户端
 
-直接下载：Windows / Linux × x64 / arm64 × GUI / CLI 共 8 个产物，由 GitHub Actions 构建，入口在 [Releases](https://github.com/PIKACHUIM/CertumSigner/releases)。
+预编译产物：[Releases](https://github.com/PIKACHUIM/CertumSigner/releases) 。
 
 ```bash
 certumsigner config --server https://sign.example.com --api-key csk_xxx

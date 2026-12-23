@@ -2,7 +2,7 @@
   <img src="docs/assets/logo.svg" width="112" height="112" alt="logo" />
 
   <p><em>Cloud-Signatur-Proxy und C++-Client für Certum SimplySign</em></p>
-  <p>Läuft auf Cloudflare Workers – Sie signieren lokal, ohne SimplySign Desktop.</p>
+  <p>Cloudflare-Workers-Proxy; lokales Signieren ohne SimplySign Desktop.</p>
 
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg" alt="License" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
@@ -18,15 +18,17 @@
 
 CertumSigner ist ein Cloudflare-Workers-Proxy und C++-Client für Certum SimplySign.
 
-Der Worker meldet sich mit E-Mail + TOTP bei Certum an und stellt eine HTTP-Signatur-API bereit. Zugangsdaten unterstützen Certum Cloud, importierte X.509- / OpenPGP-Privatschlüssel und eine Proxy-Smartcard. Der Client berechnet Digests, baut Signaturen auf und schreibt Dateien lokal zurück, für PE, JAR, APK, PDF, Office, Windows-Kataloge, Kernelmodule und Linux-Pakete.
+Der Worker ersetzt SimplySign Desktop auf dem lokalen Rechner, meldet sich mit dem Certum-Konto an und leitet die Cloud-Signatur weiter
 
-Deployment, API, Client, Sicherheit und Tests: [Dokumentation](https://certum.opkg.cn/de/).
+Unterstützt das Signieren von PE, JAR, APK, PDF, Office, cat, Kernelmodulen und Linux-Paketen.
+
+Als Zugangsdaten dienen ein Certum-Konto, importierte X.509- / OpenPGP-Privatschlüssel oder eine Proxy-Smartcard.
 
 ## Schnelles Deployment
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-Zuerst das Repository forken, dann den Button klicken. In `worker/wrangler.jsonc` KV-ID und Domain ersetzen, nach dem Deployment `/admin` öffnen und das Admin-Konto anlegen. Updates:
+Repository forken und in `worker/wrangler.jsonc` die eigene KV-ID und Domain eintragen. Nach dem Deployment `/admin` öffnen und das Admin-Konto anlegen. Update:
 
 ```bash
 cd worker
@@ -38,16 +40,16 @@ Manuelles Deployment, mehrere Instanzen und Konfiguration: siehe [Deployment](ht
 
 ## Funktionen
 
-- **Cloud-Signatur-API**: Certum-Cloud-Zugangsdaten, importierte X.509- / OpenPGP-Privatschlüssel, Proxy-Smartcard; SHA-1 / SHA-256 / SHA-384 / SHA-512, bis zu 16 Digests pro Aufruf.
-- **Strenger Signiermodus**: erfordert optional die komplette Datei, damit der Worker die Digests neu berechnet und prüft. Dateien bleiben im Speicher der Anfrage.
-- **Virenscan**: aus / manuell / automatisch pro Zertifikat, mit VirusTotal und MetaDefender Cloud.
-- **Multi-Format-Client**: ein Befehl für PE / EFI / SYS, JAR, APK v2+v3, PDF, Office OOXML, `.cat`, `.ko`, abgetrenntes `.p7s`, RPM / DEB / AppImage; GUI und CLI unter Windows und Linux.
-- **Admin-Konsole und Benutzerportal**: Benutzer, Zugangsdaten, Keys und Signaturprotokolle verwalten; Benutzer legen Keys an und sehen ihre Nutzung; Kontingente, Captcha, Registrierung und Passwortrücksetzung.
-- **Chinesisch / Englisch + helles / dunkles Design**, serverseitig gerendert ohne Frontend-Build.
+- Cloud-Signatur-API: Certum-Cloud-Zugangsdaten, importierte X.509- / OpenPGP-Privatschlüssel und Proxy-Smartcard; Algorithmen SHA-1 / 256 / 384 / 512
+- Optionaler strenger Signiermodus: Upload der kompletten Datei, der Worker berechnet und prüft den Digest vor der Signatur; Dateien werden nicht dauerhaft gespeichert.
+- Virenscan pro Zertifikat: aus / manuell / automatisch, mit VirusTotal und MetaDefender Cloud.
+- Unterstützt PE / EFI / SYS, JAR, APK v2+v3, PDF, Office, `.cat`, `.ko`, `.p7s`, RPM / DEB / AppImage
+- Die Admin-Konsole verwaltet Benutzer, Zugangsdaten, Keys und Signaturprotokolle; Kontingente, Captcha, Registrierung und Passwortrücksetzung werden unterstützt.
+- Oberfläche auf Chinesisch / Englisch mit hellem / dunklem Design, serverseitig gerendert ohne Frontend-Build.
 
 ## Client
 
-8 Artefakte (Windows / Linux × x64 / arm64 × GUI / CLI) auf [Releases](https://github.com/PIKACHUIM/CertumSigner/releases), gebaut von GitHub Actions.
+Vorgefertigte Artefakte: [Releases](https://github.com/PIKACHUIM/CertumSigner/releases).
 
 ```bash
 certumsigner config --server https://sign.example.com --api-key csk_xxx

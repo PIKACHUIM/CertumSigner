@@ -1,6 +1,6 @@
 # 客户端下载与使用
 
-C++17 写的客户端，Windows 和 Linux 都能用，CLI + GUI 双入口。它自己算摘要、拼签名并写回文件，只把「对一段摘要做 RSA 签名」交给 Worker（Certum 云端 HSM，或后台导入的私钥、代理智能卡）。
+C++17 客户端，支持 Windows 和 Linux，提供 CLI 与图形界面。格式处理和签名组装都在本地完成，只有「对摘要做 RSA 签名」交给 Worker（Certum 云端 HSM，或后台导入的私钥、代理智能卡）。
 
 ## 下载
 
@@ -11,7 +11,7 @@ Windows / Linux × x64 / arm64 × GUI / CLI 共 8 个产物，全部由 GitHub A
 | Windows（GUI / CLI） | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-windows-x64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-windows-x64-cli.zip) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-windows-arm64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-windows-arm64-cli.zip) |
 | Linux（GTK3 / CLI） | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-cli.tar.gz) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-arm64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-arm64-cli.tar.gz) |
 
-链接指向最新正式版；想试每次客户端改动的最新构建，可以去 [`beta` 预发布](https://github.com/PIKACHUIM/CertumSigner/releases/tag/beta)。Windows 产物静态链接 OpenSSL，解压即用；同一个可执行文件带 `--gui` 就是图形界面，CLI 构建不含 Win32 / GTK 界面。
+链接指向最新正式版；最新构建见 [`beta` 预发布](https://github.com/PIKACHUIM/CertumSigner/releases/tag/beta)。Windows 产物静态链接 OpenSSL，解压即用；同一个可执行文件带 `--gui` 可打开图形界面，CLI 构建不含 Win32 / GTK 界面。
 
 ## 图形界面
 
@@ -21,9 +21,9 @@ Windows 是自绘 Win32 程序，Linux 使用 GTK3，首次使用走三步：
 登录 ──► 签名 ⇄ 凭据 ⇄ 设置
 ```
 
-1. **登录**：填平台地址（你的 Worker 域名）、邮箱、密码，回车即可提交。
-2. **密钥管理**：与平台实时同步账号下的 Key。每行显示绑定的证书凭据、Key 前缀、每日额度，以及本机是否保存了明文（`本机已保存` / `仅平台` / `平台已删除`）。`使用` 直接切换到本机已存的 Key，不影响其他设备；本机没有明文时才提示换发。`换发新值` 与 `删除` 作用于平台，删除后所有设备立即失效。新建时选好证书凭据，明文在本地生成，平台只收到 SHA-256 与前缀。如果 Key 绑定的证书已被后台换掉或撤销，卡片会显示 `证书未分配`，此时需要在新建卡片里用新证书建一把 Key。
-3. **签名**：拖文件进窗口或点击上传，队列里逐条可删、可批量签。每行显示等待 / 查杀中 / 签名中 / 成功 / 失败（失败行第二行直接写原因）/ 已跳过；可勾选「跳过已有签名」与「分离式签名（.p7s）」；签完点击 `验证签名`（PE / JAR / APK 走 WinVerifyTrust，PDF / Office / `.cat` / `.ko` / 分离式在客户端校验）。
+1. 登录：填平台地址（你的 Worker 域名）、邮箱、密码，回车提交。
+2. 密钥管理：与平台实时同步账号下的 Key。每行显示绑定的证书凭据、Key 前缀、每日额度，以及本机是否保存了明文（`本机已保存` / `仅平台` / `平台已删除`）。`使用` 直接切换到本机已存的 Key，不影响其他设备；本机没有明文时才提示换发。`换发新值` 与 `删除` 作用于平台，删除后所有设备立即失效。新建时选好证书凭据，明文在本地生成，平台只收到 SHA-256 与前缀。如果 Key 绑定的证书已被后台换掉或撤销，卡片会显示 `证书未分配`，此时需要在新建卡片里用新证书建一把 Key。
+3. 签名：拖文件进窗口或点击上传，队列里逐条可删、可批量签。每行显示等待 / 查杀中 / 签名中 / 成功 / 失败（失败行第二行写原因）/ 已跳过；可勾选「跳过已有签名」与「分离式签名（.p7s）」；签完点击 `验证签名`（PE / JAR / APK 走 WinVerifyTrust，PDF / Office / `.cat` / `.ko` / 分离式在客户端校验）。
 
 设置页分四块：连接（平台地址、API Key）、签名选项（算法多选、时间戳、内置 TSA、是否备份原文件）、界面（语言 / 主题）、关于（应用内 AGPL 许可页、项目地址、重新登录）。配置写在 `%APPDATA%\CertumSigner\config.json`（Linux 为 `~/.config/certumsigner/config.json`），下次启动直接进签名页。
 
@@ -102,8 +102,8 @@ GUI 和 CLI 共用同一份配置文件：
 
 管理员给证书设置了「必须扫描」后，签名前会先算原始文件 SHA-256 并让 Worker 按它查结果：
 
-- **自动上传**：文件未收录时，客户端经 Worker 中转上传并轮询，完成后继续签名。
-- **手动上传**：客户端直接报错并给出两个入口：打开 `https://你的域名/user/scan` 上传，或运行 `certumsigner scan app.exe`。
+- 自动上传：文件未收录时，客户端经 Worker 中转上传并轮询，完成后继续签名。
+- 手动上传：客户端报错并给出两个入口：打开 `https://你的域名/user/scan` 上传，或运行 `certumsigner scan app.exe`。
 
 严格签名模式按证书在后台单独设置，新凭据默认开启且不允许直传。开启后所有签名都要把待签文件通过 `POST /v1/sign/file` 上传：PE / EFI / SYS / JAR / APK / PDF / `.ko` / 分离式 / `.cat` / OpenPGP RPM / DEB / AppImage 上传原文件，Office 上传带占位签名部件的临时文档；Worker 重算整文件 SHA-256、强制查杀，再按格式重算或核对摘要，一致才签发。严格模式目前只支持 SHA-256，单文件上传受服务端上限（默认 100 MB）与域名入站上限约束。
 

@@ -2,7 +2,7 @@
   <img src="docs/assets/logo.svg" width="112" height="112" alt="logo" />
 
   <p><em>Certum SimplySign 클라우드 서명 프록시와 C++ 클라이언트</em></p>
-  <p>Cloudflare Workers에서 실행되며 SimplySign Desktop 없이 로컬에서 서명할 수 있습니다.</p>
+  <p>Cloudflare Workers 프록시. 로컬 서명에 SimplySign Desktop이 필요하지 않습니다.</p>
 
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg" alt="License" /></a>
 <a href="https://github.com/PIKACHUIM/CertumSigner/releases"><img src="https://img.shields.io/github/v/release/PIKACHUIM/CertumSigner?sort=date&label=release" alt="Release" /></a>
@@ -18,15 +18,17 @@
 
 CertumSigner는 Certum SimplySign용 Cloudflare Workers 프록시와 C++ 클라이언트입니다.
 
-Worker는 이메일 + TOTP로 Certum에 로그인해 HTTP 서명 API를 제공합니다. 자격 증명은 Certum 클라우드, 가져온 X.509 / OpenPGP 개인 키, 프록시 스마트 카드를 지원합니다. 클라이언트는 로컬에서 다이제스트 계산, 서명 조립, 파일 기록을 처리하며 PE, JAR, APK, PDF, Office, Windows 카탈로그, 커널 모듈, Linux 패키지를 지원합니다.
+Worker는 로컬의 SimplySign Desktop을 대신해 Certum 계정으로 로그인하고 클라우드 서명을 중계합니다
 
-배포, API, 클라이언트, 보안 설계, 검증 기록은 [문서](https://certum.opkg.cn/ko/)를 참고하세요.
+PE, JAR, APK, PDF, Office, cat, 커널 모듈, Linux 패키지 서명을 지원합니다.
+
+자격 증명은 Certum 계정, 가져온 X.509 / OpenPGP 개인 키, 프록시 스마트 카드를 지원합니다.
 
 ## 빠른 배포
 
 [![Deploy to Cloudflare Workers](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/PIKACHUIM/CertumSigner/tree/main/worker)
 
-저장소를 먼저 Fork한 뒤 배포 버튼을 누르고, `worker/wrangler.jsonc`의 KV id와 도메인을 자신의 값으로 바꿉니다. 배포 후 `/admin`을 열어 관리자 계정을 설정합니다. 일상 업데이트:
+저장소를 Fork한 뒤 `worker/wrangler.jsonc`의 KV id와 도메인을 자신의 값으로 변경합니다. 배포 후 `/admin`을 열어 관리자 계정을 만듭니다. 업데이트:
 
 ```bash
 cd worker
@@ -38,16 +40,16 @@ npx wrangler deploy
 
 ## 주요 기능
 
-- **클라우드 서명 API**：Certum 클라우드 자격 증명, 가져온 X.509 / OpenPGP 개인 키, 프록시 스마트 카드. SHA-1 / SHA-256 / SHA-384 / SHA-512, 호출당 최대 16개 다이제스트.
-- **엄격 서명 모드**：전체 파일 업로드를 강제해 Worker가 다이제스트를 다시 계산하고 대조한 뒤 서명합니다. 파일은 요청 메모리에서만 처리됩니다.
-- **바이러스 검사**：인증서별로 끄기 / 수동 / 자동 설정, VirusTotal과 MetaDefender Cloud 지원.
-- **다중 형식 클라이언트**：한 명령으로 PE / EFI / SYS, JAR, APK v2+v3, PDF, Office OOXML, `.cat`, `.ko`, 분리 `.p7s`, RPM / DEB / AppImage 지원. Windows와 Linux 모두 GUI와 CLI 제공.
-- **관리 화면과 사용자 포털**：사용자, 자격 증명, Key, 서명 로그 관리. 사용자가 Key를 만들고 사용량 확인 가능. 할당량, 캡차, 가입, 비밀번호 재설정 지원.
-- **중국어 / 영어 + 라이트 / 다크 테마**, 서버 사이드 렌더링으로 프런트엔드 빌드 불필요.
+- 클라우드 서명 API: Certum 클라우드 자격 증명, 가져온 X.509 / OpenPGP 개인 키, 프록시 스마트 카드. 알고리즘 SHA-1 / 256 / 384 / 512
+- 선택적 엄격 서명 모드: 전체 파일을 업로드하면 Worker가 다이제스트를 다시 계산하고 대조한 뒤 서명합니다. 파일은 영구 저장소에 기록되지 않습니다.
+- 바이러스 검사는 인증서별로 끄기 / 수동 / 자동 설정이 가능하며 VirusTotal과 MetaDefender Cloud를 지원합니다.
+- PE / EFI / SYS, JAR, APK v2+v3, PDF, Office, `.cat`, `.ko`, `.p7s`, RPM / DEB / AppImage 지원
+- 관리 화면은 사용자, 자격 증명, Key, 서명 기록을 관리합니다. 할당량, 캡차, 가입, 비밀번호 재설정을 지원합니다.
+- UI는 중국어 / 영어와 라이트 / 다크 테마를 지원하며 서버 사이드 렌더링으로 프런트엔드 빌드가 필요 없습니다.
 
 ## 클라이언트
 
-Windows / Linux × x64 / arm64 × GUI / CLI 총 8개 산출물을 [Releases](https://github.com/PIKACHUIM/CertumSigner/releases)에서 배포합니다(GitHub Actions 빌드).
+사전 빌드된 산출물: [Releases](https://github.com/PIKACHUIM/CertumSigner/releases).
 
 ```bash
 certumsigner config --server https://sign.example.com --api-key csk_xxx

@@ -6,12 +6,12 @@
 
 注意以下几点：
 
-- 先 **Fork** 本仓库再点按钮。部署按钮会读取仓库里的 `worker/wrangler.jsonc`，它只是模板，KV id 和域名都是占位符。
-- Fork 后把 `kv_namespaces[0].id` 换成 `wrangler kv namespace create CERTUM_KV` 得到的 id，`routes` 改成自己的域名（整段删掉则用 `*.workers.dev`）。
-- 首次打开 `/admin` 会进入初始化页：设置管理员用户名与密码，提交后自动登录控制台。账号与密码只以 PBKDF2 哈希存在 KV，会话密钥在初始化时自动生成，不需要手动设 secret。
-- 未初始化之前，谁先打开 `/admin` 谁就能创建管理员账号，部署完请立刻完成初始化。
+- 部署前先 Fork 本仓库。部署按钮读取仓库里的 `worker/wrangler.jsonc`，该文件只是模板，KV id 和域名都是占位符。
+- Fork 后把 `kv_namespaces[0].id` 换成 `wrangler kv namespace create CERTUM_KV` 返回的 id，`routes` 改成自己的域名（删掉则使用 `*.workers.dev`）。
+- 首次打开 `/admin` 进入初始化页：设置管理员用户名与密码，提交后自动登录控制台。账号与密码只以 PBKDF2 哈希存在 KV，会话密钥在初始化时自动生成，不需要手动设置 secret。
+- 未初始化前，最先打开 `/admin` 的人可以创建管理员账号，部署完成后应立刻完成初始化。
 
-日常更新（不重新点按钮）：
+更新部署：
 
 ```bash
 cd worker
