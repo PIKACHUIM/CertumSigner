@@ -1576,13 +1576,9 @@ bool write_signed(const std::string &path, const Prepared &prepared, const std::
     signature_xml += "<SignatureValue>" + base64_encode(signature) + "</SignatureValue>";
     signature_xml += "<KeyInfo><X509Data>";
     signature_xml += "<X509Certificate>" + base64_encode(cert_der) + "</X509Certificate>";
-    std::set<std::string> added_certs;
-    added_certs.insert(cert_der);
-    for (const auto &chain : chain_der) {
-        if (chain.empty() || added_certs.count(chain)) continue;
-        added_certs.insert(chain);
-        signature_xml += "<X509Certificate>" + base64_encode(chain) + "</X509Certificate>";
-    }
+    // Word 读取没有 XAdES SignedProperties 的签名时，多条 X509Certificate 会导致「无法读取签名」，
+    // 因此只嵌入签名证书本身，证书链由系统证书存储 / AIA 补齐。
+    (void)chain_der;
     signature_xml += "</X509Data></KeyInfo>";
     signature_xml += prepared.object_xml;
     signature_xml += "</Signature>";
