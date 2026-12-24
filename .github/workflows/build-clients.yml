@@ -226,7 +226,7 @@ jobs:
     name: sign-windows
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -294,9 +294,19 @@ jobs:
 
           foreach ($exe in $exes) {
             Write-Host "== 签名 $($exe.FullName)"
-            $signOut = (& $signer sign $exe.FullName --yes 2>&1 | Out-String)
-            $signCode = $LASTEXITCODE
-            Write-Host $signOut
+            # 严格签名会先经 VirusTotal 扫描，繁忙时可能等待较久；失败时自动重试一次（结果会被服务端缓存）
+            $signOut = ""
+            $signCode = 1
+            for ($attempt = 1; $attempt -le 2; $attempt++) {
+              $signOut = (& $signer sign $exe.FullName --yes 2>&1 | Out-String)
+              $signCode = $LASTEXITCODE
+              Write-Host $signOut
+              if ($signCode -eq 0) { break }
+              if ($attempt -lt 2) {
+                Write-Host "签名失败（exit $signCode）$($exe.Name)，15 秒后重试…"
+                Start-Sleep -Seconds 15
+              }
+            }
             if ($signCode -ne 0) {
               Write-Host ("::error::签名失败（exit $signCode）$($exe.Name)：" + (ConvertTo-Annotation $signOut))
               throw "签名失败：$($exe.FullName)"
