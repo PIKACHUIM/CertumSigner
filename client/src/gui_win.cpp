@@ -1318,8 +1318,8 @@ void refresh_cred_combo() {
 bool is_pe_file(const std::string &path) {
     std::string lower = to_lower(path);
     return ends_with(lower, ".exe") || ends_with(lower, ".dll") || ends_with(lower, ".sys") ||
-           ends_with(lower, ".ocx") || ends_with(lower, ".cpl") || ends_with(lower, ".jar") ||
-           ends_with(lower, ".apk");
+           ends_with(lower, ".ocx") || ends_with(lower, ".cpl") || ends_with(lower, ".bin") ||
+           ends_with(lower, ".jar") || ends_with(lower, ".apk");
 }
 
 void add_file(const std::string &path) {
@@ -1371,8 +1371,8 @@ void pick_files() {
     dialog.lpstrFile = buffer;
     dialog.nMaxFile = 8192;
     dialog.lpstrFilter =
-        L"可签名文件 (*.exe;*.dll;*.sys;*.efi;*.ocx;*.cat;*.jar;*.apk;*.pdf;*.ko;*.docx;*.xlsx;*.pptx;*.rpm;*.deb;*.appimage;*.flatpak)\0"
-        L"*.exe;*.dll;*.sys;*.efi;*.ocx;*.cpl;*.scr;*.node;*.cat;*.jar;*.apk;*.pdf;*.ko;*.docx;*.xlsx;*.pptx;*.rpm;*.deb;*.appimage;*.flatpak\0"
+        L"可签名文件 (*.exe;*.dll;*.sys;*.efi;*.ocx;*.bin;*.cat;*.jar;*.apk;*.pdf;*.ko;*.docx;*.xlsx;*.pptx;*.rpm;*.deb;*.appimage;*.flatpak)\0"
+        L"*.exe;*.dll;*.sys;*.efi;*.ocx;*.cpl;*.scr;*.node;*.bin;*.cat;*.jar;*.apk;*.pdf;*.ko;*.docx;*.xlsx;*.pptx;*.rpm;*.deb;*.appimage;*.flatpak\0"
         L"所有文件\0*.*\0";
     dialog.nFilterIndex = 1;
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT | OFN_EXPLORER;

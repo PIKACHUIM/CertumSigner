@@ -67,9 +67,9 @@ void on_browse(GtkWidget *, gpointer) {
 
     GtkFileFilter *filter = gtk_file_filter_new();
     gtk_file_filter_set_name(filter,
-                             "可签名文件 (*.exe, *.dll, *.sys, *.efi, *.cat, *.jar, *.apk, *.pdf, *.ko, "
+                             "可签名文件 (*.exe, *.dll, *.sys, *.efi, *.ocx, *.bin, *.cat, *.jar, *.apk, *.pdf, *.ko, "
                              "*.docx, *.xlsx, *.pptx, *.rpm, *.deb, *.appimage, *.flatpak)");
-    const char *patterns[] = {"*.exe", "*.dll", "*.sys", "*.efi", "*.ocx", "*.cat", "*.jar", "*.apk",
+    const char *patterns[] = {"*.exe", "*.dll", "*.sys", "*.efi", "*.ocx", "*.bin", "*.cat", "*.jar", "*.apk",
                               "*.pdf", "*.ko", "*.docx", "*.xlsx", "*.pptx", "*.rpm", "*.deb", "*.appimage",
                               "*.flatpak"};
     for (const char *pattern : patterns) gtk_file_filter_add_pattern(filter, pattern);

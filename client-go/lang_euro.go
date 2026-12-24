@@ -208,11 +208,14 @@ usage.code=Signature de code
 usage.document=Signature de documents
 usage.digest=Condensat / signature détachée / paquets
 usage.kernel=Module noyau
-usage.kernel_cross=Signature croisée noyau
 usage.unknown=Usage inconnu
 sign.usageFiltered=%d fichiers ne correspondent pas au type du certificat actuel et ont été ignorés
 err.badPassword=Mot de passe du compte incorrect
-err.passwordRequired=Le mot de passe du compte est requis`
+err.passwordRequired=Le mot de passe du compte est requis
+sign.cert=Certificat de signature
+sign.noCert=Aucune clé enregistrée
+sign.driverCross=Signature croisée de pilote
+sign.driverCrossHint=Seuls les certificats émis par une AC de signature croisée de pilote sont pris en charge`
 
 const deRaw = `app.tag=Cloud-Code-Signierung
 nav.sign=Signieren
@@ -422,11 +425,14 @@ usage.code=Code-Signierung
 usage.document=Dokumentsignatur
 usage.digest=Hash / abgetrennte Signatur / Pakete
 usage.kernel=Kernelmodul
-usage.kernel_cross=Kernel-Cross-Signierung
 usage.unknown=Unbekannte Verwendung
 sign.usageFiltered=%d Dateien passen nicht zum aktuellen Zertifikatstyp und wurden ignoriert
 err.badPassword=Falsches Kontopasswort
-err.passwordRequired=Kontopasswort erforderlich`
+err.passwordRequired=Kontopasswort erforderlich
+sign.cert=Signaturzertifikat
+sign.noCert=Kein gespeicherter Schlüssel
+sign.driverCross=Treiber-Kreuzsignatur
+sign.driverCrossHint=Nur Zertifikate einer Treiber-Kreuzsignatur-CA werden unterstützt`
 
 const esRaw = `app.tag=Firma de código en la nube
 nav.sign=Firmar
@@ -636,11 +642,14 @@ usage.code=Firma de código
 usage.document=Firma de documentos
 usage.digest=Resumen / firma separada / paquetes
 usage.kernel=Módulo del kernel
-usage.kernel_cross=Firma cruzada del kernel
 usage.unknown=Uso desconocido
 sign.usageFiltered=Se ignoraron %d archivos que no coinciden con el tipo del certificado actual
 err.badPassword=Contraseña de la cuenta incorrecta
-err.passwordRequired=Se requiere la contraseña de la cuenta`
+err.passwordRequired=Se requiere la contraseña de la cuenta
+sign.cert=Certificado de firma
+sign.noCert=Ninguna clave guardada
+sign.driverCross=Firma cruzada de controlador
+sign.driverCrossHint=Solo se admiten certificados emitidos por una CA de firma cruzada de controladores`
 
 const itRaw = `app.tag=Firma del codice nel cloud
 nav.sign=Firma
@@ -850,8 +859,11 @@ usage.code=Firma del codice
 usage.document=Firma documenti
 usage.digest=Digest / firma separata / pacchetti
 usage.kernel=Modulo kernel
-usage.kernel_cross=Firma incrociata kernel
 usage.unknown=Uso sconosciuto
 sign.usageFiltered=Ignorati %d file che non corrispondono al tipo del certificato attuale
 err.badPassword=Password dell'account errata
-err.passwordRequired=La password dell'account è richiesta`
+err.passwordRequired=La password dell'account è richiesta
+sign.cert=Certificato di firma
+sign.noCert=Nessuna chiave salvata
+sign.driverCross=Firma incrociata driver
+sign.driverCrossHint=Sono supportati solo i certificati emessi da una CA di firma incrociata driver`

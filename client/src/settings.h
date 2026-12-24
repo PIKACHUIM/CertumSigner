@@ -50,6 +50,8 @@ struct Settings {
     bool skip_signed = true;
     /** 生成分离式签名（<文件>.p7s / .sig），不修改原文件 */
     bool detached = false;
+    /** 驱动交叉签名：内置 Microsoft 驱动交叉证书（仅驱动交叉 CA 签发的证书可用） */
+    bool driver_cross = false;
     /** 无视证书签名类型限制：允许添加任意受支持后缀（可能产生无效签名） */
     bool ignore_usage = false;
     /** 记住登录密码（仅勾选时才把密码写入本机配置） */

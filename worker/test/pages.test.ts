@@ -251,7 +251,9 @@ test("凭据页支持四种来源和用途选择，且不回显导入的私钥",
     statuses: {},
   });
   assert.ok(html.includes('name="kind" data-kind-select'));
-  assert.ok(html.includes('<option value="kernel_cross"'));
+  assert.ok(html.includes('name="usages" value="code"'));
+  assert.ok(html.includes('name="usages" value="kernel"'));
+  assert.ok(!html.includes('value="kernel_cross"'), "内核交叉签名类型已删除");
   assert.ok(html.includes('data-kind="x509"'));
   assert.ok(html.includes('data-kind="openpgp"'));
   assert.ok(html.includes('data-kind="proxy"'));

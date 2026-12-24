@@ -5,7 +5,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import type { AdminSessionRecord, ApiKeyRecord, CredentialRecord, Env, UserRecord } from "../types";
+import type { AdminSessionRecord, ApiKeyRecord, CertUsage, CredentialRecord, Env, UserRecord } from "../types";
 import { CertumError } from "../certum/errors";
 import { getCardFor, getSessionFor, invalidateSessionFor, peekCard, peekSession, refreshCardFor } from "../certum/session";
 import { constantTimeEqual } from "../lib/encoding";
@@ -575,9 +575,14 @@ secure.post("/credentials", async (c) => {
 
   try {
     const signingForm = form["signingModeForm"] !== undefined;
+    const usages =
+      form["usagesForm"] !== undefined
+        ? (many(form, "usages") as CertUsage[])
+        : ([normalizeCertUsage(one(form, "usage"))] as CertUsage[]);
     const cred = await createCredential(c.env, {
       kind: normalizeCredentialKind(one(form, "kind")),
-      usage: normalizeCertUsage(one(form, "usage")),
+      usage: usages[0],
+      usages,
       label: one(form, "label"),
       email: one(form, "email"),
       otp: one(form, "otp"),
@@ -615,9 +620,16 @@ secure.post("/credentials/:id/update", async (c) => {
   try {
     const kind = credentialKind(existing);
     const signingForm = form["signingModeForm"] !== undefined;
+    const usages =
+      form["usagesForm"] !== undefined
+        ? (many(form, "usages") as CertUsage[])
+        : form["usage"] !== undefined
+          ? ([normalizeCertUsage(one(form, "usage"))] as CertUsage[])
+          : undefined;
     const patch = {
       label: one(form, "label") || undefined,
-      usage: form["usage"] !== undefined ? normalizeCertUsage(one(form, "usage")) : undefined,
+      usage: usages?.[0],
+      usages,
       email: one(form, "email") || undefined,
       otp: one(form, "otp") || undefined,
       // 空字符串表示「清掉证书指纹」，与「没提交」区分开

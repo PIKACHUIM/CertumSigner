@@ -9,7 +9,7 @@ import type { ArtifactFormat, CertUsage, CredentialKind, CredentialRecord, Env, 
 import { rsaSignDigest, rsaVerifyDigest, parseCertificatePem, parsePrivateKeyPem } from "./rsa.ts";
 import { parseOpenPgpPrivateKey, buildPublicKeyArmor } from "./openpgp.ts";
 import { fetchProxyCertificate, proxySignDigests } from "./proxy.ts";
-import { credentialKind, credentialUsage } from "../store/credentials.ts";
+import { credentialKind, credentialUsages, credentialUsage } from "../store/credentials.ts";
 import { fromHex, sha1Hex, sha256Hex, toHex } from "../lib/encoding.ts";
 import { splitPemChain } from "../lib/pem.ts";
 import { SigningVerifyError } from "./error.ts";
@@ -17,6 +17,7 @@ import { SigningVerifyError } from "./error.ts";
 export interface SignerIdentity {
   kind: CredentialKind;
   usage: CertUsage;
+  usages: CertUsage[];
   certificatePem: string;
   chain: string[];
   serial: string;
@@ -39,8 +40,9 @@ const FORMAT_USAGE: Record<ArtifactFormat, CertUsage[]> = {
   detached: ["digest"],
   ko: ["kernel"],
   efi: ["kernel"],
-  sys: ["kernel_cross"],
-  cat: ["kernel_cross"],
+  // WHQL 驱动签名要求普通代码签名证书，普通代码签名也可以签 .sys / .cat
+  sys: ["code"],
+  cat: ["code"],
   rpm: ["digest"],
   deb: ["digest"],
   appimage: ["digest"],
@@ -55,6 +57,10 @@ export function formatIgnoresUsage(format: ArtifactFormat): boolean {
 export function usageAllowsFormat(usage: CertUsage, format: ArtifactFormat): boolean {
   if (formatIgnoresUsage(format)) return true;
   return (FORMAT_USAGE[format] ?? []).includes(usage);
+}
+
+export function usagesAllowFormat(usages: CertUsage[], format: ArtifactFormat): boolean {
+  return usages.some((usage) => usageAllowsFormat(usage, format));
 }
 
 export function normalizeArtifactFormat(raw: unknown): ArtifactFormat {
@@ -99,11 +105,11 @@ export function assertUsageForFormat(
   }
   // 客户端明确选择「无视证书签名类型限制」时跳过用途检查（签名可能无效，由用户自行承担）
   if (options.ignoreUsage) return;
-  const usage = credentialUsage(cred);
-  if (!usageAllowsFormat(usage, format)) {
+  const usages = credentialUsages(cred);
+  if (!usagesAllowFormat(usages, format)) {
     throw new SigningVerifyError(
       "usage_mismatch",
-      `该证书用途为「${usage}」，不能用于 ${format} 签名；请在后台为该凭据选择匹配的证书用途`,
+      `该证书用途为「${usages.join(" / ")}」，不能用于 ${format} 签名；请在后台为该凭据选择匹配的证书用途`,
       403,
     );
   }
@@ -111,7 +117,8 @@ export function assertUsageForFormat(
 
 export async function resolveIdentity(env: Env, cred: CredentialRecord, options: { forceCard?: boolean } = {}): Promise<SignerIdentity> {
   const kind = credentialKind(cred);
-  const usage = credentialUsage(cred);
+  const usages = credentialUsages(cred);
+  const usage = usages[0]!;
   if (!cred.enabled) throw new SigningVerifyError("credential_disabled", `凭据「${cred.label}」已停用`, 403);
 
   if (kind === "certum") {
@@ -120,6 +127,7 @@ export async function resolveIdentity(env: Env, cred: CredentialRecord, options:
     return {
       kind,
       usage,
+      usages,
       certificatePem: card.certificatePem,
       chain: await chainPem(env),
       serial: card.serial,
@@ -137,6 +145,7 @@ export async function resolveIdentity(env: Env, cred: CredentialRecord, options:
     return {
       kind,
       usage,
+      usages,
       certificatePem: pem,
       chain: splitPemChain(cred.x509ChainPem ?? ""),
       serial: "",
@@ -155,6 +164,7 @@ export async function resolveIdentity(env: Env, cred: CredentialRecord, options:
     return {
       kind,
       usage,
+      usages,
       certificatePem: "",
       chain: [],
       serial: info.keyId,
@@ -173,6 +183,7 @@ export async function resolveIdentity(env: Env, cred: CredentialRecord, options:
   return {
     kind,
     usage,
+    usages,
     certificatePem: proxyCert.pem,
     chain: proxyCert.chain,
     serial: proxyCert.serial,
@@ -191,11 +202,13 @@ export async function signDigestsWithCredential(
   if (kind === "certum") {
     const { signDigestsFor, chainPem } = await import("../certum/session.ts");
     const { signatures, card } = await signDigestsFor(env, cred, digests, algorithm);
+    const usages = credentialUsages(cred);
     return {
       signatures,
       identity: {
         kind,
-        usage: credentialUsage(cred),
+        usage: usages[0]!,
+        usages,
         certificatePem: card.certificatePem,
         chain: await chainPem(env),
         serial: card.serial,
@@ -239,6 +252,7 @@ export function serializeIdentity(identity: SignerIdentity): Record<string, unkn
   return {
     kind: identity.kind,
     usage: identity.usage,
+    usages: identity.usages,
     certificate: {
       pem: identity.certificatePem,
       chain: identity.chain,

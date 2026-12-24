@@ -4,6 +4,7 @@
 #include "apk.h"
 #include "catalog.h"
 #include "digest.h"
+#include "driver_cross.h"
 #include "flatpak.h"
 #include "jar.h"
 #include "ko.h"
@@ -227,6 +228,26 @@ bool Signer::prepare(std::string &err) {
         if (!adopt_certificate(remote.pem, remote.chain, remote.serial, err)) return false;
     }
 
+    // 驱动交叉签名：只有驱动交叉 CA 下签发的证书才能启用，并在签名前校验
+    driver_cross_pems_.clear();
+    if (options.driver_cross) {
+        if (kind_ == "openpgp") {
+            err = "OpenPGP 凭据不支持驱动交叉签名";
+            return false;
+        }
+        std::string matched;
+        if (!driver_cross_supported(certificate_pem_, chain_pem_, &matched)) {
+            err = "当前证书不是驱动交叉 CA 签发的证书，无法启用驱动交叉签名";
+            return false;
+        }
+        driver_cross_pems_ = driver_cross_chain_pems(certificate_pem_, chain_pem_);
+        if (driver_cross_pems_.empty()) {
+            err = "没有找到与当前证书匹配的驱动交叉证书";
+            return false;
+        }
+        write("驱动交叉签名：已内置交叉证书（" + matched + "）");
+    }
+
     // 查杀策略挂在证书上：旧版 Worker 没有 /v1/scan/policy，取不到时按「不要求扫描」处理
     if (!api.fetch_scan_policy(scan_policy_, err)) return false;
     if (scan_policy_.required) {
@@ -400,8 +421,9 @@ bool Signer::sign_pe_file(const std::string &path, const std::string &name, cons
 
         CertificateBlob certificate;
         if (!load_certificate(certificate_pem_, certificate, err)) return false;
-        const std::vector<std::string> chain = load_certificate_chain(chain_pem_);
-
+        std::vector<std::string> chain_pems = chain_pem_;
+        chain_pems.insert(chain_pems.end(), driver_cross_pems_.begin(), driver_cross_pems_.end());
+        const std::vector<std::string> chain = load_certificate_chain(chain_pems);
         if (options.self_check) {
             std::string verify_error;
             if (!verify_signature(certificate.der, signed_attrs, algorithm, signature, verify_error)) {
@@ -1113,7 +1135,9 @@ bool Signer::sign_cat_file(const std::string &path, const std::string &name, con
 
     CertificateBlob certificate;
     if (!load_certificate(certificate_pem_, certificate, err)) return false;
-    const std::vector<std::string> chain = load_certificate_chain(chain_pem_);
+    std::vector<std::string> cat_chain_pems = chain_pem_;
+    cat_chain_pems.insert(cat_chain_pems.end(), driver_cross_pems_.begin(), driver_cross_pems_.end());
+    const std::vector<std::string> chain = load_certificate_chain(cat_chain_pems);
 
     if (options.self_check) {
         std::string verify_error;

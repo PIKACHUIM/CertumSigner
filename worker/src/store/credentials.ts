@@ -20,7 +20,7 @@ export const PROXY_CERT_PREFIX = "proxy:cert:";
 
 const SCAN_MODES: readonly ScanMode[] = ["off", "manual", "auto"];
 const CREDENTIAL_KINDS: readonly CredentialKind[] = ["certum", "x509", "openpgp", "proxy"];
-const CERT_USAGES: readonly CertUsage[] = ["code", "document", "digest", "kernel", "kernel_cross"];
+const CERT_USAGES: readonly CertUsage[] = ["code", "document", "digest", "kernel"];
 
 export function normalizeScanMode(value: unknown): ScanMode {
   return SCAN_MODES.includes(value as ScanMode) ? (value as ScanMode) : "off";
@@ -30,8 +30,26 @@ export function normalizeCredentialKind(value: unknown): CredentialKind {
   return CREDENTIAL_KINDS.includes(value as CredentialKind) ? (value as CredentialKind) : "certum";
 }
 
+/** 旧数据里的 kernel_cross 已删除，归并到普通代码签名（WHQL 即普通代码签名） */
 export function normalizeCertUsage(value: unknown): CertUsage {
+  if (value === "kernel_cross") return "code";
   return CERT_USAGES.includes(value as CertUsage) ? (value as CertUsage) : "code";
+}
+
+/** 多选用途：去重；为空时回退 fallback，仍为空则默认 code */
+export function normalizeCertUsages(value: unknown, fallback?: unknown): CertUsage[] {
+  const raw: unknown[] = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : [];
+  const out: CertUsage[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" && typeof item !== "number") continue;
+    const usage = normalizeCertUsage(typeof item === "string" ? item.trim() : item);
+    if (!out.includes(usage)) out.push(usage);
+  }
+  if (out.length === 0 && fallback !== undefined && fallback !== null && fallback !== "") {
+    out.push(normalizeCertUsage(fallback));
+  }
+  if (out.length === 0) out.push("code");
+  return out;
 }
 
 /** 旧凭据没有 kind 字段，默认是 Certum 云端凭据 */
@@ -39,9 +57,15 @@ export function credentialKind(cred: Pick<CredentialRecord, "kind">): Credential
   return normalizeCredentialKind(cred.kind);
 }
 
-/** 旧凭据没有 usage 字段，默认是普通代码签名 */
-export function credentialUsage(cred: Pick<CredentialRecord, "usage">): CertUsage {
-  return normalizeCertUsage(cred.usage);
+/** 凭据允许的用途列表（兼容旧版的单选 usage） */
+export function credentialUsages(cred: Pick<CredentialRecord, "usage" | "usages">): CertUsage[] {
+  if (Array.isArray(cred.usages) && cred.usages.length > 0) return normalizeCertUsages(cred.usages);
+  return normalizeCertUsages(undefined, cred.usage);
+}
+
+/** 兼容旧调用：返回第一个用途；新代码优先使用 credentialUsages */
+export function credentialUsage(cred: Pick<CredentialRecord, "usage" | "usages">): CertUsage {
+  return credentialUsages(cred)[0] ?? "code";
 }
 
 /**
@@ -60,6 +84,8 @@ export function credentialDirectUpload(cred: Pick<CredentialRecord, "strictSigni
 export interface CreateCredentialInput {
   kind?: CredentialKind;
   usage?: CertUsage;
+  /** 多选用途；未传时回退 usage */
+  usages?: CertUsage[];
   label?: string;
   email?: string;
   /** otpauth:// URI 或裸 Base32 种子 */
@@ -179,7 +205,8 @@ async function validateOpenPgp(
 
 export async function createCredential(env: Env, input: CreateCredentialInput): Promise<CredentialRecord> {
   const kind = normalizeCredentialKind(input.kind);
-  const usage = normalizeCertUsage(input.usage);
+  const usages = normalizeCertUsages(input.usages, input.usage);
+  const usage = usages[0]!;
   const email = (input.email ?? "").trim();
   const labelInput = (input.label ?? "").trim();
   let label = labelInput || email;
@@ -195,6 +222,7 @@ export async function createCredential(env: Env, input: CreateCredentialInput): 
     id: `cred_${randomToken(8).replace(/[^A-Za-z0-9]/g, "").slice(0, 12)}`,
     label: "",
     kind,
+    usages,
     usage,
     email,
     otpUri: "",
@@ -318,6 +346,7 @@ export async function updateCredential(
   patch: {
     label?: string;
     usage?: CertUsage;
+    usages?: CertUsage[];
     email?: string;
     otp?: string;
     certificateSha1?: string;
@@ -341,7 +370,13 @@ export async function updateCredential(
   if (!record) return false;
   const kind = credentialKind(record);
   if (patch.label !== undefined) record.label = patch.label.trim().slice(0, 60) || record.label;
-  if (patch.usage !== undefined) record.usage = normalizeCertUsage(patch.usage);
+  if (patch.usages !== undefined) {
+    record.usages = normalizeCertUsages(patch.usages);
+    record.usage = record.usages[0]!;
+  } else if (patch.usage !== undefined) {
+    record.usages = normalizeCertUsages(undefined, patch.usage);
+    record.usage = record.usages[0]!;
+  }
   if (patch.scanMode !== undefined) record.scanMode = normalizeScanMode(patch.scanMode);
   if (patch.scanMaxRisk !== undefined) record.scanMaxRisk = clampScanRisk(patch.scanMaxRisk);
   if (patch.dailyQuota !== undefined) record.dailyQuota = normalizeQuota(patch.dailyQuota);

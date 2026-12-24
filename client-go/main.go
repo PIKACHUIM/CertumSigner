@@ -87,6 +87,7 @@ type App struct {
 	lastKey         string
 	lastDark        int
 	lastActiveKey   string
+	lastProbeKey    string
 	sidebarSynced   bool
 	lastClickedPath string
 	lastClickedAt   time.Time
@@ -238,6 +239,13 @@ func (a *App) applySnapshot(st corelib.State, events []corelib.Event) {
 			a.selectedKey.Set(activeID)
 		}
 		a.lastActiveKey = activeID
+		// 当前使用的 Key 变化时，后台探测其证书是否支持驱动交叉签名
+		if activeID != a.lastProbeKey {
+			a.lastProbeKey = activeID
+			go func() {
+				_, _, _ = corelib.Command("cert.probe", nil)
+			}()
+		}
 		selKey := a.selectedKey.Get()
 		keyFound := false
 		for _, k := range st.Keys {

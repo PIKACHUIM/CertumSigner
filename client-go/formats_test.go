@@ -74,6 +74,7 @@ func TestAllFormatsWithMock(t *testing.T) {
 	ok, msg, err := corelib.Command("settings.save", map[string]any{
 		"server": server.URL, "api_key": "csk_test_mock", "algorithms": []string{"sha256"},
 		"timestamp": false, "backup": false, "skip_signed": false, "detached": false,
+		"ignore_usage": false, "driver_cross": false, "tsa_proxy": false,
 	})
 	if err != nil || !ok {
 		t.Fatalf("保存测试设置失败：%v %s", err, msg)

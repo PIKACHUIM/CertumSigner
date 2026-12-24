@@ -22,6 +22,8 @@ struct SignOptions {
     bool self_check = true;
     /** 为任意文件生成分离式签名 <文件>.p7s，而不是原地嵌入 */
     bool detached = false;
+    /** 驱动交叉签名：在 PE / .cat 的证书链里内置对应 Microsoft 交叉证书 */
+    bool driver_cross = false;
     /** 无视证书签名类型限制（客户端设置勾选时透传给 Worker） */
     bool ignore_usage = false;
 
@@ -98,6 +100,8 @@ private:
 
     std::string certificate_pem_;
     std::vector<std::string> chain_pem_;
+    /** 驱动交叉签名时追加到 PE / .cat 证书链末尾的交叉证书与 Microsoft 根 */
+    std::vector<std::string> driver_cross_pems_;
     std::string subject_;
     std::string fingerprint_;
     std::string card_serial_;

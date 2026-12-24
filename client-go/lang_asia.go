@@ -208,11 +208,14 @@ usage.code=程式碼簽章
 usage.document=文件簽章
 usage.digest=摘要 / 分離簽章 / 安裝包
 usage.kernel=核心模組
-usage.kernel_cross=核心交叉簽章
 usage.unknown=未知用途
 sign.usageFiltered=%d 個檔案與目前憑證類型不符，已忽略
 err.badPassword=帳號密碼不正確
-err.passwordRequired=請輸入帳號密碼`
+err.passwordRequired=請輸入帳號密碼
+sign.cert=簽章憑證
+sign.noCert=暫無已儲存的密鑰
+sign.driverCross=驅動交叉簽章
+sign.driverCrossHint=僅支援驅動交叉 CA 簽發的憑證`
 
 const jaRaw = `app.tag=クラウドコード署名
 nav.sign=署名
@@ -422,11 +425,14 @@ usage.code=コード署名
 usage.document=文書署名
 usage.digest=ダイジェスト / 分離署名 / パッケージ
 usage.kernel=カーネルモジュール
-usage.kernel_cross=カーネルクロス署名
 usage.unknown=不明な用途
 sign.usageFiltered=現在の証明書の種類と一致しない %d 件のファイルを無視しました
 err.badPassword=アカウントのパスワードが正しくありません
-err.passwordRequired=アカウントのパスワードを入力してください`
+err.passwordRequired=アカウントのパスワードを入力してください
+sign.cert=署名証明書
+sign.noCert=保存済みキーなし
+sign.driverCross=ドライバークロス署名
+sign.driverCrossHint=ドライバークロス署名 CA が発行した証明書のみ対応`
 
 const koRaw = `app.tag=클라우드 코드 서명
 nav.sign=서명
@@ -636,8 +642,11 @@ usage.code=코드 서명
 usage.document=문서 서명
 usage.digest=다이제스트 / 분리 서명 / 패키지
 usage.kernel=커널 모듈
-usage.kernel_cross=커널 교차 서명
 usage.unknown=알 수 없는 용도
 sign.usageFiltered=현재 인증서 유형과 맞지 않는 파일 %d개를 무시했습니다
 err.badPassword=계정 비밀번호가 올바르지 않습니다
-err.passwordRequired=계정 비밀번호를 입력하세요`
+err.passwordRequired=계정 비밀번호를 입력하세요
+sign.cert=서명 인증서
+sign.noCert=저장된 키 없음
+sign.driverCross=드라이버 교차 서명
+sign.driverCrossHint=드라이버 교차 서명 CA에서 발급한 인증서만 지원`

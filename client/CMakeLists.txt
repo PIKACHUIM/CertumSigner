@@ -44,6 +44,8 @@ add_executable(certumsigner
     src/api.cpp
     src/settings.cpp
     src/signer.cpp
+    src/driver_cross.cpp
+    src/driver_cross_certs.cpp
     src/scan.cpp
     src/keygen.cpp
 )
@@ -115,6 +117,8 @@ if(CS_BUILD_CAPI)
         src/api.cpp
         src/settings.cpp
         src/signer.cpp
+        src/driver_cross.cpp
+        src/driver_cross_certs.cpp
         src/scan.cpp
         src/keygen.cpp
     )

@@ -14,7 +14,7 @@ import (
 /* --------------------------------- 签名 --------------------------------- */
 
 var pickerTypes = []string{
-	".exe", ".dll", ".sys", ".efi", ".ocx", ".cpl", ".scr", ".node",
+	".exe", ".dll", ".sys", ".efi", ".ocx", ".cpl", ".scr", ".node", ".bin",
 	".cat", ".jar", ".apk", ".pdf", ".ko", ".docx", ".xlsx", ".pptx",
 	".rpm", ".deb", ".appimage", ".flatpak",
 }
@@ -32,8 +32,8 @@ func (a *App) pickFiles() {
 	if !st.Settings.Detached {
 		if st.Settings.IgnoreUsage {
 			options.Types = pickerTypes
-		} else if usage := a.activeUsage(); usage != "" {
-			options.Types = suffixesForUsage(usage, false)
+		} else if usages := a.activeUsages(); len(usages) > 0 {
+			options.Types = suffixesForUsages(usages, false)
 		} else {
 			options.Types = pickerTypes
 		}
@@ -352,14 +352,7 @@ func (a *App) verifySelected() {
 func (a *App) signPage() core.Node {
 	hoverDrop := core.NewSignal(a.cx, false)
 
-	checkbox := func(key string, field func(st *corelib.State) bool, patch func(v bool) map[string]any) core.Node {
-		testID := ""
-		switch key {
-		case "sign.detached":
-			testID = "chk-detached"
-		case "sign.skipSigned":
-			testID = "chk-skip"
-		}
+	checkbox := func(key, testID string, field func(st *corelib.State) bool, patch func(v bool) map[string]any) core.Node {
 		return ui.Checkbox{
 			TestID:   testID,
 			Checked:  func() bool { return field(a.st()) },
@@ -369,8 +362,47 @@ func (a *App) signPage() core.Node {
 		}
 	}
 
-	optionsRow := core.View{
-		Style: core.Style{Height: core.Pt(32), FlexShrink: core.NoShrink, Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
+	savedKeyOptions := func() []ui.Option[string] {
+		st := a.st()
+		out := make([]ui.Option[string], 0, len(st.Keys))
+		for _, k := range st.Keys {
+			if !k.Local || k.Orphan {
+				continue
+			}
+			label := k.Name
+			if label == "" {
+				label = k.ID
+			}
+			cert := k.CredentialLabel
+			if cert == "" {
+				cert = trIn(a.lang(), "keys.noCred")
+			}
+			label += " · " + cert + " · " + usageLabels(a.lang(), normalizeUsages(k.Usages, k.Usage))
+			out = append(out, ui.Option[string]{Value: k.ID, Label: label})
+		}
+		return out
+	}
+	signCertSelect := ui.Select[string]{
+		TestID:      "sign-cert",
+		OptionsFunc: savedKeyOptions,
+		Value: func() string {
+			if k := a.activeKey(); k != nil {
+				return k.ID
+			}
+			return ""
+		},
+		OnChange: func(id string) { a.switchSignKey(id) },
+		Disabled: func() bool { return a.st().Busy || len(savedKeyOptions()) == 0 },
+		PlaceholderFunc: func() string {
+			return a.tr("sign.noCert")
+		},
+		LabelFunc:  func() string { return a.tr("sign.cert") },
+		Style:      core.Style{Width: core.Pt(320), Height: core.Pt(34), FontSize: 13},
+		PopupStyle: core.Style{MinWidth: core.Pt(360)},
+	}
+
+	headerRow := core.View{
+		Style: core.Style{Height: core.Pt(36), FlexShrink: core.NoShrink, Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
 		Children: []core.Node{
 			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{
 				a.i18n("sign.queue", 14, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
@@ -379,27 +411,60 @@ func (a *App) signPage() core.Node {
 					func(p palette) core.Color { return p.Hover },
 					core.Style{Padding: core.Symmetric(1, 7), MinHeight: core.Pt(20)}),
 			}},
-			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12}, Children: []core.Node{
-				core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 16}, Children: []core.Node{
-					checkbox("sign.detached", func(st *corelib.State) bool { return st.Settings.Detached },
-						func(v bool) map[string]any { return map[string]any{"detached": v} }),
-					checkbox("sign.skipSigned", func(st *corelib.State) bool { return st.Settings.SkipSigned },
-						func(v bool) map[string]any { return map[string]any{"skip_signed": v} }),
-				}},
-				core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: []core.Node{
-					withID(a.smallButton(func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 72, 28), "file-add"),
-					withID(a.smallButton(func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 72, 28), "file-add-dir"),
-					withID(a.smallButton(func() string { return a.tr("sign.remove") }, func() {
-						idx := a.selectedFile.Get()
-						if idx >= 0 && idx < len(a.st().Files) {
-							a.cmd("files.remove", map[string]any{"index": idx})
-						}
-					}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 54, 28), "file-remove"),
-					withID(a.smallButton(func() string { return a.tr("sign.clear") }, func() {
-						a.cmd("files.clear", nil)
-					}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 54, 28), "file-clear"),
-				}},
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{
+				a.i18n("sign.cert", 12, core.FontWeightMedium, func(p palette) core.Color { return p.Muted }),
+				signCertSelect,
 			}},
+			a.growSpacer(),
+			core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: []core.Node{
+				withID(a.smallButton(func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 72, 28), "file-add"),
+				withID(a.smallButton(func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 72, 28), "file-add-dir"),
+				withID(a.smallButton(func() string { return a.tr("sign.remove") }, func() {
+					idx := a.selectedFile.Get()
+					if idx >= 0 && idx < len(a.st().Files) {
+						a.cmd("files.remove", map[string]any{"index": idx})
+					}
+				}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 54, 28), "file-remove"),
+				withID(a.smallButton(func() string { return a.tr("sign.clear") }, func() {
+					a.cmd("files.clear", nil)
+				}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 54, 28), "file-clear"),
+			}},
+		},
+	}
+
+	driverCrossSupported := func() bool { return a.st().DriverCrossChecked && a.st().DriverCrossSupported }
+	driverCrossCheck := ui.Checkbox{
+		TestID:   "chk-driver-cross",
+		Checked:  func() bool { return a.st().Settings.DriverCross && driverCrossSupported() },
+		Disabled: func() bool { return a.st().Busy || !driverCrossSupported() },
+		OnChange: func(v bool) {
+			if v && !driverCrossSupported() {
+				a.showToast(a.tr("sign.driverCrossHint"), false)
+				return
+			}
+			a.cmd("settings.save", map[string]any{"driver_cross": v})
+		},
+		TextFunc: func() string { return a.tr("sign.driverCross") },
+		Style:    core.Style{FontSize: 13},
+	}
+	driverHint := core.Show{
+		When: func() bool { return !driverCrossSupported() },
+		Then: func(cx *core.Scope) core.Node {
+			return a.text(func() string { return a.tr("sign.driverCrossHint") }, 11, core.FontWeightNormal,
+				func(p palette) core.Color { return p.Faint })
+		},
+	}
+	optionsRow := core.View{
+		Style: core.Style{Height: core.Pt(32), FlexShrink: core.NoShrink, Direction: core.Row, AlignItems: core.AlignCenter, Gap: 16, Wrap: core.Wrap},
+		Children: []core.Node{
+			checkbox("sign.detached", "chk-detached", func(st *corelib.State) bool { return st.Settings.Detached },
+				func(v bool) map[string]any { return map[string]any{"detached": v} }),
+			checkbox("sign.skipSigned", "chk-skip", func(st *corelib.State) bool { return st.Settings.SkipSigned },
+				func(v bool) map[string]any { return map[string]any{"skip_signed": v} }),
+			checkbox("set.backup", "chk-sign-backup", func(st *corelib.State) bool { return st.Settings.Backup },
+				func(v bool) map[string]any { return map[string]any{"backup": v} }),
+			driverCrossCheck,
+			driverHint,
 		},
 	}
 
@@ -498,8 +563,9 @@ func (a *App) signPage() core.Node {
 	}
 
 	return core.View{
-		Style: core.Style{Height: core.Pct(100), Gap: 12},
+		Style: core.Style{Height: core.Pct(100), Gap: 8},
 		Children: []core.Node{
+			headerRow,
 			optionsRow,
 			filePanel,
 		},

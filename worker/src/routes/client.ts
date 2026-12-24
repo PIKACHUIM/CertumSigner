@@ -11,6 +11,7 @@ import { authenticateUser, getUser, userExpired } from "../store/users";
 import {
   credentialKind,
   credentialUsage,
+  credentialUsages,
   getCredential,
   getCredentialDailyUsage,
   getCredentialTotalUsage,
@@ -53,8 +54,9 @@ interface KeyView {
   credentialLabel: string;
   /** 这套证书是否仍分配给当前账号；false 时这把 Key 已经签不了 */
   credentialAssigned: boolean;
-  /** 绑定证书的用途：code / document / digest / kernel / kernel_cross */
+  /** 绑定证书的用途（多选）：code / document / digest / kernel */
   usage: string;
+  usages: string[];
   enabled: boolean;
   dailyQuota: number;
   usedToday: number;
@@ -68,6 +70,7 @@ interface CredentialView {
   email: string;
   kind: string;
   usage: string;
+  usages: string[];
   dailyQuota: number;
   totalQuota: number;
   usedToday: number;
@@ -92,7 +95,9 @@ function keyView(
   credentialAssigned = true,
   usage = "code",
   usedToday = 0,
+  usages: string[] = [],
 ): KeyView {
+  const list = usages.length > 0 ? usages : [usage];
   return {
     id: record.id,
     name: record.name,
@@ -100,7 +105,8 @@ function keyView(
     credentialId: record.credentialId,
     credentialLabel,
     credentialAssigned,
-    usage,
+    usage: list[0] ?? "code",
+    usages: list,
     enabled: record.enabled,
     dailyQuota: record.dailyQuota,
     usedToday,
@@ -121,12 +127,14 @@ async function keyViews(
     keys.map(async (key) => {
       const cred = byId.get(key.credentialId);
       const usedToday = await getDailyUsage(env, key.id);
+      const usages = cred ? credentialUsages(cred) : [];
       return keyView(
         key,
         cred ? cred.label || cred.email : "",
         assignedIds.includes(key.credentialId),
-        cred ? credentialUsage(cred) : "code",
+        usages[0] ?? "code",
         usedToday,
+        usages,
       );
     }),
   );
@@ -140,17 +148,21 @@ async function credentialViews(
   return Promise.all(
     credentials
       .filter((cred) => assignedIds.includes(cred.id))
-      .map(async (cred): Promise<CredentialView> => ({
-        id: cred.id,
-        label: cred.label,
-        email: cred.email,
-        kind: credentialKind(cred),
-        usage: credentialUsage(cred),
-        dailyQuota: cred.dailyQuota ?? 0,
-        totalQuota: cred.totalQuota ?? 0,
-        usedToday: await getCredentialDailyUsage(env, cred.id),
-        usedTotal: await getCredentialTotalUsage(env, cred.id),
-      })),
+      .map(async (cred): Promise<CredentialView> => {
+        const usages = credentialUsages(cred);
+        return {
+          id: cred.id,
+          label: cred.label,
+          email: cred.email,
+          kind: credentialKind(cred),
+          usage: usages[0] ?? credentialUsage(cred),
+          usages,
+          dailyQuota: cred.dailyQuota ?? 0,
+          totalQuota: cred.totalQuota ?? 0,
+          usedToday: await getCredentialDailyUsage(env, cred.id),
+          usedTotal: await getCredentialTotalUsage(env, cred.id),
+        };
+      }),
   );
 }
 
@@ -407,7 +419,8 @@ secure.post("/keys", async (c) => {
   try {
     const cred = await getCredential(c.env, credentialId);
     const label = cred?.label ?? "";
-    const usage = cred ? credentialUsage(cred) : "code";
+    const usages = cred ? credentialUsages(cred) : ["code" as const];
+    const usage = usages[0] ?? "code";
     // Key 级额度只能由管理员设置：用户自建一律不限，避免自己建把额度限制绕过去
     if (localHash) {
       const record = await createApiKeyFromHash(c.env, {
@@ -419,7 +432,7 @@ secure.post("/keys", async (c) => {
         hash: localHash,
         prefix: localPrefix,
       });
-      return c.json({ ok: true, key: keyView(record, label, true, usage) });
+      return c.json({ ok: true, key: keyView(record, label, true, usage, 0, usages) });
     }
 
     const created = await createApiKey(c.env, {
@@ -432,7 +445,7 @@ secure.post("/keys", async (c) => {
     return c.json({
       ok: true,
       plaintext: created.plaintext,
-      key: keyView(created.record, label, true, usage),
+      key: keyView(created.record, label, true, usage, 0, usages),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -469,17 +482,18 @@ secure.post("/keys/:id/reveal", async (c) => {
   try {
     const cred = await getCredential(c.env, record.credentialId);
     const label = cred?.label ?? "";
-    const usage = cred ? credentialUsage(cred) : "code";
+    const usages = cred ? credentialUsages(cred) : ["code" as const];
+    const usage = usages[0] ?? "code";
     // 新版客户端：新明文也在本地生成，服务端只接收哈希
     if (localHash) {
       const rotated = await rotateApiKeyToHash(c.env, id, localHash, localPrefix);
       if (!rotated) return fail(c, 404, "key_not_found", "找不到该 Key");
-      return c.json({ ok: true, key: keyView(rotated, label, true, usage) });
+      return c.json({ ok: true, key: keyView(rotated, label, true, usage, 0, usages) });
     }
 
     const rotated = await rotateApiKey(c.env, id);
     if (!rotated) return fail(c, 404, "key_not_found", "找不到该 Key");
-    return c.json({ ok: true, plaintext: rotated.plaintext, key: keyView(rotated.record, label, true, usage) });
+    return c.json({ ok: true, plaintext: rotated.plaintext, key: keyView(rotated.record, label, true, usage, 0, usages) });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return fail(c, 400, "rotate_failed", message);

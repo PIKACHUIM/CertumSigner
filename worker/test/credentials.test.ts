@@ -208,10 +208,20 @@ test("证书用途与签名格式、凭据类型匹配", () => {
   // .cat 与分离式签名无视证书用途；ignoreUsage 可跳过用途检查
   const code = { kind: "certum", usage: "code" } as CredentialRecord;
   assert.doesNotThrow(() => assertUsageForFormat(code, "cat"));
+  assert.doesNotThrow(() => assertUsageForFormat(code, "sys")); // WHQL 普通代码签名可签 .sys
   assert.doesNotThrow(() => assertUsageForFormat(code, "detached"));
-  assert.throws(() => assertUsageForFormat(code, "sys"), /不能用于 sys/);
-  assert.doesNotThrow(() => assertUsageForFormat(code, "sys", { ignoreUsage: true }));
+  assert.throws(() => assertUsageForFormat(code, "pdf"), /不能用于 pdf/);
+  assert.doesNotThrow(() => assertUsageForFormat(code, "pdf", { ignoreUsage: true }));
   assert.throws(() => assertUsageForFormat(openpgp, "cat"), /X\.509/);
+
+  // 多选用途：同时勾选代码与内核后，PE 与 .ko 都可签
+  const multi = { kind: "certum", usages: ["code", "kernel"] } as CredentialRecord;
+  assert.doesNotThrow(() => assertUsageForFormat(multi, "pe"));
+  assert.doesNotThrow(() => assertUsageForFormat(multi, "ko"));
+  assert.throws(() => assertUsageForFormat(multi, "pdf"), /不能用于 pdf/);
+  // 旧的 kernel_cross 归并到 code
+  const legacy = { kind: "certum", usage: "kernel_cross" } as unknown as CredentialRecord;
+  assert.doesNotThrow(() => assertUsageForFormat(legacy, "sys"));
 });
 
 test("严格签名模式与直传按凭据保存，新凭据默认严格且不允许直传", async () => {

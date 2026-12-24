@@ -175,7 +175,7 @@ func (a *App) appLogo(size core.Points, _ core.Points) core.View { return appIco
 
 func usageLabelKey(usage string) string {
 	switch usage {
-	case "code":
+	case "code", "kernel_cross":
 		return "usage.code"
 	case "document":
 		return "usage.document"
@@ -183,13 +183,52 @@ func usageLabelKey(usage string) string {
 		return "usage.digest"
 	case "kernel":
 		return "usage.kernel"
-	case "kernel_cross":
-		return "usage.kernel_cross"
 	}
 	return "usage.unknown"
 }
 
 func usageLabel(lang, usage string) string { return trIn(lang, usageLabelKey(usage)) }
+
+// normalizeUsages 统一成去重后的多用途列表（旧版 kernel_cross 归并到 code）。
+func normalizeUsages(list []string, fallback string) []string {
+	order := []string{"code", "document", "digest", "kernel"}
+	seen := map[string]bool{}
+	add := func(raw string) {
+		u := raw
+		if u == "kernel_cross" {
+			u = "code"
+		}
+		switch u {
+		case "code", "document", "digest", "kernel":
+			seen[u] = true
+		}
+	}
+	for _, u := range list {
+		add(u)
+	}
+	if len(seen) == 0 && fallback != "" {
+		add(fallback)
+	}
+	out := make([]string, 0, len(seen))
+	for _, u := range order {
+		if seen[u] {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+func usageLabels(lang string, usages []string) string {
+	norm := normalizeUsages(usages, "")
+	if len(norm) == 0 {
+		return usageLabel(lang, "unknown")
+	}
+	parts := make([]string, 0, len(norm))
+	for _, u := range norm {
+		parts = append(parts, usageLabel(lang, u))
+	}
+	return strings.Join(parts, " / ")
+}
 
 func quotaText(lang string, used, quota int) string {
 	if used < 0 {
@@ -205,27 +244,39 @@ func quotaText(lang string, used, quota int) string {
 	return trfIn(lang, "quota.unlimited", used)
 }
 
-// suffixesForUsage 按证书用途返回允许添加的后缀；.cat 无视证书类型，始终允许。
-func suffixesForUsage(usage string, ignore bool) []string {
-	if ignore || usage == "" {
+// suffixesForUsages 按证书用途（可多选）返回允许添加的后缀并集；.cat 无视证书类型，始终允许。
+func suffixesForUsages(usages []string, ignore bool) []string {
+	if ignore {
 		return append([]string{}, pickerTypes...)
 	}
-	var out []string
-	switch usage {
-	case "code":
-		out = []string{".exe", ".dll", ".ocx", ".cpl", ".scr", ".node", ".jar", ".apk"}
-	case "document":
-		out = []string{".pdf", ".docx", ".xlsx", ".pptx"}
-	case "kernel":
-		out = []string{".ko", ".efi"}
-	case "kernel_cross":
-		out = []string{".sys"}
-	case "digest":
-		out = []string{".rpm", ".deb", ".appimage", ".flatpak"}
-	default:
+	norm := normalizeUsages(usages, "")
+	if len(norm) == 0 {
 		return append([]string{}, pickerTypes...)
 	}
-	out = append(out, ".cat")
+	seen := map[string]bool{}
+	out := make([]string, 0, 16)
+	add := func(list []string) {
+		for _, s := range list {
+			if seen[s] {
+				continue
+			}
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, u := range norm {
+		switch u {
+		case "code":
+			add([]string{".exe", ".dll", ".ocx", ".cpl", ".scr", ".node", ".bin", ".sys", ".jar", ".apk"})
+		case "document":
+			add([]string{".pdf", ".docx", ".xlsx", ".pptx"})
+		case "kernel":
+			add([]string{".ko", ".efi"})
+		case "digest":
+			add([]string{".rpm", ".deb", ".appimage", ".flatpak"})
+		}
+	}
+	add([]string{".cat"})
 	return out
 }
 
@@ -291,14 +342,36 @@ func (a *App) activeCredential() *corelib.CredentialItem {
 	return nil
 }
 
-func (a *App) activeUsage() string {
-	if k := a.activeKey(); k != nil && k.Usage != "" {
-		return k.Usage
+func keyUsages(k *corelib.KeyItem) []string {
+	if k == nil {
+		return nil
 	}
-	if c := a.activeCredential(); c != nil {
-		return c.Usage
+	return normalizeUsages(k.Usages, k.Usage)
+}
+
+func credentialUsages(c *corelib.CredentialItem) []string {
+	if c == nil {
+		return nil
 	}
-	return ""
+	return normalizeUsages(c.Usages, c.Usage)
+}
+
+func (a *App) activeUsages() []string {
+	if k := a.activeKey(); k != nil {
+		if list := keyUsages(k); len(list) > 0 {
+			return list
+		}
+	}
+	return credentialUsages(a.activeCredential())
+}
+
+func (a *App) displayUsages() []string {
+	if k := a.displayKey(); k != nil {
+		if list := keyUsages(k); len(list) > 0 {
+			return list
+		}
+	}
+	return credentialUsages(a.displayCredential())
 }
 
 /* -------------------------------- 应用壳层 ------------------------------- */
@@ -906,7 +979,7 @@ func (a *App) keyRow(item func() corelib.KeyItem, index func() int) core.Node {
 				line = trIn(lang, "keys.cred") + " " + tail
 			}
 		}
-		line += "  ·  " + trIn(lang, "keys.usage") + "：" + usageLabel(lang, k.Usage)
+		line += "  ·  " + trIn(lang, "keys.usage") + "：" + usageLabels(lang, normalizeUsages(k.Usages, k.Usage))
 		if !k.Enabled {
 			line += "  ·  " + trIn(lang, "keys.disabled")
 		}
@@ -1010,6 +1083,23 @@ func (a *App) useSelectedKey() {
 		return
 	}
 	a.performUse(k.ID, "")
+}
+
+// switchSignKey 在签名页切换签名证书（仅限本机已保存的 Key，即已绑定证书的密钥）。
+func (a *App) switchSignKey(id string) {
+	if id == "" {
+		return
+	}
+	if id == a.activeLocalKeyID() {
+		return
+	}
+	oldID := a.activeLocalKeyID()
+	if oldID != "" && oldID != id {
+		a.switchTarget.Set(id)
+		a.switchOpen.Set(true)
+		return
+	}
+	a.performUse(id, "")
 }
 
 // performUse 切换 Key：本机已有明文直接切换，否则先输入账号密码换发；forgetID 不为空时成功后忘记旧密钥。
@@ -1132,8 +1222,8 @@ func (a *App) credSelectNode(width core.Points) ui.Select[string] {
 					}
 					label += c.Email
 				}
-				if c.Usage != "" {
-					label += " · " + usageLabel(a.lang(), c.Usage)
+				if c.Usage != "" || len(c.Usages) > 0 {
+					label += " · " + usageLabels(a.lang(), normalizeUsages(c.Usages, c.Usage))
 				}
 				out = append(out, ui.Option[string]{Value: c.ID, Label: label})
 			}
@@ -1235,24 +1325,19 @@ func (a *App) keysPage() core.Node {
 		if k == nil && c == nil {
 			return ""
 		}
-		label, usage := "", ""
+		label := ""
 		if k != nil {
 			label = k.CredentialLabel
-			usage = k.Usage
 		}
-		if c != nil {
-			if label == "" {
-				label = c.Label
-			}
-			if usage == "" {
-				usage = c.Usage
-			}
+		if label == "" && c != nil {
+			label = c.Label
 		}
 		if label == "" {
 			label = "—"
 		}
-		types := suffixesForUsage(usage, st.Settings.IgnoreUsage)
-		return a.tr("keys.currentCert") + "：" + label + "（" + usageLabel(a.lang(), usage) + "）  ·  " +
+		usages := a.displayUsages()
+		types := suffixesForUsages(usages, st.Settings.IgnoreUsage)
+		return a.tr("keys.currentCert") + "：" + label + "（" + usageLabels(a.lang(), usages) + "）  ·  " +
 			a.tr("keys.supported") + "：" + strings.Join(types, " ")
 	}
 	quotaLine := func() string {

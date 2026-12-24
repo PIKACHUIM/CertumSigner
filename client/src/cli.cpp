@@ -223,7 +223,7 @@ bool parse_args(int argc, char **argv, ParsedArgs &out, std::string &err) {
 
 bool is_signable_extension(const std::string &path) {
     const std::string lower = to_lower(path);
-    const char *extensions[] = {".exe", ".dll", ".sys", ".ocx", ".cpl", ".efi", ".scr", ".node", ".cat",
+    const char *extensions[] = {".exe", ".dll", ".sys", ".ocx", ".cpl", ".efi", ".scr", ".node", ".bin", ".cat",
                                 ".jar", ".apk", ".pdf", ".ko", ".docx", ".xlsx", ".pptx",
                                 ".rpm", ".deb", ".appimage", ".flatpak"};
     for (const char *ext : extensions) {

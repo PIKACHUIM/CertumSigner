@@ -22,7 +22,7 @@ import {
 import type { SystemSettings } from "../store/settings";
 import type { RuntimeConfig } from "../store/config";
 import { totalUsed } from "../lib/quota.ts";
-import { credentialDirectUpload, credentialStrictSigning } from "../store/credentials.ts";
+import { credentialDirectUpload, credentialStrictSigning, credentialUsages } from "../store/credentials.ts";
 
 export interface CredentialStatus {
   sessionExpiresAt?: number;
@@ -653,7 +653,7 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
     .map((cred) => {
       const status = data.statuses[cred.id] ?? {};
       const kind = cred.kind ?? "certum";
-      const usage = cred.usage ?? "code";
+      const usages = credentialUsages(cred);
       const isCertum = kind === "certum";
       const scanMode = cred.scanMode ?? "off";
       const scanText =
@@ -663,7 +663,9 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
               n: cred.scanMaxRisk ?? 0,
             })}`;
       const kindLabel = t(`cred.kind.${kind}` as Parameters<Translate>[0]);
-      const usageLabel = t(`cred.usage.${usage}` as Parameters<Translate>[0]);
+      const usageLabel = usages
+        .map((item) => t(`cred.usage.${item}` as Parameters<Translate>[0]))
+        .join(" / ");
       const strictMode = credentialStrictSigning(cred);
       const directMode = credentialDirectUpload(cred);
       const modeLabel = strictMode
@@ -740,11 +742,15 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
     `<option value="${value}"${value === selected ? " selected" : ""}>${escapeHtml(
       t(`cred.kind.${value}` as Parameters<Translate>[0]),
     )}</option>`;
-  const usageOption = (value: string, selected: string) =>
-    `<option value="${value}"${value === selected ? " selected" : ""}>${escapeHtml(
-      t(`cred.usage.${value}` as Parameters<Translate>[0]),
-    )}</option>`;
-  const usageOptions = () => ["code", "document", "digest", "kernel", "kernel_cross"].map((item) => usageOption(item, "code")).join("");
+  const usageChecks = (selected: string[]) =>
+    ["code", "document", "digest", "kernel"]
+      .map(
+        (value) =>
+          `<label><input type="checkbox" name="usages" value="${value}" ${
+            selected.includes(value) ? "checked" : ""
+          }> ${escapeHtml(t(`cred.usage.${value}` as Parameters<Translate>[0]))}</label>`,
+      )
+      .join("");
 
   const createDialog = formModal({
     id: "dlg-cred-new",
@@ -764,9 +770,10 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
           "openpgp",
         )}${kindOption("proxy", "proxy")}</select>
       </label>
-      <label class="field">${escapeHtml(t("cred.usage"))}
-        <select name="usage">${usageOptions()}</select>
-      </label>
+      <div class="field wide">${escapeHtml(t("cred.usage"))}
+        <input type="hidden" name="usagesForm" value="1">
+        <div class="checks">${usageChecks(["code"])}</div>
+      </div>
       <label class="field">${escapeHtml(t("cred.dailyQuotaField"))}
         <input type="number" name="dailyQuota" min="0" value="0">
       </label>
@@ -833,11 +840,8 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
   const editDialogs = data.credentials
     .map((cred) => {
       const kind = cred.kind ?? "certum";
-      const usage = cred.usage ?? "code";
+      const usages = credentialUsages(cred);
       const kindLabel = t(`cred.kind.${kind}` as Parameters<Translate>[0]);
-      const usageSelect = ["code", "document", "digest", "kernel", "kernel_cross"]
-        .map((item) => usageOption(item, usage))
-        .join("");
       let kindFields = "";
       if (kind === "certum") {
         kindFields = `<label class="field">${escapeHtml(t("cred.email"))}
@@ -897,9 +901,10 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
             <input type="text" name="label" value="${escapeHtml(cred.label)}">
           </label>
           <div class="field">${escapeHtml(t("cred.kind"))}<div>${pill(kindLabel, "muted")}</div></div>
-          <label class="field">${escapeHtml(t("cred.usage"))}
-            <select name="usage">${usageSelect}</select>
-          </label>
+          <div class="field wide">${escapeHtml(t("cred.usage"))}
+            <input type="hidden" name="usagesForm" value="1">
+            <div class="checks">${usageChecks(usages)}</div>
+          </div>
           <label class="field">${escapeHtml(t("cred.dailyQuotaField"))}
             <input type="number" name="dailyQuota" min="0" value="${cred.dailyQuota ?? 0}">
           </label>

@@ -208,11 +208,14 @@ usage.code=Assinatura de código
 usage.document=Assinatura de documentos
 usage.digest=Resumo / assinatura destacada / pacotes
 usage.kernel=Módulo do kernel
-usage.kernel_cross=Assinatura cruzada do kernel
 usage.unknown=Uso desconhecido
 sign.usageFiltered=%d arquivos não correspondem ao tipo do certificado atual e foram ignorados
 err.badPassword=Senha da conta incorreta
-err.passwordRequired=A senha da conta é obrigatória`
+err.passwordRequired=A senha da conta é obrigatória
+sign.cert=Certificado de assinatura
+sign.noCert=Nenhuma chave salva
+sign.driverCross=Assinatura cruzada de driver
+sign.driverCrossHint=Somente certificados emitidos por uma AC de assinatura cruzada de driver são suportados`
 
 const ruRaw = `app.tag=Облачная подпись кода
 nav.sign=Подпись
@@ -422,11 +425,14 @@ usage.code=Подпись кода
 usage.document=Подпись документов
 usage.digest=Хеш / отдельная подпись / пакеты
 usage.kernel=Модуль ядра
-usage.kernel_cross=Кросс-подпись ядра
 usage.unknown=Неизвестное назначение
 sign.usageFiltered=Пропущено файлов, не подходящих к типу текущего сертификата: %d
 err.badPassword=Неверный пароль учётной записи
-err.passwordRequired=Требуется пароль учётной записи`
+err.passwordRequired=Требуется пароль учётной записи
+sign.cert=Сертификат подписи
+sign.noCert=Нет сохранённого ключа
+sign.driverCross=Кросс-подпись драйвера
+sign.driverCrossHint=Поддерживаются только сертификаты, выпущенные УЦ кросс-подписи драйверов`
 
 const plRaw = `app.tag=Chmurowe podpisywanie kodu
 nav.sign=Podpisz
@@ -636,8 +642,11 @@ usage.code=Podpisywanie kodu
 usage.document=Podpisywanie dokumentów
 usage.digest=Skrót / podpis odłączony / pakiety
 usage.kernel=Moduł jądra
-usage.kernel_cross=Podpis krzyżowy jądra
 usage.unknown=Nieznane przeznaczenie
 sign.usageFiltered=Zignorowano %d plików niezgodnych z typem bieżącego certyfikatu
 err.badPassword=Nieprawidłowe hasło konta
-err.passwordRequired=Wymagane hasło konta`
+err.passwordRequired=Wymagane hasło konta
+sign.cert=Certyfikat podpisu
+sign.noCert=Brak zapisanego klucza
+sign.driverCross=Podpis krzyżowy sterownika
+sign.driverCrossHint=Obsługiwane są tylko certyfikaty wystawione przez CA podpisu krzyżowego sterowników`

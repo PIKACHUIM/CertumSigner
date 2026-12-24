@@ -64,15 +64,17 @@ export interface CardCache {
 /** Certum 凭据：邮箱 + TOTP 种子 + 要用的证书指纹，存在 KV 里可以配多套 */
 export type CredentialKind = "certum" | "x509" | "openpgp" | "proxy";
 
-/** 证书用途：不同用途对应允许签名的文件类别，默认普通代码 */
-export type CertUsage = "code" | "document" | "digest" | "kernel" | "kernel_cross";
+/** 证书用途（可多选）：不同用途对应允许签名的文件类别，默认普通代码 */
+export type CertUsage = "code" | "document" | "digest" | "kernel";
 
 export interface CredentialRecord {
   id: string;
   label: string;
   /** 凭据来源；旧记录没有该字段，按 certum 处理 */
   kind?: CredentialKind;
-  /** 证书用途；旧记录没有该字段，按 code 处理 */
+  /** 证书用途（多选）；旧记录没有 usages 时回退到 usage */
+  usages?: CertUsage[];
+  /** 旧版单选用途字段，保留以兼容旧数据；新记录写入 usages 的第一项 */
   usage?: CertUsage;
   email: string;
   /** otpauth:// URI，secret 就在里面（kind=certum） */

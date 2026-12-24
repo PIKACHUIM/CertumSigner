@@ -35,18 +35,19 @@ func TestMain(m *testing.M) {
 }
 
 type mockKey struct {
-	ID                 string `json:"id"`
-	Name               string `json:"name"`
-	Prefix             string `json:"prefix"`
-	CredentialID       string `json:"credentialId"`
-	CredentialLabel    string `json:"credentialLabel"`
-	CredentialAssigned bool   `json:"credentialAssigned"`
-	Usage              string `json:"usage"`
-	Enabled            bool   `json:"enabled"`
-	DailyQuota         int    `json:"dailyQuota"`
-	UsedToday          int    `json:"usedToday"`
-	TotalSigns         int    `json:"totalSigns"`
-	CreatedAt          int64  `json:"createdAt"`
+	ID                 string   `json:"id"`
+	Name               string   `json:"name"`
+	Prefix             string   `json:"prefix"`
+	CredentialID       string   `json:"credentialId"`
+	CredentialLabel    string   `json:"credentialLabel"`
+	CredentialAssigned bool     `json:"credentialAssigned"`
+	Usage              string   `json:"usage"`
+	Usages             []string `json:"usages"`
+	Enabled            bool     `json:"enabled"`
+	DailyQuota         int      `json:"dailyQuota"`
+	UsedToday          int      `json:"usedToday"`
+	TotalSigns         int      `json:"totalSigns"`
+	CreatedAt          int64    `json:"createdAt"`
 }
 
 type mockWorker struct {
@@ -68,8 +69,8 @@ type mockWorker struct {
 func newMockWorker() *mockWorker {
 	m := &mockWorker{keys: map[string]*mockKey{}, nextID: 2}
 	m.keys["key-1"] = &mockKey{ID: "key-1", Name: "laptop", Prefix: "csk_abc12345", CredentialID: "cred-1",
-		CredentialLabel: "Code Signing", CredentialAssigned: true, Usage: "code", Enabled: true, DailyQuota: 100,
-		UsedToday: 7, TotalSigns: 40, CreatedAt: 1760000000}
+		CredentialLabel: "Code Signing", CredentialAssigned: true, Usage: "code", Usages: []string{"code", "kernel"},
+		Enabled: true, DailyQuota: 100, UsedToday: 7, TotalSigns: 40, CreatedAt: 1760000000}
 	m.order = []string{"key-1"}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -129,9 +130,9 @@ func (m *mockWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"quota": map[string]any{"dailyQuota": 100, "dailyUsed": 5, "totalQuota": 1000, "totalUsed": 20},
 			"credentials": []map[string]any{
 				{"id": "cred-1", "label": "Code Signing", "email": "tester@example.com", "kind": "certum", "usage": "code",
-					"dailyQuota": 0, "totalQuota": 0, "usedToday": 0, "usedTotal": 0},
+					"usages": []string{"code", "kernel"}, "dailyQuota": 0, "totalQuota": 0, "usedToday": 0, "usedTotal": 0},
 				{"id": "cred-2", "label": "Docs", "email": "docs@example.com", "kind": "certum", "usage": "document",
-					"dailyQuota": 30, "totalQuota": 300, "usedToday": 2, "usedTotal": 10},
+					"usages": []string{"document"}, "dailyQuota": 30, "totalQuota": 300, "usedToday": 2, "usedTotal": 10},
 			}, "keys": keys})
 	case r.Method == "GET" && r.URL.Path == "/api/client/session":
 		m.sessionHits.Add(1)
@@ -145,7 +146,7 @@ func (m *mockWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "expiresAt": 1900000000,
 			"user":        map[string]any{"username": "tester@example.com"},
 			"quota":       map[string]any{"dailyQuota": 100, "dailyUsed": 5, "totalQuota": 1000, "totalUsed": 20},
-			"credentials": []map[string]any{{"id": "cred-1", "label": "Code Signing", "email": "tester@example.com", "kind": "certum", "usage": "code"}, {"id": "cred-2", "label": "Docs", "email": "docs@example.com", "kind": "certum", "usage": "document"}},
+			"credentials": []map[string]any{{"id": "cred-1", "label": "Code Signing", "email": "tester@example.com", "kind": "certum", "usage": "code", "usages": []string{"code", "kernel"}}, {"id": "cred-2", "label": "Docs", "email": "docs@example.com", "kind": "certum", "usage": "document", "usages": []string{"document"}}},
 			"keys":        keys})
 	case r.Method == "POST" && r.URL.Path == "/api/client/keys":
 		var body struct {
@@ -171,12 +172,14 @@ func (m *mockWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.nextID++
 		label := "Code Signing"
 		usage := "code"
+		usages := []string{"code", "kernel"}
 		if body.CredentialID == "cred-2" {
 			label = "Docs"
 			usage = "document"
+			usages = []string{"document"}
 		}
 		key := &mockKey{ID: id, Name: body.Name, Prefix: body.Prefix, CredentialID: body.CredentialID,
-			CredentialLabel: label, CredentialAssigned: true, Usage: usage, Enabled: true, DailyQuota: 0, CreatedAt: 1760001000}
+			CredentialLabel: label, CredentialAssigned: true, Usage: usage, Usages: usages, Enabled: true, DailyQuota: 0, CreatedAt: 1760001000}
 		m.keys[id] = key
 		m.order = append(m.order, id)
 		m.mu.Unlock()
@@ -310,9 +313,13 @@ func TestUIWorkflow(t *testing.T) {
 		return !st.Settings.RememberPassword && st.Settings.SavedPassword == "" &&
 			st.Quota.DailyQuota == 100 && st.Quota.DailyUsed == 5 && st.Quota.TotalQuota == 1000 && st.Quota.TotalUsed == 20 &&
 			len(st.Keys) == 1 && st.Keys[0].Usage == "code" && st.Keys[0].UsedToday == 7 &&
-			len(st.Credentials) == 2 && st.Credentials[1].Usage == "document" && st.Credentials[1].TotalQuota == 300
-	}, "登录后同步配额、证书用途与用量")
+			len(st.Keys[0].Usages) == 2 && st.Keys[0].Usages[0] == "code" && st.Keys[0].Usages[1] == "kernel" &&
+			len(st.Credentials) == 2 && st.Credentials[1].Usage == "document" && st.Credentials[1].TotalQuota == 300 &&
+			len(st.Credentials[0].Usages) == 2 && st.Credentials[0].Usages[1] == "kernel"
+	}, "登录后同步配额、证书多选用途与用量")
 	app.Find("text:/已用 5 \\/ 总计 100 \\/ 可用 95/")
+	// 凭据类型支持多选用途，界面展示全部类型
+	app.WaitFor("text:/代码签名 \\/ 内核模块/ >> nth=0", 2*time.Second)
 
 	// 3. 新建 Key（列表右上角按钮打开弹窗，在证书下拉里选第二张证书 Docs；需要输入密码并勾选记住密码）
 	app.Press("id:key-new")
@@ -379,6 +386,37 @@ func TestUIWorkflow(t *testing.T) {
 	if mock.revealHits.Load() != 2 {
 		t.Fatalf("reveal 请求次数 = %d，期望 2", mock.revealHits.Load())
 	}
+
+	// 5.5 签名页：切换签名证书（只有一个证书选择器）、备份原文件、驱动交叉选项
+	waitSnapshot(t, func(st corelib.State) bool { return st.DriverCrossChecked && !st.DriverCrossSupported }, "探测到当前证书不支持驱动交叉签名")
+	app.Press("id:nav-sign")
+	app.WaitFor("id:sign-cert", 2*time.Second)
+	app.WaitFor("id:chk-sign-backup", 2*time.Second)
+	app.WaitFor("id:chk-driver-cross", 2*time.Second)
+	if !app.Find("id:chk-driver-cross").Props.Disabled {
+		t.Fatalf("非驱动交叉 CA 证书不应允许勾选驱动交叉签名")
+	}
+	app.Find("text:/仅支持驱动交叉 CA 签发的证书/")
+	// 备份原文件与设置页同步
+	app.Press("id:chk-sign-backup")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Backup }, "签名页开启备份原文件")
+	app.Press("id:chk-sign-backup")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.Backup }, "签名页关闭备份原文件")
+	// 签名页证书下拉：从 key-2(Docs) 切到 key-1(Code Signing)
+	app.Press("id:sign-cert")
+	app.WaitFor("id:sign-cert-0", 2*time.Second)
+	app.Press("id:sign-cert-0")
+	app.WaitFor("id:switch-keep", 2*time.Second)
+	app.Press("id:switch-keep")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.KeyName == "laptop" }, "签名页切换签名证书到 key-1")
+	app.Press("id:sign-cert")
+	app.WaitFor("id:sign-cert-1", 2*time.Second)
+	app.Press("id:sign-cert-1")
+	app.WaitFor("id:switch-keep", 2*time.Second)
+	app.Press("id:switch-keep")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.KeyName == "work" }, "签名页切回 key-2")
+	app.Press("id:nav-keys")
+	app.WaitFor("id:key-row-key-2", 2*time.Second)
 
 	// 6. 删除 key-2
 	app.Press("id:key-row-key-2")
@@ -712,6 +750,133 @@ func TestUIWorkflow(t *testing.T) {
 	app.Press("id:confirm-ok")
 	app.WaitFor("id:login-submit", 2*time.Second)
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.APIKey == "" && st.Page == "login" }, "重新登录清空 Key")
+}
+
+// newCrossMockWorker 生成一个模拟 Worker：叶子证书由「Certum Trusted Network CA」签发（命中内置驱动交叉证书），
+// 用于验证驱动交叉签名会写入 Microsoft 交叉证书与根证书标记；chain 返回空（只有叶子证书）。
+func newCrossMockWorker() *mockWorker {
+	m := newMockWorker()
+	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1001),
+		Subject: pkix.Name{
+			Country:            []string{"PL"},
+			Organization:       []string{"Unizeto Technologies S.A."},
+			OrganizationalUnit: []string{"Certum Certification Authority"},
+			CommonName:         "Certum Trusted Network CA",
+		},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		panic(err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		panic(err)
+	}
+	leafKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(2002),
+		Subject:               pkix.Name{CommonName: "Certum Cross Test Signer", Organization: []string{"Test"}},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		BasicConstraintsValid: true,
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
+	if err != nil {
+		panic(err)
+	}
+	m.signKey = leafKey
+	m.certPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}))
+	return m
+}
+
+func TestDriverCrossSigning(t *testing.T) {
+	mock := newCrossMockWorker()
+	server := httptest.NewServer(mock)
+	defer server.Close()
+
+	ok, msg, err := corelib.Command("settings.save", map[string]any{
+		"server": server.URL, "api_key": "csk_cross_test", "algorithms": []string{"sha256"},
+		"timestamp": false, "backup": false, "skip_signed": false, "detached": false,
+		"ignore_usage": false, "driver_cross": false, "tsa_proxy": false,
+	})
+	if err != nil || !ok {
+		t.Fatalf("保存测试设置失败：%v %s", err, msg)
+	}
+	if _, _, err := corelib.Command("cert.probe", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitSnapshot(t, func(st corelib.State) bool {
+		return st.DriverCrossChecked && st.DriverCrossSupported && strings.Contains(st.DriverCrossCA, "Certum")
+	}, "驱动交叉 CA 证书探测成功")
+
+	if _, _, err := corelib.Command("settings.save", map[string]any{"driver_cross": true}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	sysPath := filepath.Join(dir, "cross-driver.sys")
+	data, err := os.ReadFile(`C:\Windows\System32\where.exe`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sysPath, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = corelib.Command("files.clear", nil)
+	if _, _, err := corelib.Command("files.add", map[string]any{"paths": []string{sysPath}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := corelib.Command("sign.start", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitSnapshot(t, func(st corelib.State) bool {
+		return !st.Busy && len(st.Files) == 1 && st.Files[0].State == 2
+	}, "驱动交叉签名成功")
+	st, _, err := corelib.Poll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Files[0].CrossSigned {
+		t.Fatalf("签名证书链应包含 Microsoft 驱动交叉证书（cross_signed=true），实际 details/logs=%v", st.Logs)
+	}
+
+	// 非驱动交叉证书即使直接写入 driver_cross=true，签名前检查也会拒绝
+	plain := newMockWorker()
+	plainServer := httptest.NewServer(plain)
+	defer plainServer.Close()
+	if _, _, err := corelib.Command("settings.save", map[string]any{
+		"server": plainServer.URL, "api_key": "csk_plain_test", "driver_cross": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _ = corelib.Command("files.clear", nil)
+	if _, _, err := corelib.Command("files.add", map[string]any{"paths": []string{sysPath}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := corelib.Command("sign.start", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitSnapshot(t, func(st corelib.State) bool {
+		return !st.Busy && len(st.Files) == 1 && st.Files[0].State == 3
+	}, "非驱动交叉证书被拒绝")
+	st, _, _ = corelib.Poll()
+	if !strings.Contains(st.Files[0].Error, "驱动交叉") {
+		t.Fatalf("失败原因应提示不是驱动交叉证书：%s", st.Files[0].Error)
+	}
 }
 
 func TestAllLanguagesTranslated(t *testing.T) {

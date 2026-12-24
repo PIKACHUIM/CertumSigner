@@ -15,6 +15,7 @@ type Settings struct {
 	SidebarCollapsed bool     `json:"sidebar_collapsed"`
 	SkipSigned       bool     `json:"skip_signed"`
 	Detached         bool     `json:"detached"`
+	DriverCross      bool     `json:"driver_cross"`
 	IgnoreUsage      bool     `json:"ignore_usage"`
 	RememberPassword bool     `json:"remember_password"`
 	SavedPassword    string   `json:"saved_password"`
@@ -64,33 +65,35 @@ type TSAEntry struct {
 }
 
 type KeyItem struct {
-	ID                 string `json:"id"`
-	Name               string `json:"name"`
-	Prefix             string `json:"prefix"`
-	CredentialID       string `json:"credentialId"`
-	CredentialLabel    string `json:"credentialLabel"`
-	Usage              string `json:"usage"`
-	Enabled            bool   `json:"enabled"`
-	Quota              int    `json:"quota"`
-	UsedToday          int    `json:"used_today"`
-	TotalSigns         int    `json:"total_signs"`
-	CreatedAt          int64  `json:"created_at"`
-	Local              bool   `json:"local"`
-	Orphan             bool   `json:"orphan"`
-	CredentialAssigned bool   `json:"credentialAssigned"`
-	Active             bool   `json:"active"`
+	ID                 string   `json:"id"`
+	Name               string   `json:"name"`
+	Prefix             string   `json:"prefix"`
+	CredentialID       string   `json:"credentialId"`
+	CredentialLabel    string   `json:"credentialLabel"`
+	Usage              string   `json:"usage"`
+	Usages             []string `json:"usages"`
+	Enabled            bool     `json:"enabled"`
+	Quota              int      `json:"quota"`
+	UsedToday          int      `json:"used_today"`
+	TotalSigns         int      `json:"total_signs"`
+	CreatedAt          int64    `json:"created_at"`
+	Local              bool     `json:"local"`
+	Orphan             bool     `json:"orphan"`
+	CredentialAssigned bool     `json:"credentialAssigned"`
+	Active             bool     `json:"active"`
 }
 
 type CredentialItem struct {
-	ID         string `json:"id"`
-	Label      string `json:"label"`
-	Email      string `json:"email"`
-	Kind       string `json:"kind"`
-	Usage      string `json:"usage"`
-	DailyQuota int    `json:"daily_quota"`
-	TotalQuota int    `json:"total_quota"`
-	UsedToday  int    `json:"used_today"`
-	UsedTotal  int    `json:"used_total"`
+	ID         string   `json:"id"`
+	Label      string   `json:"label"`
+	Email      string   `json:"email"`
+	Kind       string   `json:"kind"`
+	Usage      string   `json:"usage"`
+	Usages     []string `json:"usages"`
+	DailyQuota int      `json:"daily_quota"`
+	TotalQuota int      `json:"total_quota"`
+	UsedToday  int      `json:"used_today"`
+	UsedTotal  int      `json:"used_total"`
 }
 
 type FileItem struct {
@@ -110,25 +113,28 @@ type FileItem struct {
 }
 
 type State struct {
-	Page        string           `json:"page"`
-	Settings    Settings         `json:"settings"`
-	SystemLang  string           `json:"system_lang"`
-	SystemDark  bool             `json:"system_dark"`
-	Busy        bool             `json:"busy"`
-	Status      Status           `json:"status"`
-	KeysNote    Note             `json:"keys_note"`
-	Error       *ErrorInfo       `json:"error"`
-	HasSession  bool             `json:"has_session"`
-	KeysSynced  bool             `json:"keys_synced"`
-	CredIndex   int              `json:"cred_index"`
-	Quota       UserQuota        `json:"quota"`
-	TSAProbe    TSAProbe         `json:"tsa_probe"`
-	BuiltinTSA  []TSAEntry       `json:"builtin_tsa"`
-	Keys        []KeyItem        `json:"keys"`
-	Credentials []CredentialItem `json:"credentials"`
-	LocalCount  int              `json:"local_count"`
-	Files       []FileItem       `json:"files"`
-	Logs        []string         `json:"logs"`
+	Page                 string           `json:"page"`
+	Settings             Settings         `json:"settings"`
+	SystemLang           string           `json:"system_lang"`
+	SystemDark           bool             `json:"system_dark"`
+	Busy                 bool             `json:"busy"`
+	Status               Status           `json:"status"`
+	KeysNote             Note             `json:"keys_note"`
+	Error                *ErrorInfo       `json:"error"`
+	HasSession           bool             `json:"has_session"`
+	KeysSynced           bool             `json:"keys_synced"`
+	CredIndex            int              `json:"cred_index"`
+	Quota                UserQuota        `json:"quota"`
+	TSAProbe             TSAProbe         `json:"tsa_probe"`
+	DriverCrossChecked   bool             `json:"driver_cross_checked"`
+	DriverCrossSupported bool             `json:"driver_cross_supported"`
+	DriverCrossCA        string           `json:"driver_cross_ca"`
+	BuiltinTSA           []TSAEntry       `json:"builtin_tsa"`
+	Keys                 []KeyItem        `json:"keys"`
+	Credentials          []CredentialItem `json:"credentials"`
+	LocalCount           int              `json:"local_count"`
+	Files                []FileItem       `json:"files"`
+	Logs                 []string         `json:"logs"`
 }
 
 type Event struct {

@@ -142,6 +142,7 @@ bool load_settings(Settings &out, std::string &err) {
             out.sidebar_collapsed = root.get_bool("sidebar_collapsed", out.sidebar_collapsed);
             out.skip_signed = root.get_bool("skip_signed", out.skip_signed);
             out.detached = root.get_bool("detached", out.detached);
+            out.driver_cross = root.get_bool("driver_cross", out.driver_cross);
             out.tsa_proxy = root.get_bool("tsa_proxy", out.tsa_proxy);
             out.ignore_usage = root.get_bool("ignore_usage", out.ignore_usage);
             out.remember_password = root.get_bool("remember_password", out.remember_password);
@@ -204,6 +205,7 @@ bool save_settings(const Settings &settings, std::string &err) {
     root.members.emplace_back("sidebar_collapsed", json_bool(settings.sidebar_collapsed));
     root.members.emplace_back("skip_signed", json_bool(settings.skip_signed));
     root.members.emplace_back("detached", json_bool(settings.detached));
+    root.members.emplace_back("driver_cross", json_bool(settings.driver_cross));
     root.members.emplace_back("ignore_usage", json_bool(settings.ignore_usage));
     root.members.emplace_back("remember_password", json_bool(settings.remember_password));
     // 只有选择「记住密码」时才写入密码，否则本机不落盘

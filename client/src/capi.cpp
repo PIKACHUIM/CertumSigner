@@ -4,6 +4,7 @@
 
 #include "api.h"
 #include "digest.h"
+#include "driver_cross.h"
 #include "http.h"
 #include "json.h"
 #include "keygen.h"
@@ -234,8 +235,9 @@ struct KeyItem {
     std::string prefix;
     std::string credentialId;
     std::string credentialLabel;
-    /** 绑定证书的用途：code / document / digest / kernel / kernel_cross */
+    /** 绑定证书的用途（可多选）：code / document / digest / kernel */
     std::string usage;
+    std::vector<std::string> usages;
     bool enabled = true;
     int quota = 0;
     int used_today = 0;
@@ -252,6 +254,7 @@ struct CredentialItem {
     std::string email;
     std::string kind;
     std::string usage;
+    std::vector<std::string> usages;
     int daily_quota = 0;
     int total_quota = 0;
     int used_today = 0;
@@ -299,6 +302,9 @@ struct State {
     int user_daily_used = 0;
     int user_total_quota = 0;
     int user_total_used = 0;
+    bool driver_cross_checked = false;
+    bool driver_cross_supported = false;
+    std::string driver_cross_ca;
     TsaProbe tsa_probe;
     std::vector<FileItem> files;
     std::vector<KeyItem> keys;
@@ -433,6 +439,22 @@ void persist_settings_l() {
     if (!save_settings(s.settings, err)) append_log_l("配置保存失败：" + err);
 }
 
+std::vector<std::string> parse_usages(const Json &node, const std::string &fallback) {
+    std::vector<std::string> out;
+    for (const auto &raw : get_str_list(node, "usages")) {
+        std::string value = raw;
+        if (value == "kernel_cross") value = "code";
+        if (value.empty()) continue;
+        if (std::find(out.begin(), out.end(), value) == out.end()) out.push_back(value);
+    }
+    if (out.empty()) {
+        std::string value = fallback;
+        if (value == "kernel_cross") value = "code";
+        if (!value.empty()) out.push_back(value);
+    }
+    return out;
+}
+
 void parse_key_view(const Json &node, KeyItem &out) {
     out.id = get_str(node, "id");
     out.name = get_str(node, "name");
@@ -441,7 +463,9 @@ void parse_key_view(const Json &node, KeyItem &out) {
     const std::string label = get_str(node, "credentialLabel");
     if (!label.empty()) out.credentialLabel = label;
     const std::string usage = get_str(node, "usage");
-    if (!usage.empty()) out.usage = usage;
+    out.usages = parse_usages(node, usage);
+    out.usage = out.usages.empty() ? usage : out.usages.front();
+    if (!out.usage.empty() && out.usages.empty()) out.usages.push_back(out.usage);
     out.credentialAssigned = get_bool(node, "credentialAssigned", true);
     out.enabled = get_bool(node, "enabled", true);
     out.quota = static_cast<int>(get_int(node, "dailyQuota", 0));
@@ -455,7 +479,9 @@ void parse_credential_view(const Json &node, CredentialItem &out) {
     out.label = get_str(node, "label");
     out.email = get_str(node, "email");
     out.kind = get_str(node, "kind", "certum");
-    out.usage = get_str(node, "usage", "code");
+    const std::string usage = get_str(node, "usage", "code");
+    out.usages = parse_usages(node, usage.empty() ? "code" : usage);
+    out.usage = out.usages.empty() ? "code" : out.usages.front();
     out.daily_quota = static_cast<int>(get_int(node, "dailyQuota", 0));
     out.total_quota = static_cast<int>(get_int(node, "totalQuota", 0));
     out.used_today = static_cast<int>(get_int(node, "usedToday", 0));
@@ -496,7 +522,7 @@ const CredentialItem *active_credential_l() {
             }
         }
     }
-    if (credential_id.empty() && !s.settings.key_name.empty()) {
+    if (credential_id.empty() && s.settings.api_key.empty() && !s.settings.key_name.empty()) {
         for (const auto &key : s.keys) {
             if (!key.orphan && key.name == s.settings.key_name) {
                 credential_id = key.credentialId;
@@ -624,7 +650,7 @@ FileItem *find_file_l(const std::string &path) {
 
 bool is_supported_lower(const std::string &lower) {
     static const char *kSuffixes[] = {".exe", ".dll", ".sys", ".efi", ".ocx", ".cpl", ".scr", ".node",
-                                      ".cat", ".jar", ".apk", ".pdf", ".ko",  ".docx", ".xlsx", ".pptx",
+                                      ".bin", ".cat", ".jar", ".apk", ".pdf", ".ko",  ".docx", ".xlsx", ".pptx",
                                       ".rpm", ".deb", ".appimage", ".flatpak"};
     for (const char *suffix : kSuffixes) {
         if (ends_with(lower, suffix)) return true;
@@ -642,27 +668,33 @@ bool suffix_matches_any(const std::string &lower, const char *const *list, size_
 }
 
 /**
- * 按证书用途限制可签名后缀：
- *   code         -> PE / JAR / APK
+ * 按证书用途限制可签名后缀（支持同一证书勾选多种用途）：
+ *   code         -> PE / JAR / APK / .sys（WHQL 普通代码签名也可签 .sys）
  *   document     -> PDF / Office
  *   kernel       -> .ko / .efi
- *   kernel_cross -> .sys
  *   digest       -> RPM / DEB / AppImage / Flatpak（分离式签名另行放行任意文件）
- * .cat 目录签名不限制证书用途；未知用途回退到全部受支持后缀。
+ * .cat 目录签名不限制证书用途；旧配置中的 kernel_cross 按 code 处理。
  */
-bool suffix_allowed_for_usage(const std::string &lower, const std::string &usage) {
+bool suffix_allowed_for_usage(const std::string &lower, const std::string &raw_usage) {
     if (ends_with(lower, ".cat")) return true;
-    static const char *kCode[] = {".exe", ".dll", ".ocx", ".cpl", ".scr", ".node", ".jar", ".apk"};
+    std::string usage = raw_usage == "kernel_cross" ? "code" : raw_usage;
+    static const char *kCode[] = {".exe", ".dll", ".ocx", ".cpl", ".scr", ".node", ".bin", ".sys", ".jar", ".apk"};
     static const char *kDocument[] = {".pdf", ".docx", ".xlsx", ".pptx"};
     static const char *kKernel[] = {".ko", ".efi"};
-    static const char *kCross[] = {".sys"};
     static const char *kDigest[] = {".rpm", ".deb", ".appimage", ".flatpak"};
     if (usage == "code") return suffix_matches_any(lower, kCode, sizeof(kCode) / sizeof(kCode[0]));
     if (usage == "document") return suffix_matches_any(lower, kDocument, sizeof(kDocument) / sizeof(kDocument[0]));
     if (usage == "kernel") return suffix_matches_any(lower, kKernel, sizeof(kKernel) / sizeof(kKernel[0]));
-    if (usage == "kernel_cross") return suffix_matches_any(lower, kCross, sizeof(kCross) / sizeof(kCross[0]));
     if (usage == "digest") return suffix_matches_any(lower, kDigest, sizeof(kDigest) / sizeof(kDigest[0]));
     return true;
+}
+
+bool credential_allows_suffix(const CredentialItem &credential, const std::string &lower) {
+    if (credential.usages.empty()) return true;
+    for (const auto &usage : credential.usages) {
+        if (suffix_allowed_for_usage(lower, usage)) return true;
+    }
+    return false;
 }
 
 void add_file_l(const std::string &path) {
@@ -685,14 +717,12 @@ void add_paths_l(const std::vector<std::string> &paths) {
     const bool allow_any = s.settings.detached;
     const bool ignore_usage = s.settings.ignore_usage;
     const CredentialItem *credential = active_credential_l();
-    const std::string usage = credential ? credential->usage : std::string();
-    const bool have_usage = !usage.empty();
     auto allowed = [&](const std::string &path) {
         const std::string lower = to_lower(path);
         if (allow_any) return true;
         if (!is_supported_lower(lower)) return false;
-        if (ignore_usage || !have_usage) return true;
-        return suffix_allowed_for_usage(lower, usage);
+        if (ignore_usage || !credential) return true;
+        return credential_allows_suffix(*credential, lower);
     };
     int skipped = 0;
     for (const auto &path : paths) {
@@ -1255,6 +1285,7 @@ std::string cmd_key_create(const Json &payload) {
         key.credentialId = credential.id;
         key.credentialLabel = credential.label;
         key.usage = credential.usage;
+        key.usages = credential.usages;
         apply_key_result_l(true, "", "", false, false, plaintext, key_name, key, remember, password);
     }).detach();
     return "{\"ok\":true}";
@@ -1522,6 +1553,9 @@ std::string cmd_relogin(const Json &) {
     s.user_daily_used = 0;
     s.user_total_quota = 0;
     s.user_total_used = 0;
+    s.driver_cross_checked = false;
+    s.driver_cross_supported = false;
+    s.driver_cross_ca.clear();
     persist_settings_l();
     s.page = "login";
     return "{\"ok\":true}";
@@ -1541,7 +1575,15 @@ std::string cmd_settings_save(const Json &payload) {
     State &s = state();
     const std::string server = get_str(payload, "server");
     if (!server.empty()) s.settings.server = server;
-    if (payload.type == Json::Type::Object && payload.find("api_key")) s.settings.api_key = get_str(payload, "api_key");
+    if (payload.type == Json::Type::Object && payload.find("api_key")) {
+        const std::string next_key = get_str(payload, "api_key");
+        if (next_key != s.settings.api_key) {
+            s.driver_cross_checked = false;
+            s.driver_cross_supported = false;
+            s.driver_cross_ca.clear();
+        }
+        s.settings.api_key = next_key;
+    }
     if (const Json *value = payload.find("tsa_name"); value && value->type == Json::Type::String) {
         s.settings.tsa_name = value->text;
     }
@@ -1549,6 +1591,7 @@ std::string cmd_settings_save(const Json &payload) {
         s.settings.tsa_url = value->text;
     }
     if (payload.find("tsa_proxy")) s.settings.tsa_proxy = get_bool(payload, "tsa_proxy", s.settings.tsa_proxy);
+    if (payload.find("driver_cross")) s.settings.driver_cross = get_bool(payload, "driver_cross", s.settings.driver_cross);
     if (payload.find("ignore_usage")) s.settings.ignore_usage = get_bool(payload, "ignore_usage", s.settings.ignore_usage);
     if (payload.find("remember_password")) {
         s.settings.remember_password = get_bool(payload, "remember_password", s.settings.remember_password);
@@ -1826,6 +1869,7 @@ std::string cmd_sign_start(const Json &) {
         bool skip_signed = true;
         bool detached = false;
         bool ignore_usage = false;
+        bool driver_cross = false;
         std::vector<std::string> paths;
         std::vector<size_t> indices;
     };
@@ -1839,6 +1883,7 @@ std::string cmd_sign_start(const Json &) {
     job->skip_signed = s.settings.skip_signed;
     job->detached = s.settings.detached;
     job->ignore_usage = s.settings.ignore_usage;
+    job->driver_cross = s.settings.driver_cross;
     for (size_t index : pending) {
         job->paths.push_back(s.files[index].path);
         job->indices.push_back(index);
@@ -1861,6 +1906,7 @@ std::string cmd_sign_start(const Json &) {
         signer.options.skip_signed = job->skip_signed;
         signer.options.detached = job->detached;
         signer.options.ignore_usage = job->ignore_usage;
+        signer.options.driver_cross = job->driver_cross;
         if (!job->tsa.empty()) signer.options.tsa_url = job->tsa;
         signer.log = [](const std::string &message) {
             Guard lock(mutex_ref());
@@ -1956,6 +2002,53 @@ std::string cmd_sign_start(const Json &) {
     return "{\"ok\":true}";
 }
 
+/* --------------------------- 驱动交叉证书探测 --------------------------- */
+
+std::string cmd_cert_probe(const Json &) {
+    State &s = state();
+    const std::string server = s.settings.server;
+    const std::string key = s.settings.api_key;
+    if (server.empty() || key.empty()) {
+        s.driver_cross_checked = false;
+        s.driver_cross_supported = false;
+        s.driver_cross_ca.clear();
+        return "{\"ok\":true}";
+    }
+    std::thread([server, key]() {
+        HttpHeaders headers;
+        headers.emplace_back("Authorization", "Bearer " + key);
+        headers.emplace_back("Accept", "application/json");
+        headers.emplace_back("X-Client", "certumsigner/2.0");
+        HttpResponse response = http_get(join_url(server, "/v1/certificate"), headers, 20);
+        std::string pem;
+        std::vector<std::string> chain;
+        if (!response.error.empty()) return;
+        Json root;
+        std::string parse_error;
+        if (!Json::parse(response.body, root, parse_error)) return;
+        if (!response.ok() || !root.get_bool("ok", false)) return;
+        if (const Json *cert = root.find("certificate"); cert && cert->type == Json::Type::Object) {
+            pem = cert->get_string("pem");
+            chain = cert->get_strings("chain");
+        }
+        bool supported = false;
+        std::string subject;
+        if (!pem.empty()) supported = driver_cross_supported(pem, chain, &subject);
+
+        Guard lock(mutex_ref());
+        State &s = state();
+        if (s.settings.server != server || s.settings.api_key != key) return;
+        s.driver_cross_checked = true;
+        s.driver_cross_supported = supported;
+        s.driver_cross_ca = supported ? subject : std::string();
+        if (!supported && s.settings.driver_cross) {
+            s.settings.driver_cross = false;
+            persist_settings_l();
+        }
+    }).detach();
+    return "{\"ok\":true}";
+}
+
 /* ------------------------------- 时间戳测速 ------------------------------- */
 
 std::string cmd_tsa_test(const Json &) {
@@ -2023,6 +2116,7 @@ Json snapshot_settings_l() {
     jput(out, "sidebar_collapsed", jbool(s.settings.sidebar_collapsed));
     jput(out, "skip_signed", jbool(s.settings.skip_signed));
     jput(out, "detached", jbool(s.settings.detached));
+    jput(out, "driver_cross", jbool(s.settings.driver_cross));
     jput(out, "ignore_usage", jbool(s.settings.ignore_usage));
     jput(out, "remember_password", jbool(s.settings.remember_password));
     jput(out, "saved_password", jstr(s.settings.remember_password ? s.settings.password : std::string()));
@@ -2085,6 +2179,10 @@ Json snapshot_state_l() {
     jput(probe, "error", jstr(s.tsa_probe.error));
     jput(out, "tsa_probe", probe);
 
+    jput(out, "driver_cross_checked", jbool(s.driver_cross_checked));
+    jput(out, "driver_cross_supported", jbool(s.driver_cross_supported));
+    jput(out, "driver_cross_ca", jstr(s.driver_cross_ca));
+
     Json tsa = jarr();
     for (const auto &item : builtin_tsa()) {
         Json node = jobj();
@@ -2105,6 +2203,10 @@ Json snapshot_state_l() {
         jput(node, "credentialId", jstr(key.credentialId));
         jput(node, "credentialLabel", jstr(key.credentialLabel));
         jput(node, "usage", jstr(key.usage));
+        Json usage_list = jarr();
+        for (const auto &item : key.usages) usage_list.items.push_back(jstr(item));
+        if (usage_list.items.empty() && !key.usage.empty()) usage_list.items.push_back(jstr(key.usage));
+        jput(node, "usages", usage_list);
         jput(node, "enabled", jbool(key.enabled));
         jput(node, "quota", jnum(key.quota));
         jput(node, "used_today", jnum(key.used_today));
@@ -2126,6 +2228,12 @@ Json snapshot_state_l() {
         jput(node, "email", jstr(credential.email));
         jput(node, "kind", jstr(credential.kind.empty() ? "certum" : credential.kind));
         jput(node, "usage", jstr(credential.usage.empty() ? "code" : credential.usage));
+        Json usage_list = jarr();
+        for (const auto &item : credential.usages) usage_list.items.push_back(jstr(item));
+        if (usage_list.items.empty()) {
+            usage_list.items.push_back(jstr(credential.usage.empty() ? "code" : credential.usage));
+        }
+        jput(node, "usages", usage_list);
         jput(node, "daily_quota", jnum(credential.daily_quota));
         jput(node, "total_quota", jnum(credential.total_quota));
         jput(node, "used_today", jnum(credential.used_today));
@@ -2211,6 +2319,7 @@ CS_CAPI_EXPORT char *cs_call(const char *command, const char *payload_text) {
         else if (cmd == "page.set") result = cmd_page_set(payload);
         else if (cmd == "settings.save") result = cmd_settings_save(payload);
         else if (cmd == "tsa.test") result = cmd_tsa_test(payload);
+        else if (cmd == "cert.probe") result = cmd_cert_probe(payload);
         else if (cmd == "files.add") result = cmd_files_add(payload);
         else if (cmd == "files.remove") result = cmd_files_remove(payload);
         else if (cmd == "files.clear") result = cmd_files_clear(payload);

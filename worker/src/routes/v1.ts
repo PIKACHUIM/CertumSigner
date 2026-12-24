@@ -60,7 +60,13 @@ import {
   serializeIdentity,
   signDigestsWithCredential,
 } from "../signing/identity.ts";
-import { credentialDirectUpload, credentialKind, credentialStrictSigning, credentialUsage } from "../store/credentials.ts";
+import {
+  credentialDirectUpload,
+  credentialKind,
+  credentialStrictSigning,
+  credentialUsage,
+  credentialUsages,
+} from "../store/credentials.ts";
 
 export type AppEnv = {
   Bindings: Env;
@@ -663,10 +669,12 @@ v1.get("/certificate", async (c) => {
   const credential = c.get("credential") as CredentialRecord;
   try {
     const identity = await resolveIdentity(c.env, credential);
+    const usages = credentialUsages(credential);
     return c.json({
       ok: true,
       kind: identity.kind,
       usage: identity.usage,
+      usages,
       certificate: {
         pem: identity.certificatePem,
         chain: identity.chain,
@@ -676,7 +684,7 @@ v1.get("/certificate", async (c) => {
         fetchedAt: Date.now(),
       },
       ...(identity.openpgp ? { openpgp: identity.openpgp } : {}),
-      credential: { id: credential.id, label: credential.label, kind: identity.kind, usage: identity.usage },
+      credential: { id: credential.id, label: credential.label, kind: identity.kind, usage: identity.usage, usages },
     });
   } catch (error) {
     const certumError = error instanceof CertumError ? error : null;
@@ -731,6 +739,7 @@ v1.get("/whoami", async (c) => {
       email: credential.email,
       kind: credentialKind(credential),
       usage: credentialUsage(credential),
+      usages: credentialUsages(credential),
       certificateSha1: credential.certificateSha1 ?? null,
       dailyQuota: credential.dailyQuota ?? 0,
       usedToday: credUsed,
@@ -788,6 +797,7 @@ v1.get("/scan/policy", async (c) => {
     policy: effectiveScanPolicy(credential),
     kind: credentialKind(credential),
     usage: credentialUsage(credential),
+    usages: credentialUsages(credential),
     provider: settings.provider,
     configured: isScanConfigured(settings),
     maxUploadMb: settings.maxUploadMb,
