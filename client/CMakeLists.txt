@@ -12,6 +12,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(CS_BUILD_GUI "构建图形界面（Windows 用 Win32，Linux 用 GTK3）" ON)
+option(CS_BUILD_CAPI "构建 nsgo 界面使用的 C ABI 动态库 certumcore" ON)
 
 find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
@@ -86,3 +87,52 @@ else()
 endif()
 
 install(TARGETS certumsigner RUNTIME DESTINATION bin)
+
+# nsgo 图形界面（client-go）通过 C ABI 调用同一套 C++ 核心
+if(CS_BUILD_CAPI)
+    add_library(certumcore SHARED
+        src/capi.cpp
+        src/util.cpp
+        src/json.cpp
+        src/der.cpp
+        src/digest.cpp
+        src/pe.cpp
+        src/spc.cpp
+        src/pkcs7.cpp
+        src/pdf.cpp
+        src/ko.cpp
+        src/ooxml.cpp
+        src/catalog.cpp
+        src/verify.cpp
+        src/openpgp.cpp
+        src/linuxpkg.cpp
+        src/flatpak.cpp
+        src/proxy_server.cpp
+        src/tsa.cpp
+        src/zipfmt.cpp
+        src/jar.cpp
+        src/apk.cpp
+        src/api.cpp
+        src/settings.cpp
+        src/signer.cpp
+        src/scan.cpp
+        src/keygen.cpp
+    )
+    target_include_directories(certumcore PRIVATE src)
+    target_link_libraries(certumcore PRIVATE OpenSSL::Crypto OpenSSL::SSL ZLIB::ZLIB Threads::Threads)
+    if(WIN32)
+        target_sources(certumcore PRIVATE src/http_win.cpp src/signature_info.cpp)
+        target_link_libraries(certumcore PRIVATE winhttp wintrust crypt32 advapi32 ncrypt ws2_32 shell32 ole32)
+        target_compile_definitions(certumcore PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+    else()
+        find_package(CURL REQUIRED)
+        target_sources(certumcore PRIVATE src/http_curl.cpp)
+        target_link_libraries(certumcore PRIVATE CURL::libcurl)
+    endif()
+    if(MSVC)
+        target_compile_options(certumcore PRIVATE /utf-8 /W4 /permissive-)
+        target_compile_definitions(certumcore PRIVATE _CRT_SECURE_NO_WARNINGS WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+    else()
+        target_compile_options(certumcore PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    endif()
+endif()

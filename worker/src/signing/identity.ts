@@ -47,7 +47,13 @@ const FORMAT_USAGE: Record<ArtifactFormat, CertUsage[]> = {
   flatpak: ["digest"],
 };
 
+/** .cat 目录签名与分离式签名（.p7s / .sig）不限制证书用途，任意证书都可以签 */
+export function formatIgnoresUsage(format: ArtifactFormat): boolean {
+  return format === "cat" || format === "detached";
+}
+
 export function usageAllowsFormat(usage: CertUsage, format: ArtifactFormat): boolean {
+  if (formatIgnoresUsage(format)) return true;
   return (FORMAT_USAGE[format] ?? []).includes(usage);
 }
 
@@ -76,7 +82,11 @@ export function formatAllowsKind(format: ArtifactFormat, kind: CredentialKind): 
   return needsOpenPgp ? kind === "openpgp" : kind !== "openpgp";
 }
 
-export function assertUsageForFormat(cred: CredentialRecord, format: ArtifactFormat): void {
+export function assertUsageForFormat(
+  cred: CredentialRecord,
+  format: ArtifactFormat,
+  options: { ignoreUsage?: boolean } = {},
+): void {
   const kind = credentialKind(cred);
   if (!formatAllowsKind(format, kind)) {
     throw new SigningVerifyError(
@@ -87,6 +97,8 @@ export function assertUsageForFormat(cred: CredentialRecord, format: ArtifactFor
       403,
     );
   }
+  // 客户端明确选择「无视证书签名类型限制」时跳过用途检查（签名可能无效，由用户自行承担）
+  if (options.ignoreUsage) return;
   const usage = credentialUsage(cred);
   if (!usageAllowsFormat(usage, format)) {
     throw new SigningVerifyError(

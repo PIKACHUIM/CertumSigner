@@ -204,6 +204,14 @@ test("证书用途与签名格式、凭据类型匹配", () => {
   const cross = { kind: "certum", usage: "kernel_cross" } as CredentialRecord;
   assert.doesNotThrow(() => assertUsageForFormat(cross, "sys"));
   assert.doesNotThrow(() => assertUsageForFormat(cross, "cat"));
+
+  // .cat 与分离式签名无视证书用途；ignoreUsage 可跳过用途检查
+  const code = { kind: "certum", usage: "code" } as CredentialRecord;
+  assert.doesNotThrow(() => assertUsageForFormat(code, "cat"));
+  assert.doesNotThrow(() => assertUsageForFormat(code, "detached"));
+  assert.throws(() => assertUsageForFormat(code, "sys"), /不能用于 sys/);
+  assert.doesNotThrow(() => assertUsageForFormat(code, "sys", { ignoreUsage: true }));
+  assert.throws(() => assertUsageForFormat(openpgp, "cat"), /X\.509/);
 });
 
 test("严格签名模式与直传按凭据保存，新凭据默认严格且不允许直传", async () => {

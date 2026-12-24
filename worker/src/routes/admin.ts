@@ -27,6 +27,9 @@ import {
   deleteApiKey,
   deleteKeysOfUser,
   findApiKeyById,
+  getDailyUsage,
+  getUserDailyUsage,
+  getUserTotalUsage,
   listApiKeys,
   listKeysOfUser,
   rotateApiKey,
@@ -41,6 +44,8 @@ import {
   credentialKind,
   deleteCredential,
   getCredential,
+  getCredentialDailyUsage,
+  getCredentialTotalUsage,
   listCredentials,
   normalizeCertUsage,
   normalizeCredentialKind,
@@ -452,6 +457,9 @@ secure.get("/users/:id", async (c) => {
     readStats(c.env, 1),
     consumeReveal(c),
   ]);
+  const keyUsage: Record<string, number> = {};
+  for (const key of keys) keyUsage[key.id] = await getDailyUsage(c.env, key.id);
+  const userDailyUsed = await getUserDailyUsage(c.env, user.id);
   return c.html(
     adminUserPage({
       ...pageContext(c),
@@ -460,6 +468,8 @@ secure.get("/users/:id", async (c) => {
       user,
       credentials,
       keys: withRevealedKey(keys, revealed),
+      keyUsage,
+      userDailyUsed,
       stats: { total: stats.total },
       revealedKey: revealed?.plaintext,
     }),
@@ -540,6 +550,13 @@ secure.post("/users/:id/delete", async (c) => {
 
 secure.get("/credentials", async (c) => {
   const credentials = await listCredentials(c.env);
+  const credUsage: Record<string, { daily: number; total: number }> = {};
+  for (const cred of credentials) {
+    credUsage[cred.id] = {
+      daily: await getCredentialDailyUsage(c.env, cred.id),
+      total: await getCredentialTotalUsage(c.env, cred.id),
+    };
+  }
   return c.html(
     adminCredentialsPage({
       ...pageContext(c),
@@ -547,6 +564,7 @@ secure.get("/credentials", async (c) => {
       csrf: c.get("adminSession").csrf,
       credentials,
       statuses: await credentialStatuses(c.env, credentials),
+      credUsage,
     }),
   );
 });
@@ -576,6 +594,8 @@ secure.post("/credentials", async (c) => {
       scanMaxRisk: clampScanRisk(one(form, "scanMaxRisk")),
       strictSigning: signingForm ? one(form, "strictSigning") === "1" : undefined,
       directUpload: signingForm ? one(form, "directUpload") === "1" : undefined,
+      dailyQuota: form["dailyQuota"] !== undefined ? Number(one(form, "dailyQuota") || "0") || 0 : undefined,
+      totalQuota: form["totalQuota"] !== undefined ? Number(one(form, "totalQuota") || "0") || 0 : undefined,
       createdBy: c.get("adminSession").id,
     });
     return backWith(c, "/admin/credentials", "ok", tr(c)("msg.credSaved", { name: cred.label }));
@@ -615,6 +635,9 @@ secure.post("/credentials/:id/update", async (c) => {
       scanMaxRisk: form["scanMaxRisk"] !== undefined ? clampScanRisk(one(form, "scanMaxRisk")) : undefined,
       strictSigning: signingForm ? one(form, "strictSigning") === "1" : undefined,
       directUpload: signingForm ? one(form, "directUpload") === "1" : undefined,
+      // 旧页面没有配额字段时保持原值，避免保存一次就把限额清零
+      dailyQuota: form["dailyQuota"] !== undefined ? Number(one(form, "dailyQuota") || "0") || 0 : undefined,
+      totalQuota: form["totalQuota"] !== undefined ? Number(one(form, "totalQuota") || "0") || 0 : undefined,
     };
     const ok = await updateCredential(c.env, id, patch);
     if (ok) {
@@ -695,12 +718,15 @@ secure.get("/keys", async (c) => {
     listCredentials(c.env),
     consumeReveal(c),
   ]);
+  const keyUsage: Record<string, number> = {};
+  for (const key of keys) keyUsage[key.id] = await getDailyUsage(c.env, key.id);
   return c.html(
     adminKeysPage({
       ...pageContext(c),
       ...queryMessages(c),
       csrf: c.get("adminSession").csrf,
       keys: withRevealedKey(keys, revealed),
+      keyUsage,
       users,
       credentials,
       revealedKey: revealed?.plaintext,

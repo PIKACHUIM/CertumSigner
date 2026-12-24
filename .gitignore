@@ -20,3 +20,12 @@ docs/.vitepress/dist/
 
 # Windows 设备名残留（重定向 2>nul 时误建，系统 API 删不掉），不要提交
 client/NUL
+
+# nsgo 客户端构建产物
+build-*/
+client-go/dist/
+client-go/.nsgo/
+
+# nsgo 原生核心库需要随仓库提供（本地未安装 C++ 工具链时也能直接构建）
+!client-go/corelib/lib/**/*.dll
+!client-go/corelib/lib/**/*.so

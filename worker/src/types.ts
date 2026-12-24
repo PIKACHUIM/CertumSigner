@@ -98,6 +98,10 @@ export interface CredentialRecord {
   strictSigning?: boolean;
   /** 允许客户端拿查杀 Key 直传；与严格签名模式互斥（旧记录缺省视为关闭） */
   directUpload?: boolean;
+  /** 凭据级每日签名上限，0 / 未设置 = 不限 */
+  dailyQuota?: number;
+  /** 凭据级累计签名上限，0 / 未设置 = 不限 */
+  totalQuota?: number;
   enabled: boolean;
   createdAt: number;
   createdBy: string;

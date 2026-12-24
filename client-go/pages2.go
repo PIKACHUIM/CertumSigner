@@ -1,0 +1,1042 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
+
+	"github.com/PIKACHUIM/CertumSigner/client-go/corelib"
+)
+
+/* --------------------------------- 签名 --------------------------------- */
+
+var pickerTypes = []string{
+	".exe", ".dll", ".sys", ".efi", ".ocx", ".cpl", ".scr", ".node",
+	".cat", ".jar", ".apk", ".pdf", ".ko", ".docx", ".xlsx", ".pptx",
+	".rpm", ".deb", ".appimage", ".flatpak",
+}
+
+func (a *App) pickFiles() {
+	st := a.st()
+	if st.Busy {
+		return
+	}
+	options := core.PickFilesOptions{
+		Multiple: true,
+		Title:    a.tr("sign.drop"),
+	}
+	// 分离式签名不限制文件类型：任意文件都可以生成 .p7s / .sig。
+	if !st.Settings.Detached {
+		if st.Settings.IgnoreUsage {
+			options.Types = pickerTypes
+		} else if usage := a.activeUsage(); usage != "" {
+			options.Types = suffixesForUsage(usage, false)
+		} else {
+			options.Types = pickerTypes
+		}
+	}
+	a.cx.PickFiles(options, func(files []core.File, err error) {
+		if err != nil || len(files) == 0 {
+			return
+		}
+		paths := make([]string, 0, len(files))
+		for _, file := range files {
+			if file.Path != "" {
+				paths = append(paths, file.Path)
+			}
+		}
+		if len(paths) == 0 {
+			return
+		}
+		a.cx.Post(func() {
+			a.cmd("files.add", map[string]any{"paths": paths})
+		})
+	})
+}
+
+// pickDirectory 选择目录后交给核心递归添加其中文件（受格式/分离式签名规则约束）。
+func (a *App) pickDirectory() {
+	if a.st().Busy {
+		return
+	}
+	a.cx.PickDirectories(core.PickDirectoriesOptions{
+		Multiple: true,
+		Title:    a.tr("sign.addDir"),
+	}, func(dirs []core.Directory, err error) {
+		if err != nil || len(dirs) == 0 {
+			return
+		}
+		paths := make([]string, 0, len(dirs))
+		for _, dir := range dirs {
+			if dir.Path != "" {
+				paths = append(paths, dir.Path)
+			}
+		}
+		if len(paths) == 0 {
+			return
+		}
+		a.cx.Post(func() {
+			a.addPaths(paths)
+		})
+	})
+}
+
+func (a *App) openDetails(index int, certFirst bool) {
+	if index < 0 {
+		return
+	}
+	go func() {
+		d, err := corelib.FileDetails(index)
+		a.cx.Post(func() {
+			if err != nil || !d.OK {
+				return
+			}
+			a.detailsCertFirst.Set(certFirst)
+			a.detailsData.Set(&d)
+			a.detailsOpen.Set(true)
+		})
+	}()
+}
+
+func stateLabelKey(state int) string {
+	switch state {
+	case 1:
+		return "st.work"
+	case 2:
+		return "st.ok"
+	case 3:
+		return "st.fail"
+	case 4:
+		return "st.skip"
+	case 5:
+		return "st.scan"
+	default:
+		return "st.wait"
+	}
+}
+
+func (a *App) fileRow(item func() corelib.FileItem, index func() int) core.Node {
+	hovered := core.NewSignal(a.cx, false)
+	selected := func() bool { return a.selectedFile.Get() == index() }
+
+	closeBtn := core.View{
+		Role: core.RoleButton,
+		OnPress: func(core.PressEvent) {
+			idx := index()
+			if idx >= 0 {
+				a.cmd("files.remove", map[string]any{"index": idx})
+			}
+		},
+		Style:    core.Style{Width: core.Pt(24), Height: core.Pt(24), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, CornerRadius: 6},
+		Children: []core.Node{a.rawText("×", 16, core.FontWeightNormal, func(p palette) core.Color { return p.Muted })},
+	}
+
+	infoBtn := func(testID string, svg func() *core.SVG, certFirst bool) core.Node {
+		return core.View{
+			TestID:  testID + "-" + item().Path,
+			Role:    core.RoleButton,
+			OnPress: func(core.PressEvent) { a.openDetails(index(), certFirst) },
+			Style:   core.Style{Width: core.Pt(24), Height: core.Pt(24), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, CornerRadius: 6},
+			Children: []core.Node{core.Icon{
+				SVG:       svg(),
+				Style:     core.Style{Width: core.Pt(15), Height: core.Pt(15)},
+				StyleFunc: func() core.Style { return core.Style{Color: a.pal().Muted} },
+			}},
+		}
+	}
+
+	pill := core.View{
+		Style: core.Style{Height: core.Pt(22), Padding: core.Symmetric(0, 8), CornerRadius: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
+		StyleFunc: func() core.Style {
+			p := a.pal()
+			f := item()
+			if f.Verified {
+				if f.VerifyOK {
+					return core.Style{Background: p.OkSoft}
+				}
+				return core.Style{Background: p.BadSoft}
+			}
+			return statePillStyle(p, f.State)
+		},
+		Children: []core.Node{core.Text{
+			ContentFunc: func() string {
+				f := item()
+				if f.Verified {
+					if f.VerifyOK {
+						return a.tr("sign.valid")
+					}
+					return a.tr("sign.invalid")
+				}
+				return a.tr(stateLabelKey(f.State))
+			},
+			MaxLines: 1,
+			Style:    core.Style{FontSize: 12, FontWeight: core.FontWeightMedium},
+			StyleFunc: func() core.Style {
+				p := a.pal()
+				f := item()
+				if f.Verified {
+					if f.VerifyOK {
+						return core.Style{Color: p.Ok}
+					}
+					return core.Style{Color: p.Bad}
+				}
+				return core.Style{Color: statePillFg(p, f.State)}
+			},
+		}},
+	}
+
+	digestBadges := core.Show{
+		When: func() bool { return len(item().Digests) > 0 },
+		Then: func(cx *core.Scope) core.Node {
+			return a.badge(func() string {
+				parts := make([]string, 0, len(item().Digests))
+				for _, d := range item().Digests {
+					parts = append(parts, digestDisplay(d))
+				}
+				return strings.Join(parts, " / ")
+			},
+				func(p palette) core.Color { return p.Accent },
+				func(p palette) core.Color { return p.AccentSoft },
+				core.Style{Padding: core.Symmetric(2, 6), MinHeight: core.Pt(20)})
+		},
+	}
+
+	crossTag := core.Show{
+		When: func() bool { return item().CrossSigned },
+		Then: func(cx *core.Scope) core.Node {
+			return a.badge(func() string { return a.tr("sign.cross") },
+				func(p palette) core.Color { return p.Warn },
+				func(p palette) core.Color { return p.WarnSoft },
+				core.Style{Padding: core.Symmetric(2, 6), MinHeight: core.Pt(20)})
+		},
+	}
+
+	hasSig := core.Show{
+		When: func() bool { return item().HasSignature },
+		Then: func(cx *core.Scope) core.Node {
+			return infoBtn("file-cert", lucide.FileBadge, true)
+		},
+	}
+
+	return core.View{
+		TestID: "file-row-" + item().Path,
+		Role:   core.RoleButton,
+		OnPress: func(e core.PressEvent) {
+			a.selectedFile.Set(index())
+			if e.Clicks >= 2 {
+				path := item().Path
+				go func() {
+					_, _, _ = corelib.Command("file.open_properties", map[string]any{"path": path})
+				}()
+			}
+		},
+		OnMouseEnter: func(core.MouseEvent) { hovered.Set(true) },
+		OnMouseLeave: func(core.MouseEvent) { hovered.Set(false) },
+		Style:        core.Style{Height: core.Pt(58), Direction: core.Row, AlignItems: core.AlignCenter, Padding: core.Symmetric(0, 14), Gap: 10},
+		StyleFunc: func() core.Style {
+			p := a.pal()
+			switch {
+			case selected():
+				return core.Style{Background: p.AccentSoft}
+			case hovered.Get():
+				return core.Style{Background: p.Hover}
+			default:
+				return core.Style{Background: p.Card}
+			}
+		},
+		Children: []core.Node{
+			core.View{
+				Style:     core.Style{Width: core.Pt(32), Height: core.Pt(32), CornerRadius: 8, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+				StyleFunc: func() core.Style { return core.Style{Background: a.pal().CardAlt} },
+				Children:  []core.Node{a.icon(lucide.File, 16, func(p palette) core.Color { return p.Muted })},
+			},
+			core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+				core.Text{
+					ContentFunc: func() string { return item().Name },
+					MaxLines:    1,
+					Style:       core.Style{FontSize: 14, FontWeight: core.FontWeightMedium},
+					StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Text} },
+				},
+				core.Text{
+					ContentFunc: func() string {
+						f := item()
+						if f.State == 3 && f.Error != "" {
+							return f.Error
+						}
+						return f.Dir
+					},
+					MaxLines: 1,
+					Style:    core.Style{FontSize: 12, FontWeight: core.FontWeightNormal},
+					StyleFunc: func() core.Style {
+						p := a.pal()
+						f := item()
+						if f.State == 3 && f.Error != "" {
+							return core.Style{Color: p.Bad}
+						}
+						return core.Style{Color: p.Muted}
+					},
+				},
+			}},
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, FlexShrink: core.NoShrink}, Children: []core.Node{
+				a.mono(func() string { return item().SizeText }, 11, core.FontWeightNormal, func(p palette) core.Color { return p.Faint }),
+				digestBadges,
+				crossTag,
+				pill,
+				hasSig,
+				infoBtn("file-info", lucide.Info, false),
+				closeBtn,
+			}},
+		},
+	}
+}
+
+func statePillStyle(p palette, state int) core.Style {
+	switch state {
+	case 1:
+		return core.Style{Background: p.AccentSoft}
+	case 2:
+		return core.Style{Background: p.OkSoft}
+	case 3:
+		return core.Style{Background: p.BadSoft}
+	case 5:
+		return core.Style{Background: p.WarnSoft}
+	default:
+		return core.Style{Background: p.Hover}
+	}
+}
+
+func statePillFg(p palette, state int) core.Color {
+	switch state {
+	case 1:
+		return p.Accent
+	case 2:
+		return p.Ok
+	case 3:
+		return p.Bad
+	case 4:
+		return p.Muted
+	case 5:
+		return p.Warn
+	default:
+		return p.Muted
+	}
+}
+
+func (a *App) startSign() {
+	if a.st().Busy {
+		return
+	}
+	a.cmd("sign.start", nil)
+}
+
+func (a *App) verifySelected() {
+	if a.st().Busy {
+		return
+	}
+	idx := a.selectedFile.Get()
+	if idx < 0 {
+		idx = 0
+	}
+	if len(a.st().Files) == 0 {
+		a.showToast(a.tr("sign.pickFirst"), false)
+		return
+	}
+	a.runAsync(func() {
+		_, _, _ = corelib.Command("files.verify", map[string]any{"index": idx})
+	})
+}
+
+func (a *App) signPage() core.Node {
+	hoverDrop := core.NewSignal(a.cx, false)
+
+	checkbox := func(key string, field func(st *corelib.State) bool, patch func(v bool) map[string]any) core.Node {
+		testID := ""
+		switch key {
+		case "sign.detached":
+			testID = "chk-detached"
+		case "sign.skipSigned":
+			testID = "chk-skip"
+		}
+		return ui.Checkbox{
+			TestID:   testID,
+			Checked:  func() bool { return field(a.st()) },
+			OnChange: func(v bool) { a.cmd("settings.save", patch(v)) },
+			TextFunc: func() string { return a.tr(key) },
+			Style:    core.Style{FontSize: 13},
+		}
+	}
+
+	optionsRow := core.View{
+		Style: core.Style{Height: core.Pt(32), FlexShrink: core.NoShrink, Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween},
+		Children: []core.Node{
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{
+				a.i18n("sign.queue", 14, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
+				a.badge(func() string { return itoa(len(a.st().Files)) },
+					func(p palette) core.Color { return p.Muted },
+					func(p palette) core.Color { return p.Hover },
+					core.Style{Padding: core.Symmetric(1, 7), MinHeight: core.Pt(20)}),
+			}},
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12}, Children: []core.Node{
+				core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 16}, Children: []core.Node{
+					checkbox("sign.detached", func(st *corelib.State) bool { return st.Settings.Detached },
+						func(v bool) map[string]any { return map[string]any{"detached": v} }),
+					checkbox("sign.skipSigned", func(st *corelib.State) bool { return st.Settings.SkipSigned },
+						func(v bool) map[string]any { return map[string]any{"skip_signed": v} }),
+				}},
+				core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: []core.Node{
+					withID(a.smallButton(func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 72, 28), "file-add"),
+					withID(a.smallButton(func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 72, 28), "file-add-dir"),
+					withID(a.smallButton(func() string { return a.tr("sign.remove") }, func() {
+						idx := a.selectedFile.Get()
+						if idx >= 0 && idx < len(a.st().Files) {
+							a.cmd("files.remove", map[string]any{"index": idx})
+						}
+					}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 54, 28), "file-remove"),
+					withID(a.smallButton(func() string { return a.tr("sign.clear") }, func() {
+						a.cmd("files.clear", nil)
+					}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 54, 28), "file-clear"),
+				}},
+			}},
+		},
+	}
+
+	dropHint := func() string {
+		if a.st().Settings.Detached {
+			return a.tr("sign.dropHintDetached")
+		}
+		return a.tr("sign.dropHint")
+	}
+
+	emptyState := core.View{
+		Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 6, Padding: core.All(24)},
+		Children: []core.Node{
+			core.View{
+				Style:     core.Style{Width: core.Pt(42), Height: core.Pt(42), CornerRadius: 21, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+				StyleFunc: func() core.Style { return core.Style{Background: a.pal().AccentSoft} },
+				Children:  []core.Node{a.icon(lucide.Upload, 20, func(p palette) core.Color { return p.Accent })},
+			},
+			a.i18n("sign.drop", 15, core.FontWeightMedium, func(p palette) core.Color { return p.Text }),
+			a.text(dropHint, 12, core.FontWeightNormal, func(p palette) core.Color { return p.Muted }),
+		},
+	}
+
+	listView := core.Scroll{
+		Style: core.Style{Width: core.Pct(100), FlexGrow: 1, MinHeight: core.Pt(0)},
+		Children: []core.Node{
+			core.Each(
+				func() []corelib.FileItem { return a.st().Files },
+				func(f corelib.FileItem) string { return f.Path },
+				func(cx *core.Scope, item func() corelib.FileItem, index func() int) core.Node {
+					return a.fileRow(item, index)
+				},
+			),
+		},
+	}
+
+	listFooter := core.View{
+		Style: core.Style{Height: core.Pt(32), FlexShrink: core.NoShrink, Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Padding: core.Symmetric(0, 14)},
+		Children: []core.Node{
+			a.icon(lucide.Upload, 13, func(p palette) core.Color { return p.Faint }),
+			a.i18n("sign.dropMore", 12, core.FontWeightNormal, func(p palette) core.Color { return p.Faint }),
+		},
+	}
+
+	filePanel := core.View{
+		TestID: "drop-zone",
+		Role:   core.RoleButton,
+		OnPress: func(core.PressEvent) {
+			if len(a.st().Files) == 0 {
+				a.pickFiles()
+			}
+		},
+		OnFileDrop: func(uris []string) {
+			hoverDrop.Set(false)
+			paths := make([]string, 0, len(uris))
+			for _, uri := range uris {
+				file, err := core.FileFromURL(uri)
+				if err == nil && file.Path != "" {
+					paths = append(paths, file.Path)
+				}
+			}
+			a.addPaths(paths)
+		},
+		OnFileDragEnter: func() { hoverDrop.Set(true) },
+		OnFileDragLeave: func() { hoverDrop.Set(false) },
+		OnMouseEnter:    func(core.MouseEvent) { hoverDrop.Set(true) },
+		OnMouseLeave:    func(core.MouseEvent) { hoverDrop.Set(false) },
+		Style:           core.Style{FlexGrow: 1, MinHeight: core.Pt(0), CornerRadius: 8, BorderWidth: 1, Overflow: core.Hidden},
+		StyleFunc: func() core.Style {
+			p := a.pal()
+			hasFiles := len(a.st().Files) > 0
+			bg := p.Card
+			edge := p.Border
+			style := core.BorderSolid
+			if !hasFiles {
+				edge = p.BorderStrong
+				style = core.BorderDashed
+			}
+			if hoverDrop.Get() {
+				edge = p.Accent
+				bg = p.Hover
+			}
+			return core.Style{Background: bg, BorderColor: edge, BorderStyle: style}
+		},
+		Children: []core.Node{core.Show{
+			When: func() bool { return len(a.st().Files) == 0 },
+			Then: func(cx *core.Scope) core.Node { return emptyState },
+			Else: func(cx *core.Scope) core.Node {
+				return core.View{Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)}, Children: []core.Node{
+					listView,
+					a.hairline(func(p palette) core.Color { return p.Border }),
+					listFooter,
+				}}
+			},
+		}},
+	}
+
+	return core.View{
+		Style: core.Style{Height: core.Pct(100), Gap: 12},
+		Children: []core.Node{
+			optionsRow,
+			filePanel,
+		},
+	}
+}
+
+func (a *App) toastOverlay() core.Node {
+	return core.View{
+		Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(22), AlignItems: core.AlignCenter},
+		Children: []core.Node{core.Show{
+			When: func() bool { return a.toastText.Get() != "" },
+			Then: func(cx *core.Scope) core.Node {
+				dot := core.View{
+					Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4},
+					StyleFunc: func() core.Style {
+						p := a.pal()
+						if a.toastOK.Get() {
+							return core.Style{Background: p.Ok}
+						}
+						return core.Style{Background: p.Bad}
+					},
+				}
+				return core.View{
+					Role:    core.RoleButton,
+					OnPress: func(core.PressEvent) { a.toastText.Set("") },
+					Style: core.Style{Height: core.Pt(42), Padding: core.Symmetric(0, 16), CornerRadius: 8, BorderWidth: 1,
+						Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10, MaxWidth: core.Pt(620)},
+					StyleFunc: func() core.Style {
+						p := a.pal()
+						return core.Style{Background: p.Card, BorderColor: p.Border}
+					},
+					Children: []core.Node{dot, core.Text{
+						ContentFunc: func() string { return a.toastText.Get() },
+						MaxLines:    1,
+						Style:       core.Style{FontSize: 13, FontWeight: core.FontWeightMedium},
+						StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Text} },
+					}},
+				}
+			},
+		}},
+	}
+}
+
+/* --------------------------------- 日志 --------------------------------- */
+
+func (a *App) logPage() core.Node {
+	lines := func() string { return strings.Join(a.st().Logs, "\n") }
+
+	panel := core.View{
+		Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), CornerRadius: 8, BorderWidth: 1, Overflow: core.Hidden},
+		StyleFunc: func() core.Style {
+			p := a.pal()
+			return core.Style{Background: p.LogBg, BorderColor: p.Border}
+		},
+		Children: []core.Node{core.Scroll{
+			Style: core.Style{Width: core.Pct(100), FlexGrow: 1, MinHeight: core.Pt(0), Padding: core.All(16)},
+			Children: []core.Node{
+				core.Show{
+					When: func() bool { return len(a.st().Logs) == 0 },
+					Then: func(cx *core.Scope) core.Node {
+						return core.View{Style: core.Style{Height: core.Pt(460), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 8}, Children: []core.Node{
+							core.Icon{
+								SVG:       lucide.ScrollText(),
+								Style:     core.Style{Width: core.Pt(28), Height: core.Pt(28)},
+								StyleFunc: func() core.Style { return core.Style{Color: a.pal().LogMuted} },
+							},
+							core.Text{
+								ContentFunc: func() string { return a.tr("log.empty") },
+								Style:       core.Style{FontSize: 13},
+								StyleFunc:   func() core.Style { return core.Style{Color: a.pal().LogMuted} },
+							},
+						}}
+					},
+				},
+				core.Text{
+					ContentFunc: lines,
+					Selectable:  core.SelectableOn,
+					Style:       core.Style{FontFamily: core.FontMonospace, FontSize: 12, LineHeight: 21},
+					StyleFunc:   func() core.Style { return core.Style{Color: a.pal().LogText} },
+				},
+			},
+		}},
+	}
+
+	return core.View{
+		Style:    core.Style{Height: core.Pct(100)},
+		Children: []core.Node{panel},
+	}
+}
+
+/* --------------------------------- 设置 --------------------------------- */
+
+func (a *App) saveSettingsInputs() {
+	server := a.setServer.Get()
+	key := a.setKey.Get()
+	a.cmd("settings.save", map[string]any{"server": server, "api_key": key})
+	a.savedNote.Set(true)
+}
+
+func (a *App) savePasswordInput() {
+	a.cmd("settings.save", map[string]any{
+		"password":          a.setPassword.Get(),
+		"remember_password": a.st().Settings.RememberPassword,
+	})
+	a.savedNote.Set(true)
+}
+
+func (a *App) settingsPage() core.Node {
+	serverInput := a.input("set-server", a.setServer.Get, a.setServer.Set, func() string { return a.tr("set.server") }, false,
+		nil, a.saveSettingsInputs, nil, 0, 34)
+
+	keyInputPlain := func(masked bool) core.Node {
+		return a.input("set-key", a.setKey.Get, a.setKey.Set, func() string { return a.tr("set.key") }, masked,
+			nil, a.saveSettingsInputs, nil, -1, 34)
+	}
+	keyRow := core.View{
+		Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter},
+		Children: []core.Node{
+			core.Show{When: func() bool { return !a.showKey.Get() }, Then: func(cx *core.Scope) core.Node { return keyInputPlain(true) }},
+			core.Show{When: func() bool { return a.showKey.Get() }, Then: func(cx *core.Scope) core.Node { return keyInputPlain(false) }},
+			withID(a.smallButton(func() string {
+				if a.showKey.Get() {
+					return a.tr("common.hide")
+				}
+				return a.tr("common.show")
+			}, func() { a.showKey.Set(!a.showKey.Get()) }, nil, 58, 34), "set-show-key"),
+		},
+	}
+
+	label := func(key string) core.Node {
+		return a.i18n(key, 12, core.FontWeightMedium, func(p palette) core.Color { return p.Muted })
+	}
+	field := func(labelKey string, control core.Node) core.Node {
+		return core.View{Style: core.Style{Gap: 5}, Children: []core.Node{label(labelKey), control}}
+	}
+	sectionCard := func(svg func() *core.SVG, titleKey string, right core.Node, children ...core.Node) core.Node {
+		head := []core.Node{
+			core.View{
+				Style:     core.Style{Width: core.Pt(28), Height: core.Pt(28), CornerRadius: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+				StyleFunc: func() core.Style { return core.Style{Background: a.pal().AccentSoft} },
+				Children:  []core.Node{a.icon(svg, 15, func(p palette) core.Color { return p.Accent })},
+			},
+			a.i18n(titleKey, 15, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
+			a.growSpacer(),
+		}
+		if right != nil {
+			head = append(head, right)
+		}
+		body := append([]core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: head}}, children...)
+		return a.card(core.Style{Padding: core.All(18), Gap: 12}, body...)
+	}
+
+	// 连接
+	passwordInput := a.input("set-password", a.setPassword.Get, a.setPassword.Set, func() string { return a.tr("set.password") }, true,
+		nil, a.savePasswordInput, nil, -1, 34)
+	rememberCheck := ui.Checkbox{
+		TestID:  "chk-remember-password",
+		Checked: func() bool { return a.st().Settings.RememberPassword },
+		OnChange: func(v bool) {
+			if v {
+				pwd := a.setPassword.Get()
+				if pwd == "" {
+					a.showToast(a.tr("err.passwordRequired"), false)
+					return
+				}
+				a.cmd("settings.save", map[string]any{"remember_password": true, "password": pwd})
+			} else {
+				a.cmd("settings.save", map[string]any{"remember_password": false})
+			}
+			a.savedNote.Set(true)
+		},
+		TextFunc: func() string { return a.tr("set.rememberPassword") },
+		Style:    core.Style{FontSize: 12},
+	}
+	connCard := sectionCard(lucide.ShieldCheck, "set.conn", nil,
+		field("set.server", serverInput),
+		field("set.key", keyRow),
+		field("set.password", passwordInput),
+		rememberCheck,
+		a.hairline(func(p palette) core.Color { return p.Border }),
+		core.View{Style: core.Style{Direction: core.Row, Gap: 16}, Children: []core.Node{
+			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 3}, Children: []core.Node{
+				label("set.account"),
+				a.text(func() string {
+					if v := a.st().Settings.Username; v != "" {
+						return v
+					}
+					return "—"
+				}, 13, core.FontWeightMedium, func(p palette) core.Color { return p.Text }),
+			}},
+			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 3}, Children: []core.Node{
+				label("set.keyName"),
+				a.text(func() string {
+					if v := a.st().Settings.KeyName; v != "" {
+						return v
+					}
+					return "—"
+				}, 13, core.FontWeightMedium, func(p palette) core.Color { return p.Text }),
+			}},
+		}},
+		core.View{Style: core.Style{Gap: 3}, Children: []core.Node{
+			label("set.userQuota"),
+			a.text(func() string {
+				st := a.st()
+				lang := a.lang()
+				return quotaText(lang, st.Quota.DailyUsed, st.Quota.DailyQuota) + "  ·  " +
+					quotaText(lang, st.Quota.TotalUsed, st.Quota.TotalQuota)
+			}, 12, core.FontWeightNormal, func(p palette) core.Color { return p.Muted }),
+		}},
+	)
+
+	// 签名选项
+	algoChip := func(name string, width core.Points) core.Node {
+		hovered := core.NewSignal(a.cx, false)
+		active := func() bool {
+			for _, item := range effectiveAlgos(a.st().Settings.Algorithms) {
+				if item == name {
+					return true
+				}
+			}
+			return false
+		}
+		return core.View{
+			TestID: "algo-" + name,
+			Role:   core.RoleButton,
+			OnPress: func(core.PressEvent) {
+				next := toggleAlgo(a.st().Settings.Algorithms, name)
+				a.cmd("settings.save", map[string]any{"algorithms": next})
+			},
+			OnMouseEnter: func(core.MouseEvent) { hovered.Set(true) },
+			OnMouseLeave: func(core.MouseEvent) { hovered.Set(false) },
+			Style:        core.Style{Width: core.Pt(width), Height: core.Pt(30), CornerRadius: 6, BorderWidth: 1, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+			StyleFunc: func() core.Style {
+				p := a.pal()
+				if active() {
+					return core.Style{Background: p.Accent, BorderColor: p.Accent}
+				}
+				bg := p.Card
+				if hovered.Get() {
+					bg = p.Hover
+				}
+				return core.Style{Background: bg, BorderColor: p.BorderStrong}
+			},
+			Children: []core.Node{core.Text{
+				ContentFunc: func() string { return digestDisplay(name) },
+				MaxLines:    1,
+				Style:       core.Style{FontSize: 12, FontWeight: core.FontWeightMedium},
+				StyleFunc: func() core.Style {
+					p := a.pal()
+					if active() {
+						return core.Style{Color: p.OnAccent}
+					}
+					return core.Style{Color: p.Text}
+				},
+			}},
+		}
+	}
+
+	tsaSelect := ui.Select[string]{
+		TestID: "set-tsa",
+		OptionsFunc: func() []ui.Option[string] {
+			out := make([]ui.Option[string], 0, len(a.st().BuiltinTSA))
+			for _, t := range a.st().BuiltinTSA {
+				out = append(out, ui.Option[string]{Value: t.Name, Label: t.Name})
+			}
+			return out
+		},
+		Value: func() string {
+			st := a.st()
+			if st.Settings.TSAName == "" {
+				return "DigiCert"
+			}
+			return st.Settings.TSAName
+		},
+		OnChange: func(name string) {
+			a.cmd("settings.save", map[string]any{"tsa_name": name, "tsa_url": "", "tsa_proxy": false})
+		},
+		// 未勾选时间戳或选择走 Worker 代理时，时间戳服务下拉不可用
+		Disabled:  func() bool { return !a.st().Settings.Timestamp || a.st().Settings.TSAProxy },
+		LabelFunc: func() string { return a.tr("set.ts") },
+		Style:     core.Style{Width: core.Pt(170), Height: core.Pt(34), FontSize: 13},
+	}
+	tsaTestBtn := withID(a.smallButton(func() string {
+		if a.st().TSAProbe.Active {
+			return a.tr("set.tsTesting")
+		}
+		return a.tr("set.tsTest")
+	}, func() {
+		a.cmd("tsa.test", nil)
+	}, func() bool {
+		st := a.st()
+		return !st.Settings.Timestamp || st.TSAProbe.Active
+	}, 78, 34), "set-tsa-test")
+	tsaProbeText := core.Show{
+		When: func() bool {
+			return !a.st().TSAProbe.Active && (a.st().TSAProbe.URL != "" || a.st().TSAProbe.Error != "")
+		},
+		Then: func(cx *core.Scope) core.Node {
+			return core.Text{
+				ContentFunc: func() string {
+					p := a.st().TSAProbe
+					if p.OK {
+						return fmt.Sprintf("%d ms", p.MS)
+					}
+					return a.tr("set.tsFail")
+				},
+				MaxLines: 1,
+				Style:    core.Style{FontSize: 12, FontWeight: core.FontWeightMedium},
+				StyleFunc: func() core.Style {
+					if a.st().TSAProbe.OK {
+						return core.Style{Color: a.pal().Ok}
+					}
+					return core.Style{Color: a.pal().Bad}
+				},
+			}
+		},
+	}
+	tsaProxyCheck := ui.Checkbox{
+		TestID:   "chk-tsa-proxy",
+		Checked:  func() bool { return a.st().Settings.TSAProxy },
+		Disabled: func() bool { return !a.st().Settings.Timestamp },
+		OnChange: func(v bool) {
+			a.cmd("settings.save", map[string]any{"tsa_proxy": v})
+		},
+		TextFunc: func() string { return a.tr("set.tsProxy") },
+		Style:    core.Style{FontSize: 13},
+	}
+	ignoreUsageCheck := ui.Checkbox{
+		TestID:   "chk-ignore-usage",
+		Checked:  func() bool { return a.st().Settings.IgnoreUsage },
+		OnChange: func(v bool) { a.cmd("settings.save", map[string]any{"ignore_usage": v}) },
+		TextFunc: func() string { return a.tr("set.ignoreUsage") },
+		Style:    core.Style{FontSize: 13},
+	}
+
+	signingCard := sectionCard(lucide.PenLine, "set.signing", nil,
+		field("set.algo", core.View{Style: core.Style{Direction: core.Row, Gap: 8}, Children: []core.Node{
+			algoChip("sha256", 80), algoChip("sha1", 62), algoChip("sha384", 72), algoChip("sha512", 72),
+		}}),
+		field("set.ts", core.View{Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter}, Children: []core.Node{
+			tsaSelect, tsaTestBtn, tsaProbeText,
+		}}),
+		tsaProxyCheck,
+		core.View{Style: core.Style{Direction: core.Row, Gap: 16, Wrap: core.Wrap}, Children: []core.Node{
+			ui.Checkbox{TestID: "chk-timestamp", Checked: func() bool { return a.st().Settings.Timestamp }, OnChange: func(v bool) {
+				a.cmd("settings.save", map[string]any{"timestamp": v})
+			}, TextFunc: func() string { return a.tr("set.tsOn") }, Style: core.Style{FontSize: 13}},
+			ui.Checkbox{TestID: "chk-backup", Checked: func() bool { return a.st().Settings.Backup }, OnChange: func(v bool) {
+				a.cmd("settings.save", map[string]any{"backup": v})
+			}, TextFunc: func() string { return a.tr("set.backup") }, Style: core.Style{FontSize: 13}},
+		}},
+		ignoreUsageCheck,
+		a.i18n("set.tsHint", 12, core.FontWeightNormal, func(p palette) core.Color { return p.Faint }),
+	)
+
+	// 界面
+	langSelect := ui.Select[string]{
+		TestID:     "set-lang",
+		Options:    langOptions(),
+		Value:      func() string { return a.lang() },
+		OnChange:   func(v string) { a.cmd("settings.save", map[string]any{"lang": v}) },
+		LabelFunc:  func() string { return a.tr("set.lang") },
+		Style:      core.Style{Width: core.Pt(150), Height: core.Pt(34), FontSize: 13},
+		PopupStyle: core.Style{MinWidth: core.Pt(200)},
+	}
+	themeSelect := ui.Select[string]{
+		TestID: "set-theme",
+		OptionsFunc: func() []ui.Option[string] {
+			return []ui.Option[string]{
+				{Value: "auto", Label: a.tr("set.auto")},
+				{Value: "dark", Label: a.tr("set.dark")},
+				{Value: "light", Label: a.tr("set.light")},
+			}
+		},
+		Value: func() string {
+			v := a.st().Settings.Theme
+			if v == "" {
+				return "auto"
+			}
+			return v
+		},
+		OnChange: func(v string) {
+			a.cmd("settings.save", map[string]any{"theme": v})
+		},
+		LabelFunc: func() string { return a.tr("set.theme") },
+		Style:     core.Style{Width: core.Pt(150), Height: core.Pt(34), FontSize: 13},
+	}
+
+	savedBadge := core.Show{When: func() bool { return a.savedNote.Get() }, Then: func(cx *core.Scope) core.Node {
+		return a.badge(func() string { return a.tr("set.saved") },
+			func(p palette) core.Color { return p.Ok },
+			func(p palette) core.Color { return p.OkSoft },
+			core.Style{Padding: core.Symmetric(2, 8), MinHeight: core.Pt(22)})
+	}}
+
+	uiCard := sectionCard(lucide.Languages, "set.ui", savedBadge,
+		core.View{Style: core.Style{Direction: core.Row, Gap: 14}, Children: []core.Node{
+			field("set.lang", langSelect),
+			field("set.theme", themeSelect),
+		}},
+	)
+
+	// 软件信息
+	aboutCard := sectionCard(lucide.Info, "set.about", nil,
+		core.View{Style: core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter}, Children: []core.Node{
+			a.appLogo(44, 24),
+			core.View{Style: core.Style{Gap: 2}, Children: []core.Node{
+				a.rawText("CertumSigner", 16, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
+				a.i18n("set.version", 12, core.FontWeightNormal, func(p palette) core.Color { return p.Faint }),
+			}},
+		}},
+		core.Text{
+			ContentFunc: func() string { return a.tr("set.aboutDesc") },
+			Style:       core.Style{FontSize: 12, LineHeight: 19},
+			StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Muted} },
+		},
+		core.View{
+			Role: core.RoleButton,
+			OnPress: func(core.PressEvent) {
+				a.cx.OpenURL("https://github.com/PIKACHUIM/CertumSigner", nil)
+			},
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+			Children: []core.Node{
+				a.icon(lucide.ExternalLink, 14, func(p palette) core.Color { return p.Accent }),
+				a.text(func() string { return "https://github.com/PIKACHUIM/CertumSigner" }, 12, core.FontWeightMedium,
+					func(p palette) core.Color { return p.Accent }),
+			},
+		},
+		a.hairline(func(p palette) core.Color { return p.Border }),
+		core.View{Style: core.Style{Direction: core.Row, Gap: 8, Wrap: core.Wrap, AlignItems: core.AlignCenter}, Children: []core.Node{
+			withID(a.btn(func() string { return a.tr("set.license") }, func() {
+				a.cmd("page.set", map[string]any{"page": "license"})
+			}, "outline", nil, 12, core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12)}), "btn-license"),
+			withID(a.btn(func() string { return a.tr("set.project") }, func() {
+				a.cx.OpenURL("https://github.com/PIKACHUIM/CertumSigner", nil)
+			}, "outline", nil, 12, core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12)}), "btn-project"),
+			withID(a.btn(func() string { return a.tr("set.relogin") }, a.confirmRelogin, "ghost", nil, 12,
+				core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12)}), "btn-relogin"),
+		}},
+	)
+
+	leftCol := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 12}, Children: []core.Node{connCard, uiCard}}
+	rightCol := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 12}, Children: []core.Node{signingCard, aboutCard}}
+
+	return core.View{
+		Style: core.Style{Height: core.Pct(100)},
+		Children: []core.Node{
+			core.View{Style: core.Style{Direction: core.Row, Gap: 16, AlignItems: core.AlignStart}, Children: []core.Node{leftCol, rightCol}},
+		},
+	}
+}
+
+func effectiveAlgos(list []string) []string {
+	order := []string{"sha1", "sha256", "sha384", "sha512"}
+	seen := map[string]bool{}
+	for _, item := range list {
+		if seen[item] {
+			continue
+		}
+		switch item {
+		case "sha1", "sha256", "sha384", "sha512":
+			seen[item] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for _, item := range order {
+		if seen[item] {
+			out = append(out, item)
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, "sha256")
+	}
+	return out
+}
+
+// toggleAlgo 复刻设置页摘要算法胶囊的切换规则（至少保留一种）。
+func toggleAlgo(list []string, name string) []string {
+	current := effectiveAlgos(list)
+	next := make([]string, 0, len(current)+1)
+	found := false
+	for _, item := range current {
+		if item == name {
+			found = true
+			continue
+		}
+		next = append(next, item)
+	}
+	if !found {
+		next = append(next, name)
+	} else if len(next) == 0 {
+		return current // 最后一项不能取消
+	}
+	order := []string{"sha1", "sha256", "sha384", "sha512"}
+	present := map[string]bool{}
+	for _, item := range next {
+		present[item] = true
+	}
+	out := make([]string, 0, len(next))
+	for _, item := range order {
+		if present[item] {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+/* --------------------------------- 许可 --------------------------------- */
+
+func (a *App) licensePage() core.Node {
+	card := a.card(core.Style{FlexGrow: 1, MinHeight: core.Pt(0), Padding: core.All(20), Gap: 12},
+		core.View{Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter}, Children: []core.Node{
+			a.i18n("lic.docTitle", 15, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
+			a.i18n("lic.readonly", 12, core.FontWeightNormal, func(p palette) core.Color { return p.Faint }),
+		}},
+		a.hairline(func(p palette) core.Color { return p.Border }),
+		core.Scroll{
+			Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
+			Children: []core.Node{core.Text{
+				ContentFunc: func() string { return licenseText(a.lang()) },
+				Selectable:  core.SelectableOn,
+				Style:       core.Style{FontSize: 13, LineHeight: 22},
+				StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Text} },
+			}},
+		},
+	)
+
+	return core.View{
+		Style:    core.Style{Height: core.Pct(100)},
+		Children: []core.Node{card},
+	}
+}
+
+func langOptions() []ui.Option[string] {
+	out := make([]ui.Option[string], 0, len(supportedLangs))
+	for _, l := range supportedLangs {
+		out = append(out, ui.Option[string]{Value: l.code, Label: l.label})
+	}
+	return out
+}

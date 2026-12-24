@@ -83,6 +83,38 @@ jobs:
             -DCS_BUILD_GUI=OFF
           cmake --build build-cli --config Release --parallel
 
+      # nsgo 2.0 桌面客户端（Windows x64）：重新编译 certumcore.dll 并同步校验值后打包
+      - name: Set up Go (nsgo)
+        if: matrix.family == 'windows' && matrix.arch == 'x64'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: client-go/go.mod
+          cache-dependency-path: client-go/go.sum
+
+      - name: Build nsgo GUI (Windows x64)
+        if: matrix.family == 'windows' && matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          $env:PATH = "$(go env GOPATH)\bin;$env:PATH"
+          go install github.com/nsgo-dev/nsgo/cmd/nsgo@v0.7.0
+          cmake -B build-capi -S client -A x64 `
+            -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} `
+            -DCS_BUILD_CAPI=ON -DCS_BUILD_GUI=OFF
+          cmake --build build-capi --config Release --target certumcore --parallel
+          & client-go/scripts/build-core.ps1
+          Push-Location client-go
+          nsgo build -target windows_x64 -installers=false
+          Pop-Location
+
+      - name: Upload nsgo raw files (Windows x64)
+        if: matrix.family == 'windows' && matrix.arch == 'x64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nsgo-win-x64
+          path: client-go/dist/CertumSigner-2.0.0-windows_x64
+          if-no-files-found: error
+
       # Windows 先在矩阵里只产出裸 exe，签名与打包留给 sign-windows 任务：
       # arm64 的 exe 在 x64 runner 上跑不起来，必须用 x64 的 CLI 去签它。
       - name: Stage executables (Windows)
@@ -123,6 +155,48 @@ jobs:
             exit 1
           fi
 
+      # nsgo 2.0 桌面客户端（Linux x64 / arm64）
+      - name: Set up Go (nsgo)
+        if: matrix.family == 'linux'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: client-go/go.mod
+          cache-dependency-path: client-go/go.sum
+
+      - name: Build nsgo GUI (Linux)
+        if: matrix.family == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          go install github.com/nsgo-dev/nsgo/cmd/nsgo@v0.7.0
+          cmake -B build-capi -S client -DCMAKE_BUILD_TYPE=Release -DCS_BUILD_CAPI=ON -DCS_BUILD_GUI=OFF
+          cmake --build build-capi --target certumcore --parallel
+          bash client-go/scripts/build-core.sh
+          target="linux_$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')"
+          cd client-go
+          "$(go env GOPATH)/bin/nsgo" build -target "$target" -installers=false
+
+      - name: Package nsgo (Linux)
+        if: matrix.family == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="linux_$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')"
+          src="client-go/dist/CertumSigner-2.0.0-${target}"
+          if [ ! -d "$src" ]; then
+            echo "找不到 nsgo 构建产物：$src" >&2
+            find client-go/dist -maxdepth 2 -type d >&2 || true
+            exit 1
+          fi
+          stage="stage-nsgo"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          cp -r "$src/." "$stage/"
+          cp LICENSE "$stage/LICENSE"
+          cp client/README.md "$stage/README-client.md"
+          tar -czf "certumsigner-2.0.0-${{ matrix.arch }}-nsgo.tar.gz" -C "$stage" .
+
       - name: Package (Linux)
         if: matrix.family == 'linux'
         run: |
@@ -162,6 +236,12 @@ jobs:
           pattern: win-exe-*
           path: raw
 
+      - name: Download nsgo Windows client
+        uses: actions/download-artifact@v4
+        with:
+          name: nsgo-win-x64
+          path: nsgo
+
       - name: Sign with Certum certificate
         shell: pwsh
         # CERTUM_SIGNER_API_KEY 必须是目标 Worker KV 中仍有效的 Key；若该凭据开启严格模式，Worker 还必须已配置查杀 API Key
@@ -178,7 +258,10 @@ jobs:
 
           $server = $env:CERTUM_SIGNER_SERVER
           $key = $env:CERTUM_SIGNER_API_KEY
+          # 把 nsgo 2.0 客户端也一起签名（只签 exe，certumcore.dll 必须保持校验值不变）
+          $nsgoExe = Get-ChildItem -Path nsgo -Recurse -Filter CertumSigner.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           $exes = @(Get-ChildItem -Path raw -Recurse -Filter *.exe | Sort-Object FullName)
+          if ($nsgoExe) { $exes += $nsgoExe }
           if ($exes.Count -eq 0) { throw "没有找到待签名的可执行文件" }
 
           if (-not $server -or -not $key) {
@@ -240,12 +323,17 @@ jobs:
               Compress-Archive -Path "$stage/*" -DestinationPath "certumsigner-windows-$arch-$form.zip" -Force
             }
           }
+          $nsgoExe = Get-ChildItem -Path nsgo -Recurse -Filter CertumSigner.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $nsgoExe) { throw "找不到 nsgo 客户端 CertumSigner.exe" }
+          Compress-Archive -Path (Join-Path $nsgoExe.DirectoryName '*') -DestinationPath "certumsigner-2.0.0-windows-x64.zip" -Force
 
       - name: Upload artifacts (Windows x64)
         uses: actions/upload-artifact@v4
         with:
           name: windows-x64
-          path: certumsigner-windows-x64-*.zip
+          path: |
+            certumsigner-windows-x64-*.zip
+            certumsigner-2.0.0-windows-x64.zip
           if-no-files-found: error
 
       - name: Upload artifacts (Windows arm64)

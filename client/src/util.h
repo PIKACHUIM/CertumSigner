@@ -32,6 +32,8 @@ std::vector<std::string> list_files(const std::string &dir, bool recursive);
 
 /** %APPDATA%\CertumSigner 或 $XDG_CONFIG_HOME/certumsigner */
 std::string config_dir();
+/** 覆盖配置目录（nsgo 界面用于隔离测试/便携运行）；空串恢复默认 */
+void set_config_dir_override(const std::string &dir);
 std::string config_file();
 std::string now_iso8601();
 

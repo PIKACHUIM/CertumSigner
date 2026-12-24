@@ -19,6 +19,14 @@ import {
   type NavItem,
 } from "./layout.ts";
 
+function quotaUsageText(used: number, quota: number, t: Translate): string {
+  const safeUsed = Number.isFinite(used) && used > 0 ? Math.floor(used) : 0;
+  if (Number.isFinite(quota) && quota > 0) {
+    return t("common.quotaUsage", { used: safeUsed, quota, left: Math.max(0, quota - safeUsed) });
+  }
+  return t("common.quotaUnlimited", { used: safeUsed });
+}
+
 export interface UserPageData {
   user: UserRecord;
   credentials: CredentialRecord[];
@@ -407,11 +415,7 @@ export function userDashboardPage(data: UserPageData): string {
           key.credentialId ? credName.get(key.credentialId) ?? t("keys.deletedCred") : t("keys.defaultCred"),
         )}${revokedPill}</td>
         <td>${key.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}</td>
-        <td class="small">${
-          key.dailyQuota
-            ? `${data.usage[key.id] ?? 0}/${key.dailyQuota}`
-            : `${data.usage[key.id] ?? 0}/${t("common.unlimited")}`
-        }</td>
+        <td class="small">${escapeHtml(quotaUsageText(data.usage[key.id] ?? 0, key.dailyQuota, t))}</td>
         <td class="small hide-xs">${key.totalSigns}</td>
         <td class="small muted">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
         <td><div class="row">
@@ -520,8 +524,8 @@ export function userDashboardPage(data: UserPageData): string {
       ${statCard(t("me.totalSigns"), totalSigns, t("me.totalHint"))}
       ${statCard(
         t("me.quotaCard"),
-        userQuota ? `${userUsed}/${userQuota}` : t("common.unlimited"),
-        totalQuota > 0 ? `${t("me.totalQuotaCard")}: ${usedTotal}/${totalQuota}` : t("me.quotaHint"),
+        quotaUsageText(userUsed, userQuota, t),
+        totalQuota > 0 ? `${t("me.totalQuotaCard")}: ${quotaUsageText(usedTotal, totalQuota, t)}` : t("me.quotaHint"),
       )}
       ${statCard(
         t("me.accountExpiry"),

@@ -30,6 +30,14 @@ export interface CredentialStatus {
   cardFingerprint1?: string;
 }
 
+function quotaUsageText(used: number, quota: number, t: Translate): string {
+  const safeUsed = Number.isFinite(used) && used > 0 ? Math.floor(used) : 0;
+  if (Number.isFinite(quota) && quota > 0) {
+    return t("common.quotaUsage", { used: safeUsed, quota, left: Math.max(0, quota - safeUsed) });
+  }
+  return t("common.quotaUnlimited", { used: safeUsed });
+}
+
 export interface AdminNavData {
   csrf: string;
   notice?: string;
@@ -388,6 +396,10 @@ export interface UserDetailData extends AdminNavData {
   user: UserRecord;
   credentials: CredentialRecord[];
   keys: ApiKeyRecord[];
+  /** 该用户今日已用签名数（所有 Key 合计） */
+  userDailyUsed?: number;
+  /** 每把 Key 今日已用签名数 */
+  keyUsage?: Record<string, number>;
   stats: { total: StatsBucket };
   revealedKey?: string;
 }
@@ -411,7 +423,7 @@ export function adminUserPage(data: UserDetailData): string {
         return `<tr>
         <td><strong>${escapeHtml(key.name)}</strong><div class="small muted mono">${escapeHtml(key.prefix)}…</div></td>
         <td>${key.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}${revokedPill}</td>
-        <td class="small">${key.dailyQuota ? escapeHtml(t("common.perDay", { n: key.dailyQuota })) : escapeHtml(t("common.unlimited"))}</td>
+        <td class="small">${escapeHtml(quotaUsageText(data.keyUsage?.[key.id] ?? 0, key.dailyQuota, t))}</td>
         <td class="small">${key.totalSigns}</td>
         <td class="small muted">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
         <td><div class="row">
@@ -557,12 +569,10 @@ export function adminUserPage(data: UserDetailData): string {
             user.emailVerified ? pill(t("users.emailVerified"), "ok") : pill(t("users.emailUnverified"), "warn")
           }</dd>
           <dt>${escapeHtml(t("users.quota"))}</dt><dd>${
-            user.dailyQuota ? escapeHtml(t("common.perDay", { n: user.dailyQuota })) : escapeHtml(t("common.unlimited"))
+            escapeHtml(quotaUsageText(data.userDailyUsed ?? 0, user.dailyQuota, t))
           }</dd>
           <dt>${escapeHtml(t("users.totalQuota"))}</dt><dd>${
-            totalQuota > 0
-              ? `${usedTotal}/${totalQuota}`
-              : `${usedTotal}/${escapeHtml(t("common.unlimited"))}`
+            escapeHtml(quotaUsageText(usedTotal, totalQuota, t))
           }</dd>
           <dt>${escapeHtml(t("common.status"))}</dt><dd>${
             !user.enabled
@@ -632,6 +642,8 @@ export function adminUserPage(data: UserDetailData): string {
 export interface CredentialsPageData extends AdminNavData {
   credentials: CredentialRecord[];
   statuses: Record<string, CredentialStatus>;
+  /** 每套凭据的每日 / 累计已用签名数 */
+  credUsage?: Record<string, { daily: number; total: number }>;
 }
 
 export function adminCredentialsPage(data: CredentialsPageData): string {
@@ -672,6 +684,7 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
           ? escapeHtml(cred.certificateSha1)
           : `<span class="muted">${escapeHtml(t("cred.firstCard"))}</span>`
         : `<span class="muted">—</span>`;
+      const usageStats = data.credUsage?.[cred.id] ?? { daily: 0, total: 0 };
       return `<tr>
         <td><strong>${escapeHtml(cred.label)}</strong>${cred.email ? `<div class="small muted">${escapeHtml(cred.email)}</div>` : ""}
           <div class="small">${pill(kindLabel, "muted")} ${pill(usageLabel, "muted")} ${pill(modeLabel, strictMode ? "ok" : "muted")}</div>
@@ -680,6 +693,8 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
           ${cred.lastError ? `<div class="small" style="color:var(--bad)">${escapeHtml(cred.lastError.slice(0, 90))}</div>` : ""}</td>
         <td class="small mono hide-xs">${certCell}</td>
         <td>${cred.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}</td>
+        <td class="small">${escapeHtml(quotaUsageText(usageStats.daily, cred.dailyQuota ?? 0, t))}
+          <div class="small muted">${escapeHtml(quotaUsageText(usageStats.total, cred.totalQuota ?? 0, t))}</div></td>
         <td class="small">${
           !isCertum
             ? `<span class="muted">${escapeHtml(t("cred.noSession"))}</span>`
@@ -751,6 +766,12 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
       </label>
       <label class="field">${escapeHtml(t("cred.usage"))}
         <select name="usage">${usageOptions()}</select>
+      </label>
+      <label class="field">${escapeHtml(t("cred.dailyQuotaField"))}
+        <input type="number" name="dailyQuota" min="0" value="0">
+      </label>
+      <label class="field">${escapeHtml(t("cred.totalQuotaField"))}
+        <input type="number" name="totalQuota" min="0" value="0">
       </label>
       <label class="field" data-kind="certum">${escapeHtml(t("cred.email"))}<input type="text" name="email" placeholder="you@example.com"></label>
       <label class="field wide" data-kind="certum">${escapeHtml(t("cred.otp"))}
@@ -879,6 +900,12 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
           <label class="field">${escapeHtml(t("cred.usage"))}
             <select name="usage">${usageSelect}</select>
           </label>
+          <label class="field">${escapeHtml(t("cred.dailyQuotaField"))}
+            <input type="number" name="dailyQuota" min="0" value="${cred.dailyQuota ?? 0}">
+          </label>
+          <label class="field">${escapeHtml(t("cred.totalQuotaField"))}
+            <input type="number" name="totalQuota" min="0" value="${cred.totalQuota ?? 0}">
+          </label>
           ${kindFields}
           <label class="field">${escapeHtml(t("cred.scanMode"))}
             <select name="scanMode">
@@ -939,8 +966,8 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
         <table class="table">
           <thead><tr><th>${escapeHtml(t("cred.label"))}</th><th class="hide-xs">${escapeHtml(t("cred.certSha1"))}</th><th>${escapeHtml(
             t("common.status"),
-          )}</th><th>${escapeHtml(t("cred.session"))}</th><th class="hide-xs">${escapeHtml(t("cred.card"))}</th><th></th></tr></thead>
-          <tbody>${rows || emptyRow(6, t("cred.empty"))}</tbody>
+          )}</th><th>${escapeHtml(t("cred.quota"))}</th><th>${escapeHtml(t("cred.session"))}</th><th class="hide-xs">${escapeHtml(t("cred.card"))}</th><th></th></tr></thead>
+          <tbody>${rows || emptyRow(7, t("cred.empty"))}</tbody>
         </table>
       </div>
     </div>
@@ -954,6 +981,8 @@ export interface KeysPageData extends AdminNavData {
   keys: ApiKeyRecord[];
   users: UserRecord[];
   credentials: CredentialRecord[];
+  /** 每把 Key 今日已用签名数 */
+  keyUsage?: Record<string, number>;
   revealedKey?: string;
 }
 
@@ -983,7 +1012,7 @@ export function adminKeysPage(data: KeysPageData): string {
           key.credentialId ? credName.get(key.credentialId) ?? t("keys.deletedCred") : t("keys.defaultCred"),
         )}${revokedPill}</td>
         <td>${key.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}</td>
-        <td class="small">${key.dailyQuota ? escapeHtml(t("common.perDay", { n: key.dailyQuota })) : escapeHtml(t("common.unlimited"))}</td>
+        <td class="small">${escapeHtml(quotaUsageText(data.keyUsage?.[key.id] ?? 0, key.dailyQuota, t))}</td>
         <td class="small hide-xs">${key.totalSigns}</td>
         <td class="small muted hide-xs">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
         <td><div class="row">

@@ -81,8 +81,8 @@ void read_certificate_fields(const Json *certificate, RemoteCertificate &out) {
 
 } // namespace
 
-ApiClient::ApiClient(std::string base_url, std::string api_key)
-    : base_url_(std::move(base_url)), api_key_(std::move(api_key)) {
+ApiClient::ApiClient(std::string base_url, std::string api_key, bool ignore_usage)
+    : base_url_(std::move(base_url)), api_key_(std::move(api_key)), ignore_usage_(ignore_usage) {
     while (!base_url_.empty() && base_url_.back() == '/') base_url_.pop_back();
 }
 
@@ -136,6 +136,7 @@ bool ApiClient::sign_digest(const std::string &digest_hex, const std::string &al
     // 开启病毒查杀的证书：服务端按原始文件 SHA-256 复核扫描结果
     if (!file_sha256.empty()) body += ",\"file\":{\"sha256\":\"" + file_sha256 + "\"}";
     if (!format.empty()) body += ",\"format\":\"" + format + "\"";
+    if (ignore_usage_) body += ",\"ignoreUsage\":true";
     body += "}";
 
     HttpHeaders headers;
@@ -190,7 +191,12 @@ bool ApiClient::sign_uploaded_file(const std::string &path, const std::string &m
     headers.emplace_back("X-Client", "certumsigner/2.0");
 
     std::vector<std::pair<std::string, std::string>> fields;
-    fields.emplace_back("meta", meta_json);
+    std::string meta = meta_json;
+    // 客户端勾选「无视证书签名类型限制」时把开关带进严格模式 meta
+    if (ignore_usage_ && meta.size() >= 2 && meta.back() == '}' && meta.find("ignoreUsage") == std::string::npos) {
+        meta.insert(meta.size() - 1, ",\"ignoreUsage\":true");
+    }
+    fields.emplace_back("meta", meta);
     HttpResponse response =
         http_post_file_multipart_fields(url_for("/v1/sign/file"), headers, fields, "file", file_name(path),
                                         path, 600);

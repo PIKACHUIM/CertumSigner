@@ -20,7 +20,13 @@ import { CertumError } from "../certum/errors";
 import { base64Decode, pemToDer } from "../lib/pem";
 import { normalizeHex, randomId, sha256Hex, toHex } from "../lib/encoding";
 import { bumpDailyUsage, bumpUserDailyUsage, getDailyUsage, getUserDailyUsage, getUserTotalUsage, touchApiKey, verifyApiKey } from "../store/keys";
-import { getCredential } from "../store/credentials";
+import {
+  bumpCredentialDailyUsage,
+  bumpCredentialTotalUsage,
+  getCredential,
+  getCredentialDailyUsage,
+  getCredentialTotalUsage,
+} from "../store/credentials";
 import { assignmentIssue } from "../lib/assignment";
 import { quotaReached } from "../lib/quota";
 import { takeRateLimit } from "../lib/ratelimit";
@@ -62,6 +68,58 @@ export type AppEnv = {
 };
 
 const MAX_DIGESTS = 16;
+
+/**
+ * 统一检查 Key 每日、用户每日/累计、凭据每日/累计配额。
+ * 返回错误文案表示已超限；null 表示可以继续签名。
+ */
+async function quotaError(
+  env: Env,
+  key: ApiKeyRecord,
+  credential: CredentialRecord,
+  count: number,
+): Promise<string | null> {
+  if (key.dailyQuota > 0) {
+    const used = await getDailyUsage(env, key.id);
+    if (quotaReached(used, key.dailyQuota, count)) {
+      return `已超出今日限额（${used}/${key.dailyQuota}）`;
+    }
+  }
+  // 用户级额度：该用户名下所有 Key 共用当日额度与总限额，0 = 不限
+  if (key.userId) {
+    const owner = await getUser(env, key.userId);
+    if (owner) {
+      const usedToday = await getUserDailyUsage(env, key.userId);
+      if (quotaReached(usedToday, owner.dailyQuota, count)) {
+        return `已超出账号今日限额（${usedToday}/${owner.dailyQuota}）`;
+      }
+      // 总限额按名下所有 Key 的累计签名数算，管理员「重置总用量」后从基准重新计。
+      // 没设总限额的账号直接跳过，省掉一次「列出全部 Key」的开销。
+      if (owner.totalQuota && owner.totalQuota > 0) {
+        const usedTotal = await getUserTotalUsage(env, key.userId, owner.totalUsedBase ?? 0);
+        if (quotaReached(usedTotal, owner.totalQuota, count)) {
+          return `已超出账号总限额（${usedTotal}/${owner.totalQuota}），请联系管理员调整`;
+        }
+      }
+    }
+  }
+  // 凭据级额度：同一套证书下的所有 Key 共用
+  const credDailyQuota = credential.dailyQuota ?? 0;
+  if (credDailyQuota > 0) {
+    const used = await getCredentialDailyUsage(env, credential.id);
+    if (quotaReached(used, credDailyQuota, count)) {
+      return `已超出证书今日限额（${used}/${credDailyQuota}）`;
+    }
+  }
+  const credTotalQuota = credential.totalQuota ?? 0;
+  if (credTotalQuota > 0) {
+    const used = await getCredentialTotalUsage(env, credential.id);
+    if (quotaReached(used, credTotalQuota, count)) {
+      return `已超出证书总限额（${used}/${credTotalQuota}），请联系管理员调整`;
+    }
+  }
+  return null;
+}
 
 export const v1 = new Hono<AppEnv>();
 
@@ -138,6 +196,8 @@ interface SignBody {
   format?: string;
   /** 原始文件信息：开启病毒查杀的证书必须携带 sha256 */
   file?: { sha256?: string; name?: string; size?: number };
+  /** 无视证书用途限制（用户明确在客户端勾选） */
+  ignoreUsage?: boolean;
 }
 
 function normalizeSha256(raw: unknown): string {
@@ -229,7 +289,7 @@ v1.post("/sign", async (c) => {
     let declaredFormat: ArtifactFormat | undefined;
     if (typeof body.format === "string" && body.format.trim()) {
       declaredFormat = normalizeArtifactFormat(body.format);
-      assertUsageForFormat(credential, declaredFormat);
+      assertUsageForFormat(credential, declaredFormat, { ignoreUsage: body.ignoreUsage === true });
     }
 
     // 证书级病毒查杀：off 不校验；manual / auto 都要求先有扫描结果
@@ -307,41 +367,8 @@ v1.post("/sign", async (c) => {
       scanMeta = { sha256, risk, provider: scanSettings.provider };
     }
 
-    if (key.dailyQuota > 0) {
-      const used = await getDailyUsage(c.env, key.id);
-      if (quotaReached(used, key.dailyQuota, digests.length)) {
-        return jsonError(c, 429, "quota_exceeded", `已超出今日限额（${used}/${key.dailyQuota}）`);
-      }
-    }
-
-    // 用户级额度：该用户名下所有 Key 共用当日额度与总限额，0 = 不限
-    if (key.userId) {
-      const owner = await getUser(c.env, key.userId);
-      if (owner) {
-        const usedToday = await getUserDailyUsage(c.env, key.userId);
-        if (quotaReached(usedToday, owner.dailyQuota, digests.length)) {
-          return jsonError(
-            c,
-            429,
-            "quota_exceeded",
-            `已超出账号今日限额（${usedToday}/${owner.dailyQuota}）`,
-          );
-        }
-        // 总限额按名下所有 Key 的累计签名数算，管理员「重置总用量」后从基准重新计。
-        // 没设总限额的账号直接跳过，省掉一次「列出全部 Key」的开销。
-        if (owner.totalQuota && owner.totalQuota > 0) {
-          const usedTotal = await getUserTotalUsage(c.env, key.userId, owner.totalUsedBase ?? 0);
-          if (quotaReached(usedTotal, owner.totalQuota, digests.length)) {
-            return jsonError(
-              c,
-              429,
-              "quota_exceeded",
-              `已超出账号总限额（${usedTotal}/${owner.totalQuota}），请联系管理员调整`,
-            );
-          }
-        }
-      }
-    }
+    const limited = await quotaError(c.env, key, credential, digests.length);
+    if (limited) return jsonError(c, 429, "quota_exceeded", limited);
 
     const { signatures, identity } = await signDigestsWithCredential(c.env, credential, digests, algorithm);
     const duration = Date.now() - started;
@@ -375,6 +402,8 @@ v1.post("/sign", async (c) => {
         await touchApiKey(c.env, key, digests.length);
         await bumpDailyUsage(c.env, key.id, digests.length);
         if (key.userId) await bumpUserDailyUsage(c.env, key.userId, digests.length);
+        await bumpCredentialDailyUsage(c.env, credential.id, digests.length);
+        await bumpCredentialTotalUsage(c.env, credential.id, digests.length);
       })(),
     );
 
@@ -478,7 +507,9 @@ v1.post("/sign/file", async (c) => {
     }
     if (meta && typeof meta === "object" && typeof (meta as { format?: unknown }).format === "string") {
       format = normalizeArtifactFormat((meta as { format: string }).format);
-      assertUsageForFormat(credential, format);
+      assertUsageForFormat(credential, format, {
+        ignoreUsage: (meta as { ignoreUsage?: unknown }).ignoreUsage === true,
+      });
     }
     algorithm = safeAlgorithm((meta as { algorithm?: string } | null)?.algorithm);
 
@@ -540,27 +571,8 @@ v1.post("/sign/file", async (c) => {
     count = verified.digests.length;
     digestPrefix = verified.digests[0]!.slice(0, 16);
 
-    if (key.dailyQuota > 0) {
-      const used = await getDailyUsage(c.env, key.id);
-      if (quotaReached(used, key.dailyQuota, count)) {
-        return jsonError(c, 429, "quota_exceeded", `已超出今日限额（${used}/${key.dailyQuota}）`);
-      }
-    }
-    if (key.userId) {
-      const owner = await getUser(c.env, key.userId);
-      if (owner) {
-        const usedToday = await getUserDailyUsage(c.env, key.userId);
-        if (quotaReached(usedToday, owner.dailyQuota, count)) {
-          return jsonError(c, 429, "quota_exceeded", `已超出账号今日限额（${usedToday}/${owner.dailyQuota}）`);
-        }
-        if (owner.totalQuota && owner.totalQuota > 0) {
-          const usedTotal = await getUserTotalUsage(c.env, key.userId, owner.totalUsedBase ?? 0);
-          if (quotaReached(usedTotal, owner.totalQuota, count)) {
-            return jsonError(c, 429, "quota_exceeded", `已超出账号总限额（${usedTotal}/${owner.totalQuota}），请联系管理员调整`);
-          }
-        }
-      }
-    }
+    const limited = await quotaError(c.env, key, credential, count);
+    if (limited) return jsonError(c, 429, "quota_exceeded", limited);
 
     const { signatures, identity } = await signDigestsWithCredential(c.env, credential, verified.digests, algorithm);
     const duration = Date.now() - started;
@@ -592,6 +604,8 @@ v1.post("/sign/file", async (c) => {
         await touchApiKey(c.env, key, count);
         await bumpDailyUsage(c.env, key.id, count);
         if (key.userId) await bumpUserDailyUsage(c.env, key.userId, count);
+        await bumpCredentialDailyUsage(c.env, credential.id, count);
+        await bumpCredentialTotalUsage(c.env, credential.id, count);
       })(),
     );
 
@@ -687,6 +701,8 @@ v1.get("/whoami", async (c) => {
   const owner = key.userId ? await getUser(c.env, key.userId) : null;
   const userUsed = key.userId ? await getUserDailyUsage(c.env, key.userId) : 0;
   const userTotal = owner ? await getUserTotalUsage(c.env, owner.id, owner.totalUsedBase ?? 0) : 0;
+  const credUsed = await getCredentialDailyUsage(c.env, credential.id);
+  const credTotal = await getCredentialTotalUsage(c.env, credential.id);
   return c.json({
     ok: true,
     key: {
@@ -716,17 +732,24 @@ v1.get("/whoami", async (c) => {
       kind: credentialKind(credential),
       usage: credentialUsage(credential),
       certificateSha1: credential.certificateSha1 ?? null,
+      dailyQuota: credential.dailyQuota ?? 0,
+      usedToday: credUsed,
+      totalQuota: credential.totalQuota ?? 0,
+      usedTotal: credTotal,
     },
   });
 });
 
 v1.get("/stats", async (c) => {
   const key = c.get("apiKey") as ApiKeyRecord;
+  const credential = c.get("credential") as CredentialRecord;
   const stats = await readStats(c.env, 7);
   const used = await getDailyUsage(c.env, key.id);
   const owner = key.userId ? await getUser(c.env, key.userId) : null;
   const userUsed = key.userId ? await getUserDailyUsage(c.env, key.userId) : 0;
   const userTotal = owner ? await getUserTotalUsage(c.env, owner.id, owner.totalUsedBase ?? 0) : 0;
+  const credUsed = await getCredentialDailyUsage(c.env, credential.id);
+  const credTotal = await getCredentialTotalUsage(c.env, credential.id);
   return c.json({
     ok: true,
     key: { id: key.id, name: key.name, dailyQuota: key.dailyQuota, usedToday: used, totalSigns: key.totalSigns },
@@ -740,6 +763,14 @@ v1.get("/stats", async (c) => {
           usedTotal: userTotal,
         }
       : null,
+    credential: {
+      id: credential.id,
+      label: credential.label,
+      dailyQuota: credential.dailyQuota ?? 0,
+      usedToday: credUsed,
+      totalQuota: credential.totalQuota ?? 0,
+      usedTotal: credTotal,
+    },
     today: stats.today,
     total: stats.total,
   });

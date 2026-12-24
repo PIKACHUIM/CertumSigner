@@ -1,0 +1,739 @@
+package main
+
+import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+
+	"github.com/PIKACHUIM/CertumSigner/client-go/corelib"
+)
+
+func TestMain(m *testing.M) {
+	if dir, err := os.MkdirTemp("", "certumsigner-test-"); err == nil {
+		os.Setenv("CERTUM_SIGNER_CONFIG_DIR", dir)
+	}
+	_ = corelib.Start()
+	nsgotest.Main(m)
+}
+
+type mockKey struct {
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Prefix             string `json:"prefix"`
+	CredentialID       string `json:"credentialId"`
+	CredentialLabel    string `json:"credentialLabel"`
+	CredentialAssigned bool   `json:"credentialAssigned"`
+	Usage              string `json:"usage"`
+	Enabled            bool   `json:"enabled"`
+	DailyQuota         int    `json:"dailyQuota"`
+	UsedToday          int    `json:"usedToday"`
+	TotalSigns         int    `json:"totalSigns"`
+	CreatedAt          int64  `json:"createdAt"`
+}
+
+type mockWorker struct {
+	mu          sync.Mutex
+	keys        map[string]*mockKey
+	order       []string
+	loginCount  atomic.Int32
+	sessionHits atomic.Int32
+	createHits  atomic.Int32
+	revealHits  atomic.Int32
+	deleteHits  atomic.Int32
+	whoamiHits  atomic.Int32
+	signHits    atomic.Int32
+	signKey     *rsa.PrivateKey
+	certPEM     string
+	nextID      int
+}
+
+func newMockWorker() *mockWorker {
+	m := &mockWorker{keys: map[string]*mockKey{}, nextID: 2}
+	m.keys["key-1"] = &mockKey{ID: "key-1", Name: "laptop", Prefix: "csk_abc12345", CredentialID: "cred-1",
+		CredentialLabel: "Code Signing", CredentialAssigned: true, Usage: "code", Enabled: true, DailyQuota: 100,
+		UsedToday: 7, TotalSigns: 40, CreatedAt: 1760000000}
+	m.order = []string{"key-1"}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		panic(err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(4242),
+		Subject:               pkix.Name{CommonName: "CertumSigner Test Signer", Organization: []string{"Test"}},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * 365 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		panic(err)
+	}
+	m.signKey = key
+	m.certPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	return m
+}
+
+func (m *mockWorker) list() []*mockKey {
+	out := make([]*mockKey, 0, len(m.order))
+	for _, id := range m.order {
+		if k, ok := m.keys[id]; ok {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (m *mockWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.Method == "POST" && r.URL.Path == "/api/client/login":
+		m.loginCount.Add(1)
+		var body struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Password != "secret123" {
+			w.WriteHeader(401)
+			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"code": "bad_credentials", "message": "bad"}})
+			return
+		}
+		m.mu.Lock()
+		keys := m.list()
+		m.mu.Unlock()
+		writeJSON(w, map[string]any{"ok": true, "token": "tok-123", "username": body.Username,
+			"quota": map[string]any{"dailyQuota": 100, "dailyUsed": 5, "totalQuota": 1000, "totalUsed": 20},
+			"credentials": []map[string]any{
+				{"id": "cred-1", "label": "Code Signing", "email": "tester@example.com", "kind": "certum", "usage": "code",
+					"dailyQuota": 0, "totalQuota": 0, "usedToday": 0, "usedTotal": 0},
+				{"id": "cred-2", "label": "Docs", "email": "docs@example.com", "kind": "certum", "usage": "document",
+					"dailyQuota": 30, "totalQuota": 300, "usedToday": 2, "usedTotal": 10},
+			}, "keys": keys})
+	case r.Method == "GET" && r.URL.Path == "/api/client/session":
+		m.sessionHits.Add(1)
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			w.WriteHeader(401)
+			return
+		}
+		m.mu.Lock()
+		keys := m.list()
+		m.mu.Unlock()
+		writeJSON(w, map[string]any{"ok": true, "expiresAt": 1900000000,
+			"user":        map[string]any{"username": "tester@example.com"},
+			"quota":       map[string]any{"dailyQuota": 100, "dailyUsed": 5, "totalQuota": 1000, "totalUsed": 20},
+			"credentials": []map[string]any{{"id": "cred-1", "label": "Code Signing", "email": "tester@example.com", "kind": "certum", "usage": "code"}, {"id": "cred-2", "label": "Docs", "email": "docs@example.com", "kind": "certum", "usage": "document"}},
+			"keys":        keys})
+	case r.Method == "POST" && r.URL.Path == "/api/client/keys":
+		var body struct {
+			Name         string `json:"name"`
+			CredentialID string `json:"credentialId"`
+			Prefix       string `json:"prefix"`
+			Password     string `json:"password"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Password == "" {
+			w.WriteHeader(400)
+			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"code": "password_required", "message": "password required"}})
+			return
+		}
+		if body.Password != "secret123" {
+			w.WriteHeader(403)
+			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"code": "bad_password", "message": "bad password"}})
+			return
+		}
+		m.createHits.Add(1)
+		m.mu.Lock()
+		id := "key-" + itoa(m.nextID)
+		m.nextID++
+		label := "Code Signing"
+		usage := "code"
+		if body.CredentialID == "cred-2" {
+			label = "Docs"
+			usage = "document"
+		}
+		key := &mockKey{ID: id, Name: body.Name, Prefix: body.Prefix, CredentialID: body.CredentialID,
+			CredentialLabel: label, CredentialAssigned: true, Usage: usage, Enabled: true, DailyQuota: 0, CreatedAt: 1760001000}
+		m.keys[id] = key
+		m.order = append(m.order, id)
+		m.mu.Unlock()
+		writeJSON(w, map[string]any{"ok": true, "key": key})
+	case r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/api/client/keys/") && strings.HasSuffix(r.URL.Path, "/reveal"):
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/client/keys/"), "/reveal")
+		var body struct {
+			Prefix   string `json:"prefix"`
+			Password string `json:"password"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Password == "" {
+			w.WriteHeader(400)
+			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"code": "password_required", "message": "password required"}})
+			return
+		}
+		if body.Password != "secret123" {
+			w.WriteHeader(403)
+			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"code": "bad_password", "message": "bad password"}})
+			return
+		}
+		m.revealHits.Add(1)
+		m.mu.Lock()
+		key, ok := m.keys[id]
+		var copyKey *mockKey
+		if ok {
+			key.Prefix = body.Prefix
+			cp := *key
+			copyKey = &cp
+		}
+		m.mu.Unlock()
+		if !ok {
+			w.WriteHeader(404)
+			writeJSON(w, map[string]any{"ok": false})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "key": copyKey})
+	case r.Method == "POST" && r.URL.Path == "/v1/timestamp":
+		w.WriteHeader(400)
+		writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"code": "bad_request", "message": "mock timestamp"}})
+	case r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/api/client/keys/"):
+		m.deleteHits.Add(1)
+		id := strings.TrimPrefix(r.URL.Path, "/api/client/keys/")
+		m.mu.Lock()
+		delete(m.keys, id)
+		m.mu.Unlock()
+		writeJSON(w, map[string]any{"ok": true})
+	case r.Method == "GET" && r.URL.Path == "/v1/whoami":
+		m.whoamiHits.Add(1)
+		writeJSON(w, map[string]any{"ok": true, "user": map[string]any{"username": "tester@example.com"},
+			"key": map[string]any{"name": "laptop"}})
+	case r.Method == "GET" && r.URL.Path == "/v1/certificate":
+		writeJSON(w, map[string]any{"ok": true, "kind": "x509", "usage": "code",
+			"certificate": map[string]any{"pem": m.certPEM, "chain": []string{}, "serial": "1092",
+				"fingerprint256": "AA:BB:CC"}})
+	case r.Method == "POST" && r.URL.Path == "/v1/sign":
+		m.signHits.Add(1)
+		var body struct {
+			Hash string `json:"hash"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		digest, err := hex.DecodeString(body.Hash)
+		if err != nil {
+			w.WriteHeader(400)
+			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"message": "bad hash"}})
+			return
+		}
+		sig, err := rsa.SignPKCS1v15(rand.Reader, m.signKey, crypto.SHA256, digest)
+		if err != nil {
+			w.WriteHeader(500)
+			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"message": err.Error()}})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "signatures": []string{hex.EncodeToString(sig)}})
+	default:
+		w.WriteHeader(404)
+		writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"code": "not_found", "message": r.URL.Path}})
+	}
+}
+
+func boolInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
+}
+
+func waitSnapshot(t *testing.T, cond func(corelib.State) bool, msg string) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		st, _, err := corelib.Poll()
+		if err == nil && cond(st) {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	st, _, _ := corelib.Poll()
+	var files []string
+	for _, f := range st.Files {
+		files = append(files, f.Name+" state="+itoa(f.State)+" err="+f.Error+" sig="+itoa(boolInt(f.HasSignature)))
+	}
+	t.Fatalf("等待状态超时：%s（当前状态 page=%s busy=%v keys=%d error=%+v files=%v status=%+v logs=%v）", msg, st.Page, st.Busy, len(st.Keys), st.Error, files, st.Status, st.Logs)
+}
+
+func TestUIWorkflow(t *testing.T) {
+	mock := newMockWorker()
+	server := httptest.NewServer(mock)
+	defer server.Close()
+
+	app := nsgotest.Start(t, Root, nsgotest.Size(1060, 740), nsgotest.Idiom(core.IdiomDesktop))
+	app.WaitFor("id:login-submit", 2*time.Second)
+	app.Find("text:云端代码签名")
+
+	// 1. 空表单提交显示错误
+	app.Press("id:login-submit")
+	app.WaitFor("text:请填写平台地址、邮箱和密码", 2*time.Second)
+
+	// 2. 登录
+	app.Type("id:login-server", server.URL)
+	app.Type("id:login-user", "tester@example.com")
+	app.Type("id:login-pass", "secret123")
+	app.Press("id:login-submit")
+	app.WaitFor("id:nav-sign", 5*time.Second)
+	app.WaitFor("id:key-row-key-1", 5*time.Second)
+	if mock.loginCount.Load() != 1 {
+		t.Fatalf("login 请求次数 = %d，期望 1", mock.loginCount.Load())
+	}
+	// 未勾选「记住密码」时本机不保存密码；配额与证书用途从平台同步到客户端
+	waitSnapshot(t, func(st corelib.State) bool {
+		return !st.Settings.RememberPassword && st.Settings.SavedPassword == "" &&
+			st.Quota.DailyQuota == 100 && st.Quota.DailyUsed == 5 && st.Quota.TotalQuota == 1000 && st.Quota.TotalUsed == 20 &&
+			len(st.Keys) == 1 && st.Keys[0].Usage == "code" && st.Keys[0].UsedToday == 7 &&
+			len(st.Credentials) == 2 && st.Credentials[1].Usage == "document" && st.Credentials[1].TotalQuota == 300
+	}, "登录后同步配额、证书用途与用量")
+	app.Find("text:/已用 5 \\/ 总计 100 \\/ 可用 95/")
+
+	// 3. 新建 Key（列表右上角按钮打开弹窗，在证书下拉里选第二张证书 Docs；需要输入密码并勾选记住密码）
+	app.Press("id:key-new")
+	app.WaitFor("id:key-name", 2*time.Second)
+	app.Type("id:key-name", "work")
+	app.Press("id:key-cred")
+	app.WaitFor("id:key-cred-1", 2*time.Second)
+	app.Press("id:key-cred-1")
+	// 未输入密码直接创建应被拦截
+	app.Press("id:key-create")
+	app.WaitFor("text:/请输入账号密码/", 2*time.Second)
+	app.Type("id:key-password", "secret123")
+	app.Press("id:chk-key-remember")
+	app.Press("id:key-create")
+	app.WaitFor("id:info-ok", 5*time.Second)
+	app.Find("id:info-dialog >> text:csk_")
+	app.Press("id:info-ok")
+	app.WaitForGone("id:info-ok", 2*time.Second)
+	app.WaitFor("id:key-row-key-2", 5*time.Second)
+	waitSnapshot(t, func(st corelib.State) bool {
+		return st.Settings.KeyName == "work" && len(st.Keys) == 2 && st.Keys[1].Active && st.Keys[1].Local &&
+			st.Keys[1].CredentialLabel == "Docs" && st.Keys[1].Usage == "document" &&
+			st.Settings.RememberPassword && st.Settings.SavedPassword == "secret123"
+	}, "新建 Key 后成为当前 Key、本机已保存且绑定 Docs 证书")
+	app.WaitFor("text:/work · Docs/", 2*time.Second)
+
+	// 4. 使用一把仅平台存在的 Key：先询问是否忘记旧密钥，再输入密码换发
+	app.Press("id:key-row-key-1")
+	app.Press("id:key-use")
+	app.WaitFor("id:switch-keep", 2*time.Second)
+	app.Press("id:switch-forget")
+	app.WaitFor("id:pass-ok", 2*time.Second)
+	app.Press("id:pass-ok")
+	app.WaitFor("id:info-ok", 5*time.Second)
+	app.Press("id:info-ok")
+	app.WaitForGone("id:info-ok", 2*time.Second)
+	waitSnapshot(t, func(st corelib.State) bool {
+		if len(st.Keys) < 2 || st.Keys[0].ID != "key-1" || !st.Keys[0].Active || !st.Keys[0].Local {
+			return false
+		}
+		for _, k := range st.Keys {
+			if k.ID == "key-2" && k.Local {
+				return false
+			}
+		}
+		return true
+	}, "换发后 key-1 成为当前 Key，并忘记了旧密钥 key-2 的本机副本")
+	if mock.revealHits.Load() != 1 {
+		t.Fatalf("reveal 请求次数 = %d，期望 1", mock.revealHits.Load())
+	}
+	app.WaitFor("text:/laptop · Code Signing/", 2*time.Second)
+
+	// 5. 换发 key-2（密码已记住，弹窗已预填）
+	app.Press("id:key-row-key-2")
+	app.Press("id:key-reissue")
+	app.WaitFor("id:confirm-ok", 2*time.Second)
+	app.Press("id:confirm-ok")
+	app.WaitFor("id:pass-ok", 2*time.Second)
+	app.Press("id:pass-ok")
+	app.WaitFor("id:info-ok", 5*time.Second)
+	app.Press("id:info-ok")
+	app.WaitForGone("id:info-ok", 2*time.Second)
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.KeyName == "work" }, "换发 key-2 后仍为当前 Key")
+	if mock.revealHits.Load() != 2 {
+		t.Fatalf("reveal 请求次数 = %d，期望 2", mock.revealHits.Load())
+	}
+
+	// 6. 删除 key-2
+	app.Press("id:key-row-key-2")
+	app.Press("id:key-delete")
+	app.WaitFor("id:confirm-ok", 2*time.Second)
+	app.Press("id:confirm-ok")
+	app.WaitForGone("id:key-row-key-2", 5*time.Second)
+	waitSnapshot(t, func(st corelib.State) bool { return len(st.Keys) == 1 }, "删除 key-2 后只剩 1 把")
+	if mock.deleteHits.Load() != 1 {
+		t.Fatalf("delete 请求次数 = %d，期望 1", mock.deleteHits.Load())
+	}
+
+	// 6.5 删除当前的 key-2 后当前 Key 被清空，切回本机保存的 key-1
+	app.Press("id:key-row-key-1")
+	app.Press("id:key-use")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.APIKey != "" && st.Settings.KeyName == "laptop" }, "切回本机保存的 key-1")
+
+	// 6.6 忘记本机保存的密钥，再重新输入密码换发回来
+	app.Press("id:key-row-key-1")
+	app.Press("id:key-forget")
+	app.WaitFor("id:confirm-ok", 2*time.Second)
+	app.Press("id:confirm-ok")
+	waitSnapshot(t, func(st corelib.State) bool {
+		return st.Settings.APIKey == "" && len(st.Keys) == 1 && !st.Keys[0].Local
+	}, "忘记本机密钥后明文与本机副本被清除")
+	app.Press("id:key-use")
+	app.WaitFor("id:pass-ok", 2*time.Second)
+	app.Press("id:pass-ok")
+	app.WaitFor("id:info-ok", 5*time.Second)
+	app.Press("id:info-ok")
+	app.WaitForGone("id:info-ok", 2*time.Second)
+	waitSnapshot(t, func(st corelib.State) bool {
+		return len(st.Keys) == 1 && st.Keys[0].Active && st.Keys[0].Local
+	}, "重新输入密码后 key-1 恢复使用")
+	if mock.revealHits.Load() != 3 {
+		t.Fatalf("reveal 请求次数 = %d，期望 3", mock.revealHits.Load())
+	}
+
+	// 7. 同步
+	app.Press("id:key-sync")
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && mock.sessionHits.Load() < 1 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if mock.sessionHits.Load() < 1 {
+		t.Fatalf("session 请求次数 = %d，期望 >= 1", mock.sessionHits.Load())
+	}
+
+	// 8. 签名页：添加文件、验证、日志
+	app.Press("id:nav-sign")
+	app.WaitFor("id:drop-zone", 2*time.Second)
+
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "sample.exe")
+	pdfPath := filepath.Join(dir, "doc.pdf")
+	signedPath := filepath.Join(dir, "signable.exe")
+	if err := os.WriteFile(exePath, append([]byte("MZ"), make([]byte, 62)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.4\n%%EOF\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 取一个真实 PE 来跑完整签名流程
+	peSource := `C:\Windows\System32\where.exe`
+	if data, err := os.ReadFile(peSource); err == nil {
+		if err := os.WriteFile(signedPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	} else if data, err := os.ReadFile(`..\build-capi\Release\certumcore.dll`); err == nil {
+		if err := os.WriteFile(signedPath, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		t.Fatalf("找不到可用于签名的 PE 文件：%v", err)
+	}
+	dropPath := func(p string) string {
+		return "file:///" + strings.ReplaceAll(filepath.ToSlash(p), " ", "%20")
+	}
+	app.DropFiles("id:drop-zone", dropPath(exePath), dropPath(pdfPath), dropPath(signedPath))
+	app.WaitFor("text:sample.exe", 5*time.Second)
+	app.WaitFor("text:signable.exe", 5*time.Second)
+	// 当前是代码签名证书：PDF 不属于支持后缀，应被忽略并提示
+	waitSnapshot(t, func(st corelib.State) bool { return len(st.Files) == 2 }, "代码证书只允许 PE/JAR/APK，PDF 被过滤")
+	if got := len(app.Query("text:doc.pdf")); got != 0 {
+		t.Fatalf("PDF 不应进入队列，实际找到 %d 处", got)
+	}
+	app.WaitFor("text:/与当前证书类型不匹配/", 2*time.Second)
+
+	// 勾选「无视证书签名类型限制」后可以添加 PDF
+	app.Press("id:nav-settings")
+	app.WaitFor("id:chk-ignore-usage", 2*time.Second)
+	app.Press("id:chk-ignore-usage")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.IgnoreUsage }, "开启无视证书签名类型限制")
+	app.Press("id:nav-sign")
+	app.WaitFor("id:drop-zone", 2*time.Second)
+	app.DropFiles("id:drop-zone", dropPath(pdfPath))
+	app.WaitFor("text:doc.pdf", 5*time.Second)
+	// 移除 PDF，再关闭无视类型限制
+	app.Press("id:file-row-" + pdfPath)
+	app.Press("id:file-remove")
+	app.WaitForGone("text:doc.pdf", 2*time.Second)
+	app.Press("id:nav-settings")
+	app.WaitFor("id:chk-ignore-usage", 2*time.Second)
+	app.Press("id:chk-ignore-usage")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.IgnoreUsage }, "关闭无视证书签名类型限制")
+	app.Press("id:nav-sign")
+	app.WaitFor("id:drop-zone", 2*time.Second)
+
+	// 选择第一个文件并验证（无有效签名应给出无效提示并写日志）
+	app.Press("id:file-row-" + exePath)
+	app.Press("id:sign-verify")
+	waitSnapshot(t, func(st corelib.State) bool { return len(st.Logs) > 0 }, "验证写入日志")
+
+	// 跳过已有签名 / 分离式签名复选框
+	app.Press("id:chk-skip")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.SkipSigned }, "取消勾选跳过已有签名")
+	app.Press("id:chk-skip")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.SkipSigned }, "重新勾选跳过已有签名")
+	app.Press("id:chk-detached")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Detached }, "勾选分离式签名")
+	// 分离式签名下允许添加任意类型文件
+	notePath := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(notePath, []byte("hello detached"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app.DropFiles("id:drop-zone", dropPath(notePath))
+	app.WaitFor("text:notes.txt", 5*time.Second)
+	app.Press("id:file-row-" + notePath)
+	app.Press("id:file-remove")
+	app.WaitForGone("text:notes.txt", 2*time.Second)
+	app.Press("id:chk-detached")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.Detached }, "取消勾选分离式签名")
+
+	// 移除无效的 sample.exe，只留下可签名的真实 PE
+	app.Press("id:file-row-" + exePath)
+	app.Press("id:file-remove")
+	app.WaitForGone("text:sample.exe", 2*time.Second)
+
+	// 关闭时间戳，避免访问外网 TSA
+	app.Press("id:nav-settings")
+	app.WaitFor("id:chk-timestamp", 2*time.Second)
+	app.Press("id:chk-timestamp")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.Timestamp }, "关闭时间戳")
+
+	// 8.5 用模拟 Worker 完成一次真实 PE 签名
+	app.Press("id:nav-sign")
+	app.WaitFor("id:drop-zone", 2*time.Second)
+	app.Press("id:sign-start")
+	waitSnapshot(t, func(st corelib.State) bool {
+		for _, f := range st.Files {
+			if f.Path == signedPath && f.State == 2 && f.HasSignature {
+				return true
+			}
+		}
+		return false
+	}, "PE 签名成功并读到签名信息")
+	if mock.signHits.Load() != 1 {
+		t.Fatalf("/v1/sign 请求次数 = %d，期望 1", mock.signHits.Load())
+	}
+
+	// 文件详情对话框：证书信息与签名哈希
+	app.Press("id:file-info-" + signedPath)
+	app.WaitFor("id:details-close", 5*time.Second)
+	app.Find("text:文件详情")
+	app.Find("id:details-dialog >> text:/#1/")
+	if got := len(app.Query("text:CertumSigner Test Signer")); got != 2 {
+		t.Fatalf("证书主题/颁发者文本数量 = %d，期望 2", got)
+	}
+	app.Press("id:details-close")
+	app.WaitForGone("id:details-close", 2*time.Second)
+
+	// 日志页与清空
+	app.Press("id:nav-log")
+	app.WaitFor("id:log-clear", 2*time.Second)
+	app.Find("text:/签名完成/")
+	app.Press("id:log-clear")
+	app.WaitFor("text:还没有日志", 2*time.Second)
+
+	// 回到签名页清空队列
+	app.Press("id:nav-sign")
+	app.WaitFor("id:drop-zone", 2*time.Second)
+	app.Press("id:file-clear")
+	app.WaitFor("text:拖拽文件到这里，或点击上传", 2*time.Second)
+
+	// 9. 设置页
+	app.Press("id:nav-settings")
+	app.WaitFor("id:algo-sha1", 2*time.Second)
+	// 软件信息卡片：logo、版本、介绍与项目地址
+	app.WaitFor("text:/云端代码签名客户端/", 2*time.Second)
+	app.WaitFor("text:/v2\\.0\\.0/", 2*time.Second)
+	app.WaitFor("text:/github\\.com\\/PIKACHUIM\\/CertumSigner/", 2*time.Second)
+
+	app.Press("id:algo-sha1")
+	waitSnapshot(t, func(st corelib.State) bool {
+		for _, a := range st.Settings.Algorithms {
+			if a == "sha1" {
+				return true
+			}
+		}
+		return false
+	}, "摘要算法加入 SHA-1")
+	app.Press("id:algo-sha1")
+	waitSnapshot(t, func(st corelib.State) bool {
+		return len(st.Settings.Algorithms) == 1 && st.Settings.Algorithms[0] == "sha256"
+	}, "SHA-1 被取消")
+
+	app.Press("id:chk-backup")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Backup }, "开启备份原文件")
+	app.Press("id:chk-backup")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.Backup }, "关闭备份原文件")
+
+	// 时间戳关闭时，时间戳相关选项应禁用
+	if !app.Find("id:set-tsa").Props.Disabled {
+		t.Fatalf("未勾选时间戳时 TSA 下拉应处于禁用状态")
+	}
+	// 重新打开时间戳后恢复可用
+	app.Press("id:chk-timestamp")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Timestamp }, "开启时间戳")
+	if app.Find("id:set-tsa").Props.Disabled {
+		t.Fatalf("勾选时间戳后 TSA 下拉应可用")
+	}
+
+	// Worker 时间戳代理复选框 + 测速按钮（模拟 Worker 返回错误，测速应结束并显示失败）
+	app.Press("id:chk-tsa-proxy")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.TSAProxy }, "勾选 Worker 时间戳代理")
+	if !app.Find("id:set-tsa").Props.Disabled {
+		t.Fatalf("勾选 Worker 代理后 TSA 下拉应禁用")
+	}
+	app.Press("id:set-tsa-test")
+	waitSnapshot(t, func(st corelib.State) bool {
+		p := st.TSAProbe
+		return p.URL == "worker" && !p.Active && p.Error != ""
+	}, "Worker 时间戳代理测速完成")
+	app.WaitFor("text:测速失败", 2*time.Second)
+	app.Press("id:chk-tsa-proxy")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.TSAProxy }, "取消 Worker 时间戳代理")
+
+	// 下拉选择：TSA
+	app.Press("id:set-tsa")
+	app.WaitFor("id:set-tsa-8", 2*time.Second)
+	app.Press("id:set-tsa-8")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.TSAName == "Certum" }, "时间戳服务选择 Certum")
+
+	// 显示/隐藏 API Key
+	app.Press("id:set-show-key")
+	app.WaitFor("text:隐藏", 2*time.Second)
+	app.Press("id:set-show-key")
+
+	// 记住密码：取消后本机不再保存密码；重新输入密码并勾选后再次保存
+	app.Press("id:chk-remember-password")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.RememberPassword && st.Settings.SavedPassword == "" }, "取消记住密码后清除本机密码")
+	app.Type("id:set-password", "secret123")
+	app.Press("id:chk-remember-password")
+	waitSnapshot(t, func(st corelib.State) bool {
+		return st.Settings.RememberPassword && st.Settings.SavedPassword == "secret123"
+	}, "设置页输入密码并勾选记住密码")
+
+	// 编辑设置里的服务器地址并失焦保存
+	app.Clear("id:set-server")
+	app.Type("id:set-server", "https://sign.example.com")
+	app.Focus("id:set-key") // 让服务器输入框失焦触发保存
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Server == "https://sign.example.com" }, "设置页保存服务器地址")
+	app.Find("text:已保存")
+
+	// 下拉选择：主题
+	app.Press("id:set-theme")
+	app.WaitFor("id:set-theme-1", 2*time.Second)
+	app.Press("id:set-theme-1")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Theme == "dark" }, "主题下拉选择暗色")
+	app.Press("id:set-theme")
+	app.WaitFor("id:set-theme-2", 2*time.Second)
+	app.Press("id:set-theme-2")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Theme == "light" }, "主题下拉选择亮色")
+	app.Press("id:set-theme")
+	app.WaitFor("id:set-theme-0", 2*time.Second)
+	app.Press("id:set-theme-0")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Theme == "auto" }, "主题下拉选择跟随系统")
+
+	// 12 种语言：切到日本語，许可页文案也随之切换，再切回简体中文
+	app.Press("id:set-lang")
+	app.WaitFor("id:set-lang-3", 2*time.Second)
+	app.Press("id:set-lang-3")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Lang == "ja" }, "语言下拉选择日本語")
+	app.WaitFor("id:nav-sign >> text:署名", 2*time.Second)
+	app.Press("id:btn-license")
+	app.WaitFor("text:/ライセンス全文/", 2*time.Second)
+	app.Press("id:lic-back")
+	app.WaitFor("id:algo-sha1", 2*time.Second)
+	app.Press("id:set-lang")
+	app.WaitFor("id:set-lang-0", 2*time.Second)
+	app.Press("id:set-lang-0")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Lang == "zh" }, "语言下拉选择简体中文")
+
+	// 顶栏地球图标菜单切换 12 种语言
+	app.Press("id:btn-lang")
+	app.WaitFor("id:lang-menu-en", 2*time.Second)
+	app.Press("id:lang-menu-en")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Lang == "en" }, "顶栏语言菜单切换为英文")
+	app.WaitFor("text:Appearance", 2*time.Second)
+	app.Press("id:btn-lang")
+	app.WaitFor("id:lang-menu-zh", 2*time.Second)
+	app.Press("id:lang-menu-zh")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Lang == "zh" }, "顶栏语言菜单切换回中文")
+
+	before := ""
+	if st, _, err := corelib.Poll(); err == nil {
+		before = st.Settings.Theme
+	}
+	app.Press("id:btn-theme")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Theme != before }, "切换主题")
+	app.Press("id:btn-theme")
+
+	// 许可页
+	app.Press("id:btn-license")
+	app.WaitFor("text:AGPL-3.0 许可证", 2*time.Second)
+	app.Press("id:lic-back")
+	app.WaitFor("id:algo-sha1", 2*time.Second)
+
+	// 侧边栏默认收起，折叠状态写入设置；点击展开 / 收起
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.SidebarCollapsed }, "默认侧边栏收起")
+	app.Press("id:btn-sidebar-toggle")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.SidebarCollapsed }, "展开侧边栏并持久化")
+	app.WaitFor("id:nav-sign", 2*time.Second)
+	app.Press("id:btn-sidebar-toggle")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.SidebarCollapsed }, "收起侧边栏并持久化")
+	app.WaitFor("id:nav-settings", 2*time.Second)
+
+	// 10. 重新登录先确认，再清空状态
+	app.Press("id:btn-relogin")
+	app.WaitFor("id:confirm-ok", 2*time.Second)
+	app.Press("id:confirm-ok")
+	app.WaitFor("id:login-submit", 2*time.Second)
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.APIKey == "" && st.Page == "login" }, "重新登录清空 Key")
+}
+
+func TestAllLanguagesTranslated(t *testing.T) {
+	missing := map[string][]string{}
+	for _, l := range supportedLangs {
+		table, ok := langTables[l.code]
+		if !ok {
+			t.Fatalf("缺少语言表：%s", l.code)
+		}
+		for key := range zhTexts {
+			if _, ok := table[key]; !ok {
+				missing[l.code] = append(missing[l.code], key)
+			}
+		}
+	}
+	for code, keys := range missing {
+		t.Errorf("%s 缺少 %d 条文案：%v", code, len(keys), keys)
+	}
+	for _, l := range supportedLangs {
+		text, ok := licenseTexts[l.code]
+		if !ok || len(text) < 200 || !strings.Contains(text, "AGPL-3.0") {
+			t.Errorf("语言 %s 缺少软件许可文案", l.code)
+		}
+	}
+}

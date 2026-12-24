@@ -204,7 +204,7 @@ bool Signer::prepare(std::string &err) {
         return false;
     }
 
-    ApiClient api(options.server, options.api_key);
+    ApiClient api(options.server, options.api_key, options.ignore_usage);
     RemoteCertificate remote;
     if (!api.fetch_certificate(remote, err)) return false;
     kind_ = remote.kind.empty() ? "certum" : remote.kind;
@@ -305,7 +305,7 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
     }
 
     // 证书要求先过病毒查杀时，签名前把原始文件 SHA-256 一起提交给 Worker 复核
-    ApiClient api(options.server, options.api_key);
+    ApiClient api(options.server, options.api_key, options.ignore_usage);
     std::string file_sha256;
     // 严格模式下的 PDF / Office 需要扫描实际提交的占位文件（追加签名域或占位签名部件后的字节），改在各自流程内部做
     if (scan_policy_.required && !(scan_policy_.strict_signing && (is_pdf || is_ooxml))) {

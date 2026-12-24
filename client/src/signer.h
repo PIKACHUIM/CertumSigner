@@ -22,6 +22,8 @@ struct SignOptions {
     bool self_check = true;
     /** 为任意文件生成分离式签名 <文件>.p7s，而不是原地嵌入 */
     bool detached = false;
+    /** 无视证书签名类型限制（客户端设置勾选时透传给 Worker） */
+    bool ignore_usage = false;
 
     bool wants(const std::string &algorithm) const;
 };

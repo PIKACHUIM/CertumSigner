@@ -11,6 +11,7 @@ on:
     paths:
       - "client/src/**"
       - "client/CMakeLists.txt"
+      - "client-go/**"
       - "LICENSE"
       - ".github/workflows/**"
   workflow_dispatch:
@@ -62,18 +63,21 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: beta
-          name: CertumSigner beta
+          name: CertumSigner 2.0 beta
           prerelease: true
           make_latest: false
           body: |
-            客户端 `main` 分支的最新构建，提交 `${{ github.sha }}`。
+            客户端 `main` 分支的最新构建（含 nsgo 2.0.0 桌面客户端），提交 `${{ github.sha }}`。
 
             | 平台 | 架构 | 形式 |
             | --- | --- | --- |
-            | Windows | x64 / arm64 | GUI（Win32 自绘）、CLI |
-            | Linux | x64 / arm64 | GUI（GTK3）、CLI |
+            | Windows | x64 | GUI 2.0（nsgo，`certumsigner-2.0.0-windows-x64.zip`） |
+            | Windows | x64 / arm64 | GUI 1.x（Win32 自绘）、CLI |
+            | Linux | x64 / arm64 | GUI 2.0（nsgo，`certumsigner-2.0.0-*-nsgo.tar.gz`） |
+            | Linux | x64 / arm64 | GUI 1.x（GTK3）、CLI |
 
-            - 每次 `client/` 有改动都会覆盖这里的产物，仅供试用，不稳定。
+            - nsgo 2.0 客户端需要同目录下的 `certumcore.dll` / `libcertumcore.so`，压缩包内已包含。
+            - 每次 `client/` 或 `client-go/` 有改动都会覆盖这里的产物，仅供试用，不稳定。
             - 需要正式版请到 [Releases](https://github.com/${{ github.repository }}/releases)。
           files: dist/*
           fail_on_unmatched_files: true

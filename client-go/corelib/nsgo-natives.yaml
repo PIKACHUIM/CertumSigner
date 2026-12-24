@@ -1,0 +1,12 @@
+version: 2
+libraries:
+  macos_arm64: []
+  macos_x64: []
+  windows_arm64: []
+  windows_x64:
+    - name: certumcore.dll
+      path: lib/windows-x64/certumcore.dll
+      sha256: "e5e783be3a50c06d1790566665ea9de77fa311062011a6f62b2c794e8e134bbd"
+      licenses: [licenses/LICENSE]
+  linux_arm64: []
+  linux_x64: []

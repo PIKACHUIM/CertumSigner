@@ -4,6 +4,15 @@ import type { ApiKeyRecord, Env } from "../src/types.ts";
 import { normalizeQuota, quotaReached, quotaRemaining, totalUsed } from "../src/lib/quota.ts";
 import { createUser, getUser, updateUser } from "../src/store/users.ts";
 import { createApiKey, getUserTotalUsage, touchApiKey } from "../src/store/keys.ts";
+import {
+  bumpCredentialDailyUsage,
+  bumpCredentialTotalUsage,
+  createCredential,
+  getCredential,
+  getCredentialDailyUsage,
+  getCredentialTotalUsage,
+  updateCredential,
+} from "../src/store/credentials.ts";
 
 function memoryKV() {
   const store = new Map<string, string>();
@@ -117,6 +126,35 @@ test("用户总用量按名下所有 Key 汇总，并在重置后从基准重新
 
   await touchApiKey(env, second.record, 3);
   assert.equal(await getUserTotalUsage(env, user.id, 12), 3);
+});
+
+test("凭据级每日 / 累计限额可新建、可修改，用量单独累加", async () => {
+  const { env } = makeEnv();
+  const base = await createCredential(env, {
+    kind: "certum",
+    usage: "code",
+    label: "配额证书",
+    email: "quota@example.com",
+    otp: "JBSWY3DPEHPK3PXP",
+    dailyQuota: 5,
+    totalQuota: 50,
+    createdBy: "admin",
+  });
+  assert.equal(base.dailyQuota, 5);
+  assert.equal(base.totalQuota, 50);
+
+  await updateCredential(env, base.id, { dailyQuota: 8, totalQuota: -1 });
+  const updated = await getCredential(env, base.id);
+  assert.equal(updated?.dailyQuota, 8);
+  assert.equal(updated?.totalQuota, 0);
+
+  await bumpCredentialDailyUsage(env, base.id, 3);
+  await bumpCredentialDailyUsage(env, base.id, 4);
+  await bumpCredentialTotalUsage(env, base.id, 7);
+  assert.equal(await getCredentialDailyUsage(env, base.id), 7);
+  assert.equal(await getCredentialTotalUsage(env, base.id), 7);
+  assert.equal(quotaReached(7, 8, 1), false);
+  assert.equal(quotaReached(7, 8, 2), true);
 });
 
 test("同一分钟内的连续签名不再被丢掉（totalSigns 必须逐次累加）", async () => {

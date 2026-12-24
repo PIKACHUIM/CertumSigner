@@ -7,6 +7,7 @@
  */
 import type { CertUsage, CredentialKind, CredentialRecord, Env, ScanMode } from "../types";
 import { randomToken } from "../lib/encoding.ts";
+import { normalizeQuota } from "../lib/quota.ts";
 import { getJsonMany } from "../lib/kv.ts";
 import { base32Decode, parseOtpUri, resolveOtpConfig, type OtpConfig } from "../lib/totp.ts";
 import { parseCertificatePem, parsePrivateKeyPem } from "../signing/rsa.ts";
@@ -81,6 +82,9 @@ export interface CreateCredentialInput {
   strictSigning?: boolean;
   /** 默认关闭；与 strictSigning 互斥 */
   directUpload?: boolean;
+  /** 凭据级每日 / 累计签名上限，0 = 不限 */
+  dailyQuota?: number;
+  totalQuota?: number;
   createdBy: string;
 }
 
@@ -198,6 +202,8 @@ export async function createCredential(env: Env, input: CreateCredentialInput): 
     scanMaxRisk: clampScanRisk(input.scanMaxRisk),
     strictSigning,
     directUpload,
+    dailyQuota: normalizeQuota(input.dailyQuota ?? 0),
+    totalQuota: normalizeQuota(input.totalQuota ?? 0),
     enabled: true,
     createdAt: Date.now(),
     createdBy: input.createdBy,
@@ -327,6 +333,8 @@ export async function updateCredential(
     scanMaxRisk?: number;
     strictSigning?: boolean;
     directUpload?: boolean;
+    dailyQuota?: number;
+    totalQuota?: number;
   },
 ): Promise<boolean> {
   const record = await getCredential(env, id);
@@ -336,6 +344,8 @@ export async function updateCredential(
   if (patch.usage !== undefined) record.usage = normalizeCertUsage(patch.usage);
   if (patch.scanMode !== undefined) record.scanMode = normalizeScanMode(patch.scanMode);
   if (patch.scanMaxRisk !== undefined) record.scanMaxRisk = clampScanRisk(patch.scanMaxRisk);
+  if (patch.dailyQuota !== undefined) record.dailyQuota = normalizeQuota(patch.dailyQuota);
+  if (patch.totalQuota !== undefined) record.totalQuota = normalizeQuota(patch.totalQuota);
   if (patch.strictSigning !== undefined || patch.directUpload !== undefined) {
     let strict = patch.strictSigning !== undefined ? patch.strictSigning === true : credentialStrictSigning(record);
     let direct = patch.directUpload !== undefined ? patch.directUpload === true : credentialDirectUpload(record);
@@ -404,7 +414,36 @@ export async function deleteCredential(env: Env, id: string): Promise<boolean> {
     env.CERTUM_KV.delete(`${CRED_SESSION_PREFIX}${id}`),
     env.CERTUM_KV.delete(`${CRED_CARD_PREFIX}${id}`),
     env.CERTUM_KV.delete(`${PROXY_CERT_PREFIX}${id}`),
+    env.CERTUM_KV.delete(`credtotal:${id}`),
   ]);
   return true;
+}
+
+/** 凭据级每日用量（用于限额），按 UTC 日期分桶，两天后自动过期 */
+function credDailyKey(id: string): string {
+  return `creduse:${id}:${new Date().toISOString().slice(0, 10)}`;
+}
+
+export async function getCredentialDailyUsage(env: Env, id: string): Promise<number> {
+  const value = await env.CERTUM_KV.get(credDailyKey(id));
+  const parsed = Number(value ?? "0");
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export async function bumpCredentialDailyUsage(env: Env, id: string, count: number): Promise<void> {
+  const current = await getCredentialDailyUsage(env, id);
+  await env.CERTUM_KV.put(credDailyKey(id), String(current + count), { expirationTtl: 2 * 24 * 60 * 60 });
+}
+
+/** 凭据级累计用量（用于总限额） */
+export async function getCredentialTotalUsage(env: Env, id: string): Promise<number> {
+  const value = await env.CERTUM_KV.get(`credtotal:${id}`);
+  const parsed = Number(value ?? "0");
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export async function bumpCredentialTotalUsage(env: Env, id: string, count: number): Promise<void> {
+  const current = await getCredentialTotalUsage(env, id);
+  await env.CERTUM_KV.put(`credtotal:${id}`, String(current + count));
 }
 

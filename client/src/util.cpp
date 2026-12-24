@@ -255,7 +255,17 @@ std::string getenv_string(const char *name) {
 #endif
 }
 
+namespace {
+std::string &config_dir_override() {
+    static std::string value;
+    return value;
+}
+} // namespace
+
+void set_config_dir_override(const std::string &dir) { config_dir_override() = dir; }
+
 std::string config_dir() {
+    if (!config_dir_override().empty()) return config_dir_override();
 #if defined(_WIN32)
     std::string appdata = getenv_string("APPDATA");
     if (appdata.empty()) appdata = getenv_string("USERPROFILE");

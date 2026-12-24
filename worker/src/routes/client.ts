@@ -6,18 +6,29 @@
  */
 import { Hono } from "hono";
 import type { Context } from "hono";
-import type { ApiKeyRecord, Env, UserRecord, UserSessionRecord } from "../types";
+import type { ApiKeyRecord, CredentialRecord, Env, UserRecord, UserSessionRecord } from "../types";
 import { authenticateUser, getUser, userExpired } from "../store/users";
-import { getCredential, listCredentials } from "../store/credentials";
+import {
+  credentialKind,
+  credentialUsage,
+  getCredential,
+  getCredentialDailyUsage,
+  getCredentialTotalUsage,
+  listCredentials,
+} from "../store/credentials";
 import {
   createApiKey,
   createApiKeyFromHash,
   deleteApiKey,
   findApiKeyById,
+  getDailyUsage,
+  getUserDailyUsage,
+  getUserTotalUsage,
   listKeysOfUser,
   rotateApiKey,
   rotateApiKeyToHash,
 } from "../store/keys";
+import { verifyPassword } from "../lib/passwords";
 import { createUserSession, readUserSession, revokeUserSession } from "../store/user-sessions";
 import { captchaAllowed, createCaptcha, verifyCaptcha } from "../lib/captcha";
 import { MAX_KEYS_PER_USER, keyLimitReached } from "../lib/limits";
@@ -42,8 +53,12 @@ interface KeyView {
   credentialLabel: string;
   /** 这套证书是否仍分配给当前账号；false 时这把 Key 已经签不了 */
   credentialAssigned: boolean;
+  /** 绑定证书的用途：code / document / digest / kernel / kernel_cross */
+  usage: string;
   enabled: boolean;
   dailyQuota: number;
+  usedToday: number;
+  totalSigns: number;
   createdAt: number;
 }
 
@@ -51,6 +66,19 @@ interface CredentialView {
   id: string;
   label: string;
   email: string;
+  kind: string;
+  usage: string;
+  dailyQuota: number;
+  totalQuota: number;
+  usedToday: number;
+  usedTotal: number;
+}
+
+interface UserQuotaView {
+  dailyQuota: number;
+  dailyUsed: number;
+  totalQuota: number;
+  totalUsed: number;
 }
 
 /** 老客户端读 `user.username`，这里用邮箱填同一个值 */
@@ -58,7 +86,13 @@ function userView(record: UserRecord) {
   return { id: record.id, email: record.email, username: record.email, expiresAt: record.expiresAt ?? 0 };
 }
 
-function keyView(record: ApiKeyRecord, credentialLabel = "", credentialAssigned = true): KeyView {
+function keyView(
+  record: ApiKeyRecord,
+  credentialLabel = "",
+  credentialAssigned = true,
+  usage = "code",
+  usedToday = 0,
+): KeyView {
   return {
     id: record.id,
     name: record.name,
@@ -66,22 +100,86 @@ function keyView(record: ApiKeyRecord, credentialLabel = "", credentialAssigned 
     credentialId: record.credentialId,
     credentialLabel,
     credentialAssigned,
+    usage,
     enabled: record.enabled,
     dailyQuota: record.dailyQuota,
+    usedToday,
+    totalSigns: record.totalSigns ?? 0,
     createdAt: record.createdAt,
   };
 }
 
-/** 列表里的 Key 带上证书名与分配状态：证书被撤销后，客户端能直接标出来 */
-function keyViews(
+/** 列表里的 Key 带上证书名、用途、分配状态与今日用量：证书被撤销后，客户端能直接标出来 */
+async function keyViews(
+  env: Env,
   keys: ApiKeyRecord[],
-  credentials: { id: string; label: string; email: string }[],
+  credentials: CredentialRecord[],
   assignedIds: string[],
-): KeyView[] {
-  const labels = new Map(credentials.map((cred) => [cred.id, cred.label || cred.email]));
-  return keys.map((key) =>
-    keyView(key, labels.get(key.credentialId) ?? "", assignedIds.includes(key.credentialId)),
+): Promise<KeyView[]> {
+  const byId = new Map(credentials.map((cred) => [cred.id, cred]));
+  return Promise.all(
+    keys.map(async (key) => {
+      const cred = byId.get(key.credentialId);
+      const usedToday = await getDailyUsage(env, key.id);
+      return keyView(
+        key,
+        cred ? cred.label || cred.email : "",
+        assignedIds.includes(key.credentialId),
+        cred ? credentialUsage(cred) : "code",
+        usedToday,
+      );
+    }),
   );
+}
+
+async function credentialViews(
+  env: Env,
+  credentials: CredentialRecord[],
+  assignedIds: string[],
+): Promise<CredentialView[]> {
+  return Promise.all(
+    credentials
+      .filter((cred) => assignedIds.includes(cred.id))
+      .map(async (cred): Promise<CredentialView> => ({
+        id: cred.id,
+        label: cred.label,
+        email: cred.email,
+        kind: credentialKind(cred),
+        usage: credentialUsage(cred),
+        dailyQuota: cred.dailyQuota ?? 0,
+        totalQuota: cred.totalQuota ?? 0,
+        usedToday: await getCredentialDailyUsage(env, cred.id),
+        usedTotal: await getCredentialTotalUsage(env, cred.id),
+      })),
+  );
+}
+
+/** 用户级额度视图：已用 / 总计 / 剩余由客户端根据 quota - used 计算 */
+async function userQuotaView(env: Env, account: UserRecord): Promise<UserQuotaView> {
+  const [dailyUsed, totalUsed] = await Promise.all([
+    getUserDailyUsage(env, account.id),
+    getUserTotalUsage(env, account.id, account.totalUsedBase ?? 0),
+  ]);
+  return {
+    dailyQuota: account.dailyQuota,
+    dailyUsed,
+    totalQuota: account.totalQuota ?? 0,
+    totalUsed,
+  };
+}
+
+/** 新建 / 换发 Key 前必须再核对一次账号密码（本机可勾选记住密码，但服务端始终要校验） */
+async function requirePassword(
+  c: Context<ClientEnv>,
+  account: UserRecord,
+  body: Record<string, string>,
+): Promise<Response | null> {
+  const password = body.password ?? "";
+  if (!password) return fail(c, 400, "password_required", "请输入账号密码以确认此操作");
+  if (!(await verifyPassword(password, account.passwordHash))) {
+    return fail(c, 403, "bad_password", "账号密码不正确");
+  }
+  return null;
 }
 
 function fail(c: Context<ClientEnv>, status: 400 | 401 | 403 | 404 | 429 | 500, code: string, message: string, extra?: Record<string, unknown>): Response {
@@ -218,10 +316,9 @@ clientApi.post("/login", async (c) => {
     token: cookie,
     expiresAt: record.expiresAt,
     user: userView(account),
-    credentials: credentials
-      .filter((cred) => account.credentialIds.includes(cred.id))
-      .map((cred): CredentialView => ({ id: cred.id, label: cred.label, email: cred.email })),
-    keys: keyViews(keys, credentials, account.credentialIds),
+    quota: await userQuotaView(c.env, account),
+    credentials: await credentialViews(c.env, credentials, account.credentialIds),
+    keys: await keyViews(c.env, keys, credentials, account.credentialIds),
   });
 });
 
@@ -257,10 +354,9 @@ secure.get("/session", async (c) => {
     ok: true,
     expiresAt: session.expiresAt,
     user: userView(account),
-    credentials: credentials
-      .filter((cred) => account.credentialIds.includes(cred.id))
-      .map((cred): CredentialView => ({ id: cred.id, label: cred.label, email: cred.email })),
-    keys: keyViews(keys, credentials, account.credentialIds),
+    quota: await userQuotaView(c.env, account),
+    credentials: await credentialViews(c.env, credentials, account.credentialIds),
+    keys: await keyViews(c.env, keys, credentials, account.credentialIds),
   });
 });
 
@@ -277,12 +373,19 @@ secure.get("/keys", async (c) => {
     listKeysOfUser(c.env, account.id),
     listCredentials(c.env),
   ]);
-  return c.json({ ok: true, keys: keyViews(keys, credentials, account.credentialIds) });
+  return c.json({
+    ok: true,
+    quota: await userQuotaView(c.env, account),
+    credentials: await credentialViews(c.env, credentials, account.credentialIds),
+    keys: await keyViews(c.env, keys, credentials, account.credentialIds),
+  });
 });
 
 secure.post("/keys", async (c) => {
   const account = c.get("clientUser");
   const body = await readBody(c);
+  const denied = await requirePassword(c, account, body);
+  if (denied) return denied;
 
   const credentialId = body.credentialId ?? "";
   if (!credentialId) return fail(c, 400, "credential_required", "请选择证书凭据");
@@ -302,7 +405,9 @@ secure.post("/keys", async (c) => {
   const localPrefix = body.prefix ?? "";
 
   try {
-    const label = (await getCredential(c.env, credentialId))?.label ?? "";
+    const cred = await getCredential(c.env, credentialId);
+    const label = cred?.label ?? "";
+    const usage = cred ? credentialUsage(cred) : "code";
     // Key 级额度只能由管理员设置：用户自建一律不限，避免自己建把额度限制绕过去
     if (localHash) {
       const record = await createApiKeyFromHash(c.env, {
@@ -314,7 +419,7 @@ secure.post("/keys", async (c) => {
         hash: localHash,
         prefix: localPrefix,
       });
-      return c.json({ ok: true, key: keyView(record, label) });
+      return c.json({ ok: true, key: keyView(record, label, true, usage) });
     }
 
     const created = await createApiKey(c.env, {
@@ -327,7 +432,7 @@ secure.post("/keys", async (c) => {
     return c.json({
       ok: true,
       plaintext: created.plaintext,
-      key: keyView(created.record, label),
+      key: keyView(created.record, label, true, usage),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -356,21 +461,25 @@ secure.post("/keys/:id/reveal", async (c) => {
   }
 
   const body = await readBody(c);
+  const denied = await requirePassword(c, account, body);
+  if (denied) return denied;
   const localHash = body.hash ?? "";
   const localPrefix = body.prefix ?? "";
 
   try {
-    const label = (await getCredential(c.env, record.credentialId))?.label ?? "";
+    const cred = await getCredential(c.env, record.credentialId);
+    const label = cred?.label ?? "";
+    const usage = cred ? credentialUsage(cred) : "code";
     // 新版客户端：新明文也在本地生成，服务端只接收哈希
     if (localHash) {
       const rotated = await rotateApiKeyToHash(c.env, id, localHash, localPrefix);
       if (!rotated) return fail(c, 404, "key_not_found", "找不到该 Key");
-      return c.json({ ok: true, key: keyView(rotated, label) });
+      return c.json({ ok: true, key: keyView(rotated, label, true, usage) });
     }
 
     const rotated = await rotateApiKey(c.env, id);
     if (!rotated) return fail(c, 404, "key_not_found", "找不到该 Key");
-    return c.json({ ok: true, plaintext: rotated.plaintext, key: keyView(rotated.record, label) });
+    return c.json({ ok: true, plaintext: rotated.plaintext, key: keyView(rotated.record, label, true, usage) });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return fail(c, 400, "rotate_failed", message);

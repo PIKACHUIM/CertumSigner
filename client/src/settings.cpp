@@ -55,6 +55,7 @@ const BuiltinTsa *find_builtin_tsa(const std::string &name) {
 }
 
 std::string effective_tsa(const Settings &settings) {
+    if (settings.tsa_proxy) return "worker";
     if (!settings.tsa_url.empty()) return settings.tsa_url;
     if (const BuiltinTsa *builtin = find_builtin_tsa(settings.tsa_name)) return builtin->url;
     return kTsaList.front().url;
@@ -89,7 +90,15 @@ bool load_settings(Settings &out, std::string &err) {
 
             if (!server.empty()) out.server = server;
             if (!key.empty()) out.api_key = key;
-            if (!tsa_url.empty()) out.tsa_url = tsa_url;
+            if (!tsa_url.empty()) {
+                // 兼容旧配置：tsa_url 写成 worker/auto/proxy 表示走 Worker 代理
+                const std::string lower_url = to_lower(trim(tsa_url));
+                if (lower_url == "worker" || lower_url == "auto" || lower_url == "proxy") {
+                    out.tsa_proxy = true;
+                } else {
+                    out.tsa_url = tsa_url;
+                }
+            }
             if (!tsa_name.empty()) out.tsa_name = tsa_name;
             if (!session_token.empty()) out.session_token = session_token;
             if (session_expires > 0) out.session_expires = static_cast<long long>(session_expires);
@@ -117,14 +126,33 @@ bool load_settings(Settings &out, std::string &err) {
             }
             if (picked.empty() && digest::valid(algorithm)) picked.push_back(digest::normalize(algorithm));
             if (!picked.empty()) out.algorithms = picked;
-            if (lang == "zh" || lang == "en") out.lang = lang;
+            // 支持 README 列出的 12 种界面语言（zh / zh-TW / en / ja / ko / fr / de / es / it / pt / ru / pl）
+            static const char *kLangs[] = {"zh", "zh-TW", "en", "ja", "ko", "fr", "de", "es", "it", "pt", "ru", "pl"};
+            for (const char *code : kLangs) {
+                if (lang == code) {
+                    out.lang = lang;
+                    break;
+                }
+            }
             if (theme == "auto" || theme == "dark" || theme == "light") out.theme = theme;
             if (!username.empty()) out.username = username;
             if (!key_name.empty()) out.key_name = key_name;
             out.timestamp = root.get_bool("timestamp", out.timestamp);
             out.backup = root.get_bool("backup", out.backup);
+            out.sidebar_collapsed = root.get_bool("sidebar_collapsed", out.sidebar_collapsed);
             out.skip_signed = root.get_bool("skip_signed", out.skip_signed);
             out.detached = root.get_bool("detached", out.detached);
+            out.tsa_proxy = root.get_bool("tsa_proxy", out.tsa_proxy);
+            out.ignore_usage = root.get_bool("ignore_usage", out.ignore_usage);
+            out.remember_password = root.get_bool("remember_password", out.remember_password);
+            const std::string saved_password = root.get_string("password");
+            if (out.remember_password && !saved_password.empty()) {
+                out.password = saved_password;
+            } else {
+                // 未明确要求记住密码时，本机不保存密码
+                out.remember_password = false;
+                out.password.clear();
+            }
         }
     }
 
@@ -134,7 +162,10 @@ bool load_settings(Settings &out, std::string &err) {
     const std::string env_key = trim(getenv_string("CERTUM_SIGNER_API_KEY"));
     if (!env_key.empty()) out.api_key = env_key;
     const std::string env_tsa = trim(getenv_string("CERTUM_SIGNER_TSA"));
-    if (!env_tsa.empty()) out.tsa_url = env_tsa;
+    if (!env_tsa.empty()) {
+        out.tsa_url = env_tsa;
+        out.tsa_proxy = false;
+    }
 
     return true;
 }
@@ -151,6 +182,7 @@ bool save_settings(const Settings &settings, std::string &err) {
     root.members.emplace_back("api_key", json_string(settings.api_key));
     root.members.emplace_back("tsa_name", json_string(settings.tsa_name));
     root.members.emplace_back("tsa_url", json_string(settings.tsa_url));
+    root.members.emplace_back("tsa_proxy", json_bool(settings.tsa_proxy));
 
     Json list;
     list.type = Json::Type::Array;
@@ -169,8 +201,13 @@ bool save_settings(const Settings &settings, std::string &err) {
     root.members.emplace_back("algorithm", json_string(list.items.front().text));
     root.members.emplace_back("timestamp", json_bool(settings.timestamp));
     root.members.emplace_back("backup", json_bool(settings.backup));
+    root.members.emplace_back("sidebar_collapsed", json_bool(settings.sidebar_collapsed));
     root.members.emplace_back("skip_signed", json_bool(settings.skip_signed));
     root.members.emplace_back("detached", json_bool(settings.detached));
+    root.members.emplace_back("ignore_usage", json_bool(settings.ignore_usage));
+    root.members.emplace_back("remember_password", json_bool(settings.remember_password));
+    // 只有选择「记住密码」时才写入密码，否则本机不落盘
+    root.members.emplace_back("password", json_string(settings.remember_password ? settings.password : std::string()));
     root.members.emplace_back("lang", json_string(settings.lang));
     root.members.emplace_back("theme", json_string(settings.theme));
     root.members.emplace_back("username", json_string(settings.username));
