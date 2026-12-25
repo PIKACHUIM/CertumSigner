@@ -228,8 +228,7 @@ var texts = []textRow{
 	{"common.unlimited", "不限", "Unlimited"},
 	{"keys.perDay", " 次/天", " / day"},
 	{"keys.totalQuota", "总限额", "Total limit"},
-	{"set.version", "v2.0.0 · 私钥始终在 Certum 云端，本机只发送摘要",
-		"v2.0.0 · the private key stays in Certum's cloud; only digests leave this machine"},
+	{"set.version", "v2.0.0", "v2.0.0"},
 
 	{"lic.title", "软件许可", "License"},
 	{"lic.sub", "本程序以 AGPL-3.0 许可发布，许可全文与源码地址见下方",
