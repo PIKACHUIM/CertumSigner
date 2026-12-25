@@ -26,6 +26,30 @@ std::string shorten(const std::string &text, size_t limit = 200) {
     return flat.size() > limit ? flat.substr(0, limit) + "…" : flat;
 }
 
+std::string json_escape(const std::string &text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (unsigned char c : text) {
+        switch (c) {
+        case '"': out += "\\\""; break;
+        case '\\': out += "\\\\"; break;
+        case '\n': out += "\\n"; break;
+        case '\r': out += "\\r"; break;
+        case '\t': out += "\\t"; break;
+        default:
+            if (c < 0x20) {
+                static const char *hex = "0123456789abcdef";
+                out += "\\u00";
+                out.push_back(hex[c >> 4]);
+                out.push_back(hex[c & 0x0F]);
+            } else {
+                out.push_back(static_cast<char>(c));
+            }
+        }
+    }
+    return out;
+}
+
 std::string url_encode(const std::string &text) {
     static const char *hex = "0123456789ABCDEF";
     std::string out;
@@ -131,10 +155,23 @@ bool ApiClient::fetch_certificate(RemoteCertificate &out, std::string &err) {
 
 bool ApiClient::sign_digest(const std::string &digest_hex, const std::string &algorithm,
                             std::string &signature_hex, RemoteCertificate &certificate, std::string &err,
-                            const std::string &file_sha256, const std::string &format) {
+                            const std::string &file_sha256, const std::string &format,
+                            const std::string &file_name) {
     std::string body = "{\"hash\":\"" + digest_hex + "\",\"algorithm\":\"" + algorithm + "\"";
-    // 开启病毒查杀的证书：服务端按原始文件 SHA-256 复核扫描结果
-    if (!file_sha256.empty()) body += ",\"file\":{\"sha256\":\"" + file_sha256 + "\"}";
+    // 原始文件信息：查杀需要 sha256；服务端日志记录文件名用于审计展示
+    if (!file_sha256.empty() || !file_name.empty()) {
+        body += ",\"file\":{";
+        bool first = true;
+        if (!file_sha256.empty()) {
+            body += "\"sha256\":\"" + file_sha256 + "\"";
+            first = false;
+        }
+        if (!file_name.empty()) {
+            if (!first) body += ",";
+            body += "\"name\":\"" + json_escape(file_name) + "\"";
+        }
+        body += "}";
+    }
     if (!format.empty()) body += ",\"format\":\"" + format + "\"";
     if (ignore_usage_) body += ",\"ignoreUsage\":true";
     body += "}";

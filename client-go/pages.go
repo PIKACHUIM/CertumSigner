@@ -795,15 +795,44 @@ func (a *App) mainArea() core.Node {
 /* --------------------------------- 登录 --------------------------------- */
 
 func (a *App) doLogin() {
-	if a.st().Busy {
+	st := a.st()
+	if st.Busy {
 		return
 	}
-	a.cmd("login", map[string]any{
+	payload := map[string]any{
 		"server":   a.loginServer.Get(),
 		"username": a.loginUser.Get(),
 		"password": a.loginPass.Get(),
 		"remember": a.loginRemember.Get(),
-	})
+	}
+	if st.CaptchaID != "" {
+		payload["captcha_id"] = st.CaptchaID
+		payload["captcha"] = a.loginCaptcha.Get()
+	}
+	a.cmd("login", payload)
+}
+
+// captchaSVGView 把服务端返回的图形验证码 SVG 直接画出来（矢量，不依赖位图解码）。
+func (a *App) captchaSVGView() core.Node {
+	return core.SVGView{
+		SVGFunc: func() *core.SVG {
+			svg := a.st().CaptchaSVG
+			if svg == "" {
+				return nil
+			}
+			if a.captchaSVG != svg {
+				parsed, err := core.ParseSVG([]byte(svg))
+				if err != nil {
+					return nil
+				}
+				a.captchaParsed = parsed
+				a.captchaSVG = svg
+			}
+			return a.captchaParsed
+		},
+		Style:  core.Style{Width: core.Pt(120), Height: core.Pt(40)},
+		TestID: "login-captcha-image",
+	}
 }
 
 func (a *App) loginScreen() core.Node {
@@ -835,6 +864,36 @@ func (a *App) loginScreen() core.Node {
 		},
 	}
 
+	captchaRow := core.Show{
+		When: func() bool { return a.st().CaptchaID != "" },
+		Then: func(cx *core.Scope) core.Node {
+			captchaInput := a.input("login-captcha", a.loginCaptcha.Get, a.loginCaptcha.Set,
+				func() string { return a.tr("login.captchaPlaceholder") }, false,
+				func(string) { a.doLogin() }, nil, nil, -1, 36)
+			return core.View{Style: core.Style{Gap: 5}, Children: []core.Node{
+				a.i18n("login.captcha", 12, core.FontWeightMedium, func(p palette) core.Color { return p.Muted }),
+				core.View{Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter}, Children: []core.Node{
+					core.View{
+						Role:   core.RoleButton,
+						TestID: "login-captcha-box",
+						OnPress: func(core.PressEvent) {
+							a.cmd("login.captcha", map[string]any{"server": a.loginServer.Get()})
+						},
+						Style: core.Style{Width: core.Pt(126), Height: core.Pt(42), CornerRadius: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+						StyleFunc: func() core.Style {
+							return core.Style{Background: a.pal().CardAlt, BorderWidth: 1, BorderColor: a.pal().Border}
+						},
+						Children: []core.Node{a.captchaSVGView()},
+					},
+					captchaInput,
+					withID(a.smallButton(func() string { return a.tr("login.captchaRefresh") }, func() {
+						a.cmd("login.captcha", map[string]any{"server": a.loginServer.Get()})
+					}, func() bool { return a.st().Busy }, 66, 36), "login-captcha-refresh"),
+				}},
+			}}
+		},
+	}
+
 	rememberBox := ui.Checkbox{
 		TestID:   "chk-login-remember",
 		Checked:  func() bool { return a.loginRemember.Get() },
@@ -856,6 +915,7 @@ func (a *App) loginScreen() core.Node {
 			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 5}, Children: []core.Node{field("login.user", userInput)}},
 			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 5}, Children: []core.Node{field("login.pass", passInput)}},
 		}},
+		captchaRow,
 		rememberBox,
 		core.View{Style: core.Style{MinHeight: core.Pt(16), JustifyContent: core.JustifyCenter}, Children: []core.Node{errorLine}},
 		loginBtn,

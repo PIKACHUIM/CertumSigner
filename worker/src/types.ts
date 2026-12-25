@@ -193,6 +193,8 @@ export interface SignLogRecord {
   binding?: "declared" | "verified";
   /** 上传校验时识别出的格式 */
   format?: ArtifactFormat;
+  /** 被签文件名（仅记录文件名，不保存路径） */
+  fileName?: string;
   /** 凭据类型与用途（新增） */
   credentialKind?: CredentialKind;
   credentialUsage?: CertUsage;

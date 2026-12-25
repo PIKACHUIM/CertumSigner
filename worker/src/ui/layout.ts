@@ -275,6 +275,7 @@ html[data-mode="dark"] .side { border-right-color: var(--line); }
   letter-spacing: .05em; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap;
 }
 .table td { padding: 11px 10px; border-bottom: 1px solid var(--line-2); vertical-align: middle; }
+.table td.nowrap { white-space: nowrap; }
 .table tr:last-child td { border-bottom: 0; }
 .table tbody tr:hover td { background: color-mix(in srgb, var(--brand) 4%, transparent); }
 .table .empty { color: var(--muted); text-align: center; padding: 26px 10px; }
@@ -338,8 +339,13 @@ form.inline { display: inline; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .row--end { justify-content: flex-end; }
 .stack { display: grid; gap: 12px; }
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; align-items: start; }
 .form-grid .wide { grid-column: 1 / -1; }
+.toggle-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 14px; }
+.checks.checks--inline { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.checks.checks--cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+.checks--inline label { display: flex; gap: 7px; align-items: center; font-size: 13px; color: var(--ink); font-weight: 500; }
+.checks--inline input { width: auto; accent-color: var(--brand); }
 label.field, .field { display: grid; gap: 7px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
 /* display:grid 会盖过 hidden 属性的浏览器默认样式，这里补回来（凭据弹窗按类型切换字段依赖它） */
 .field[hidden], [hidden] { display: none !important; }
@@ -392,6 +398,43 @@ textarea { min-height: 82px; resize: vertical; font-family: ui-monospace, Menlo,
 .dl { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 9px 14px; margin: 0; font-size: 13px; }
 .dl dt { color: var(--muted); }
 .dl dd { margin: 0; word-break: break-word; }
+
+/* 配额进度条 */
+.quota-stack { display: grid; gap: 7px; min-width: 120px; }
+.quota { display: grid; gap: 4px; min-width: 108px; }
+.quota__row {
+  display: flex; align-items: baseline; gap: 6px; white-space: nowrap;
+  font-size: 12px; line-height: 1.35; font-variant-numeric: tabular-nums;
+}
+.quota__label { color: var(--muted); font-weight: 600; }
+.quota__num { color: var(--ink); font-weight: 600; }
+.quota__left { margin-left: auto; color: var(--muted-2); }
+.quota__bar { height: 5px; border-radius: 999px; background: var(--neutral-soft); overflow: hidden; }
+.quota__bar i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--brand), var(--brand-2)); }
+.quota--warn .quota__bar i { background: var(--warn); }
+.quota--full .quota__bar i { background: var(--bad); }
+.file-name { max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 详情页信息网格与紧凑排版 */
+.info-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 24px; }
+.info-item { display: grid; gap: 3px; min-width: 0; }
+.info-item .k { color: var(--muted); font-size: 12px; }
+.info-item .v { color: var(--ink); font-size: 13px; word-break: break-word; }
+.cell-stack { display: grid; gap: 3px; }
+.badge-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.actions-inline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cert-info__box {
+  display: grid; gap: 2px; min-height: 38px; padding: 8px 11px;
+  border: 1px dashed var(--line); border-radius: 10px; background: var(--panel-2);
+  color: var(--muted); font-size: 12px; line-height: 1.55; font-weight: 500;
+}
+.cert-info__box b { color: var(--ink); font-weight: 600; }
+.settings-savebar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 14px 20px; margin-bottom: 16px;
+}
+.settings-savebar p { margin: 0; color: var(--muted); font-size: 12.5px; }
+.card-divider { height: 1px; background: var(--line); margin: 14px 0; }
 
 /* --------------------------------- 弹窗 --------------------------------- */
 .modal {
@@ -548,6 +591,9 @@ textarea { min-height: 82px; resize: vertical; font-family: ui-monospace, Menlo,
   .cols-3 { grid-template-columns: 1fr; }
   .cols-2 { grid-template-columns: 1fr; }
   .form-grid { grid-template-columns: 1fr; }
+  .toggle-grid { grid-template-columns: 1fr; }
+  .info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .settings-savebar { flex-direction: column; align-items: stretch; }
   .kv, .dl { grid-template-columns: 1fr; gap: 4px 0; }
   .kv dt, .dl dt { font-size: 12px; }
   /* 弹窗里仍用两列，避免详情被拉成一长条 */
@@ -565,6 +611,7 @@ textarea { min-height: 82px; resize: vertical; font-family: ui-monospace, Menlo,
   .nav a { padding: 6px 9px; font-size: 12.5px; gap: 7px; }
   .nav a svg { display: none; }
   .head h1 { font-size: 19px; }
+  .info-grid { grid-template-columns: 1fr; }
   .card { padding: 14px; }
   .card > h2 { font-size: 15px; }
   .table { font-size: 12.5px; }
@@ -745,6 +792,42 @@ const SCRIPT = `<script>
     syncKind(select);
     select.addEventListener('change', () => syncKind(select));
   });
+  // Key 弹窗：证书下拉变化时更新右侧的证书类型与支持格式说明
+  const syncCertInfo = (select) => {
+    const dialog = select.closest('dialog') || document;
+    const box = dialog.querySelector('[data-cert-info]');
+    if (!box) return;
+    const option = select.selectedOptions[0];
+    const kind = option ? option.getAttribute('data-kind') || '' : '';
+    const usage = option ? option.getAttribute('data-usage') || '' : '';
+    box.textContent = '';
+    const row = (title, value) => {
+      const line = document.createElement('div');
+      const strong = document.createElement('b');
+      strong.textContent = title + '：';
+      line.appendChild(strong);
+      line.appendChild(document.createTextNode(value || '—'));
+      box.appendChild(line);
+    };
+    row(box.getAttribute('data-kind-title') || 'Type', kind);
+    row(box.getAttribute('data-usage-title') || 'Usage', usage);
+  };
+  document.querySelectorAll('select[data-cert-select]').forEach((select) => {
+    syncCertInfo(select);
+    select.addEventListener('change', () => syncCertInfo(select));
+  });
+  // 系统设置：验证码类型切换时只显示 Turnstile 相关输入框（字段不禁用，保存时仍回传原值）
+  const syncCaptchaProvider = () => {
+    const checked = document.querySelector('input[name="captchaProvider"]:checked');
+    const isTurnstile = !!checked && checked.value === 'turnstile';
+    document.querySelectorAll('[data-show-when="turnstile"]').forEach((node) => {
+      node.hidden = !isTurnstile;
+    });
+  };
+  document.querySelectorAll('input[name="captchaProvider"]').forEach((radio) => {
+    radio.addEventListener('change', syncCaptchaProvider);
+  });
+  syncCaptchaProvider();
 })();
 </script>`;
 
@@ -979,6 +1062,39 @@ export function statCard(label: string, value: string | number, sub?: string): s
   return `<div class="card stat"><div class="k">${escapeHtml(label)}</div><div class="v">${escapeHtml(
     String(value),
   )}</div>${sub ? `<div class="s">${escapeHtml(sub)}</div>` : ""}</div>`;
+}
+
+/** 完整配额文案：用于 title 悬浮与详情区 */
+export function quotaUsageText(used: number, quota: number, t: Translate): string {
+  const safeUsed = Number.isFinite(used) && used > 0 ? Math.floor(used) : 0;
+  if (Number.isFinite(quota) && quota > 0) {
+    return t("common.quotaUsage", { used: safeUsed, quota, left: Math.max(0, quota - safeUsed) });
+  }
+  return t("common.quotaUnlimited", { used: safeUsed });
+}
+
+/** 紧凑配额条：有上限时显示进度条 + 已用/总计/余量，无上限时只显示已用 */
+export function quotaBar(used: number, quota: number, t: Translate, label = ""): string {
+  const safeUsed = Number.isFinite(used) && used > 0 ? Math.floor(used) : 0;
+  const limited = Number.isFinite(quota) && quota > 0;
+  const title = escapeHtml(quotaUsageText(safeUsed, quota, t));
+  const labelHtml = label ? `<span class="quota__label">${escapeHtml(label)}</span>` : "";
+  if (!limited) {
+    return `<div class="quota" title="${title}">
+      <div class="quota__row">${labelHtml}<span class="quota__num">${escapeHtml(
+        t("common.quotaUnlimited", { used: safeUsed }),
+      )}</span></div>
+    </div>`;
+  }
+  const left = Math.max(0, Math.floor(quota) - safeUsed);
+  const pct = Math.min(100, Math.round((safeUsed / quota) * 100));
+  const tone = safeUsed >= quota ? " quota--full" : pct >= 90 ? " quota--warn" : "";
+  return `<div class="quota${tone}" title="${title}">
+    <div class="quota__row">${labelHtml}<span class="quota__num">${safeUsed}/${Math.floor(quota)}</span><span class="quota__left">${escapeHtml(
+      t("common.quotaLeft", { n: left }),
+    )}</span></div>
+    <div class="quota__bar"><i style="width:${pct}%"></i></div>
+  </div>`;
 }
 
 export function emptyRow(cols: number, text = "暂无数据"): string {

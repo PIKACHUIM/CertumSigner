@@ -24,6 +24,7 @@ type App struct {
 	loginServer   *core.Signal[string]
 	loginUser     *core.Signal[string]
 	loginPass     *core.Signal[string]
+	loginCaptcha  *core.Signal[string]
 	loginRemember *core.Signal[bool]
 
 	// 设置页输入
@@ -92,6 +93,8 @@ type App struct {
 	lastClickedPath string
 	lastClickedAt   time.Time
 	polling         bool
+	captchaSVG      string
+	captchaParsed   *core.SVG
 }
 
 var gApp *App
@@ -114,6 +117,7 @@ func Root(cx *core.Scope) core.Node {
 	a.loginServer = core.NewSignal(cx, "")
 	a.loginUser = core.NewSignal(cx, "")
 	a.loginPass = core.NewSignal(cx, "")
+	a.loginCaptcha = core.NewSignal(cx, "")
 	a.loginRemember = core.NewSignal(cx, false)
 	a.setServer = core.NewSignal(cx, "")
 	a.setKey = core.NewSignal(cx, "")
@@ -307,6 +311,11 @@ func (a *App) applySnapshot(st corelib.State, events []corelib.Event) {
 				a.setPassword.Set("")
 			}
 		}
+	}
+
+	// 验证码换新（登录失败或点刷新）时清空输入框
+	if prev == nil || prev.CaptchaID != st.CaptchaID {
+		a.loginCaptcha.Set("")
 	}
 
 	// 侧边栏折叠状态从设置同步（用户点击切换时也会写回设置）

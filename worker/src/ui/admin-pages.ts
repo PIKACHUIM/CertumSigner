@@ -13,6 +13,8 @@ import {
   loginShell,
   navIcon,
   pill,
+  quotaBar,
+  quotaUsageText,
   revealBanner,
   shell,
   statCard,
@@ -22,7 +24,12 @@ import {
 import type { SystemSettings } from "../store/settings";
 import type { RuntimeConfig } from "../store/config";
 import { totalUsed } from "../lib/quota.ts";
-import { credentialDirectUpload, credentialStrictSigning, credentialUsages } from "../store/credentials.ts";
+import {
+  credentialDirectUpload,
+  credentialKind,
+  credentialStrictSigning,
+  credentialUsages,
+} from "../store/credentials.ts";
 
 export interface CredentialStatus {
   sessionExpiresAt?: number;
@@ -30,12 +37,70 @@ export interface CredentialStatus {
   cardFingerprint1?: string;
 }
 
-function quotaUsageText(used: number, quota: number, t: Translate): string {
-  const safeUsed = Number.isFinite(used) && used > 0 ? Math.floor(used) : 0;
-  if (Number.isFinite(quota) && quota > 0) {
-    return t("common.quotaUsage", { used: safeUsed, quota, left: Math.max(0, quota - safeUsed) });
-  }
-  return t("common.quotaUnlimited", { used: safeUsed });
+const FORMAT_LABELS: Record<string, string> = {
+  pe: "PE",
+  jar: "JAR",
+  apk: "APK",
+  pdf: "PDF",
+  ooxml: "Office",
+  detached: "Detached",
+  ko: "KO",
+  efi: "EFI",
+  sys: "SYS",
+  cat: "CAT",
+  rpm: "RPM",
+  deb: "DEB",
+  appimage: "AppImage",
+  flatpak: "Flatpak",
+};
+
+function formatLabel(format?: string): string {
+  if (!format) return "—";
+  return FORMAT_LABELS[format] ?? format.toUpperCase();
+}
+
+function resultPill(log: SignLogRecord, t: Translate): string {
+  if (log.ok) return pill(t("common.success"), "ok");
+  const reason = log.error || t("common.failure");
+  return `<span title="${escapeHtml(reason)}">${pill(t("common.failure"), "bad")}</span>`;
+}
+
+function credentialInfo(cred: CredentialRecord, t: Translate): { kindLabel: string; usageLabel: string } {
+  const kind = credentialKind(cred);
+  const usages = credentialUsages(cred);
+  const kindLabel = t(`cred.kind.${kind}` as Parameters<Translate>[0]);
+  const usageLabel = usages.length
+    ? usages.map((item) => t(`cred.usage.${item}` as Parameters<Translate>[0])).join(" / ")
+    : "—";
+  return { kindLabel, usageLabel };
+}
+
+function certOptionsHtml(credentials: CredentialRecord[], selectedId: string, t: Translate): string {
+  return credentials
+    .map((cred) => {
+      const info = credentialInfo(cred, t);
+      return `<option value="${escapeHtml(cred.id)}"${cred.id === selectedId ? " selected" : ""}
+        data-kind="${escapeHtml(info.kindLabel)}" data-usage="${escapeHtml(info.usageLabel)}">${escapeHtml(
+          cred.label,
+        )}${cred.email ? ` · ${escapeHtml(cred.email)}` : ""}</option>`;
+    })
+    .join("");
+}
+
+function certInfoBox(
+  cred: CredentialRecord | undefined,
+  t: Translate,
+  title: string,
+): string {
+  const info = cred ? credentialInfo(cred, t) : { kindLabel: "—", usageLabel: "—" };
+  return `<div class="field">
+    <div class="field__label">${escapeHtml(title)}</div>
+    <div class="cert-info__box" data-cert-info
+      data-kind-title="${escapeHtml(t("cred.kind"))}" data-usage-title="${escapeHtml(t("cred.usage"))}">
+      <div><b>${escapeHtml(t("cred.kind"))}：</b>${escapeHtml(info.kindLabel)}</div>
+      <div><b>${escapeHtml(t("cred.usage"))}：</b>${escapeHtml(info.usageLabel)}</div>
+    </div>
+  </div>`;
 }
 
 export interface AdminNavData {
@@ -215,7 +280,7 @@ export function adminDashboardPage(data: DashboardData): string {
           log.userId ? escapeHtml(data.userName.get(log.userId) ?? t("keys.deletedUser")) : escapeHtml(t("common.platform"))
         }</td>
         <td class="small hide-xs">${log.algorithm.toUpperCase()} × ${log.count}</td>
-        <td>${log.ok ? pill(t("common.success"), "ok") : pill(t("common.failure"), "bad")}</td>
+        <td>${resultPill(log, t)}</td>
         <td class="small muted hide-xs">${log.durationMs} ms</td>
         <td><div class="row"><button class="btn btn--sm btn--ghost" type="button" data-open="${id}">${escapeHtml(
           t("common.detail"),
@@ -285,6 +350,8 @@ export interface UsersPageData extends AdminNavData {
   users: UserRecord[];
   credentials: CredentialRecord[];
   keyCounts: Record<string, number>;
+  /** 每个用户的今日 / 累计已用签名数 */
+  userUsage?: Record<string, { daily: number; total: number }>;
 }
 
 function credentialChecks(credentials: CredentialRecord[], selected: string[], t: Translate): string {
@@ -312,14 +379,13 @@ export function adminUsersPage(data: UsersPageData): string {
         <td>${status}</td>
         <td class="small">${user.expiresAt ? fmtTime(user.expiresAt) : escapeHtml(t("common.forever"))}</td>
         <td class="small hide-xs">${escapeHtml(t("common.items", { n: user.credentialIds.length }))}</td>
-        <td class="small hide-xs">${user.dailyQuota ? escapeHtml(t("common.perDay", { n: user.dailyQuota })) : escapeHtml(t("common.unlimited"))}${
-          user.totalQuota
-            ? `<div class="small muted">${escapeHtml(t("users.totalQuota"))}: ${user.totalQuota}</div>`
-            : ""
-        }</td>
+        <td class="small"><div class="quota-stack">
+          ${quotaBar(data.userUsage?.[user.id]?.daily ?? 0, user.dailyQuota, t, t("common.daily"))}
+          ${quotaBar(data.userUsage?.[user.id]?.total ?? 0, user.totalQuota ?? 0, t, t("common.total"))}
+        </div></td>
         <td class="small">${data.keyCounts[user.id] ?? 0}</td>
         <td class="small muted hide-xs">${user.lastLoginAt ? fmtTime(user.lastLoginAt) : escapeHtml(t("common.never"))}</td>
-        <td><div class="row">
+        <td><div class="actions-inline">
           <a class="btn btn--sm" href="/admin/users/${escapeHtml(user.id)}">${escapeHtml(t("common.edit"))}</a>
           <form class="inline" method="post" action="/admin/users/${escapeHtml(user.id)}/toggle">
             <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
@@ -423,13 +489,12 @@ export function adminUserPage(data: UserDetailData): string {
         return `<tr>
         <td><strong>${escapeHtml(key.name)}</strong><div class="small muted mono">${escapeHtml(key.prefix)}…</div></td>
         <td>${key.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}${revokedPill}</td>
-        <td class="small">${escapeHtml(quotaUsageText(data.keyUsage?.[key.id] ?? 0, key.dailyQuota, t))}
-          <div class="small muted">${escapeHtml(t("users.totalQuota"))}: ${escapeHtml(
-            quotaUsageText(key.totalSigns, key.totalQuota ?? 0, t),
-          )}</div></td>
-        <td class="small">${key.totalSigns}</td>
-        <td class="small muted">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
-        <td><div class="row">
+        <td class="small"><div class="quota-stack">
+          ${quotaBar(data.keyUsage?.[key.id] ?? 0, key.dailyQuota, t, t("common.daily"))}
+          ${quotaBar(key.totalSigns, key.totalQuota ?? 0, t, t("common.total"))}
+        </div></td>
+        <td class="small muted nowrap">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
+        <td><div class="actions-inline">
           <button class="btn btn--sm" type="button" data-open="keyedit-${escapeHtml(key.id)}">${escapeHtml(
             t("keys.edit"),
           )}</button>
@@ -453,7 +518,12 @@ export function adminUserPage(data: UserDetailData): string {
 
   const assigned = data.credentials.filter((cred) => user.credentialIds.includes(cred.id));
   const credentialOptions = assigned
-    .map((cred) => `<option value="${escapeHtml(cred.id)}">${escapeHtml(cred.label)} · ${escapeHtml(cred.email)}</option>`)
+    .map((cred) => {
+      const info = credentialInfo(cred, t);
+      return `<option value="${escapeHtml(cred.id)}" data-kind="${escapeHtml(info.kindLabel)}" data-usage="${escapeHtml(
+        info.usageLabel,
+      )}">${escapeHtml(cred.label)}${cred.email ? ` · ${escapeHtml(cred.email)}` : ""}</option>`;
+    })
     .join("");
 
   const editDialog = formModal({
@@ -501,27 +571,22 @@ export function adminUserPage(data: UserDetailData): string {
     cancel: t("common.cancel"),
     body: `<input type="hidden" name="userId" value="${escapeHtml(user.id)}">
       <div class="form-grid">
-        <label class="field">${escapeHtml(t("users.keyName"))}<input type="text" name="name" placeholder="CI" required></label>
+        <label class="field">${escapeHtml(t("keys.name"))}<input type="text" name="name" placeholder="CI" required></label>
         <label class="field">${escapeHtml(t("keys.quota"))}<input type="number" name="dailyQuota" min="0" value="0"></label>
         <label class="field">${escapeHtml(t("keys.totalQuota"))}<input type="number" name="totalQuota" min="0" value="0"></label>
-        <label class="field wide">${escapeHtml(t("keys.cert"))}
-          <select name="credentialId" required>${
+        <label class="field">${escapeHtml(t("keys.cert"))}
+          <select name="credentialId" data-cert-select required>${
             credentialOptions || `<option value="">${escapeHtml(t("users.noCredits"))}</option>`
           }</select>
         </label>
+        ${certInfoBox(assigned[0], t, t("keys.certInfo"))}
       </div>`,
   });
 
   const keyEditDialogs = data.keys
     .map((key) => {
-      const certOptions = assigned
-        .map(
-          (cred) =>
-            `<option value="${escapeHtml(cred.id)}"${cred.id === key.credentialId ? " selected" : ""}>${escapeHtml(
-              cred.label,
-            )} · ${escapeHtml(cred.email)}</option>`,
-        )
-        .join("");
+      const certOptions = certOptionsHtml(assigned, key.credentialId, t);
+      const current = assigned.find((cred) => cred.id === key.credentialId);
       return formModal({
         id: `keyedit-${key.id}`,
         title: t("keys.editTitle"),
@@ -542,17 +607,21 @@ export function adminUserPage(data: UserDetailData): string {
             <label class="field">${escapeHtml(t("keys.name"))}
               <input type="text" name="name" value="${escapeHtml(key.name)}" maxlength="64" required>
             </label>
+            <label class="field">${escapeHtml(t("keys.owner"))}
+              <input type="text" value="${escapeHtml(user.email)}" readonly>
+            </label>
             <label class="field">${escapeHtml(t("keys.quota"))}
               <input type="number" name="dailyQuota" min="0" value="${key.dailyQuota}">
             </label>
             <label class="field">${escapeHtml(t("keys.totalQuota"))}
               <input type="number" name="totalQuota" min="0" value="${key.totalQuota ?? 0}">
             </label>
-            <label class="field wide">${escapeHtml(t("keys.cert"))}
-              <select name="credentialId" required>${
+            <label class="field">${escapeHtml(t("keys.cert"))}
+              <select name="credentialId" data-cert-select required>${
                 certOptions || `<option value="">${escapeHtml(t("users.noCredits"))}</option>`
               }</select>
             </label>
+            ${certInfoBox(current, t, t("keys.certInfo"))}
           </div>`,
       });
     })
@@ -564,80 +633,78 @@ export function adminUserPage(data: UserDetailData): string {
     t("users.detailSubtitle"),
     data,
     `${data.revealedKey ? revealBanner(data.revealedKey, t) : ""}
-    <div class="grid cols-2">
-      <div class="card">
-        <div class="row" style="justify-content:space-between;margin-bottom:10px">
-          <h2 style="margin:0">${escapeHtml(t("users.basic"))}</h2>
-          <button class="btn btn--sm" type="button" data-open="dlg-user-edit">${escapeHtml(t("users.editUser"))}</button>
-        </div>
-        <dl class="dl">
-          <dt>${escapeHtml(t("users.userId"))}</dt><dd class="mono">${escapeHtml(user.id)}</dd>
-          <dt>${escapeHtml(t("users.email"))}</dt><dd>${escapeHtml(user.email)} ${
-            user.emailVerified ? pill(t("users.emailVerified"), "ok") : pill(t("users.emailUnverified"), "warn")
-          }</dd>
-          <dt>${escapeHtml(t("users.quota"))}</dt><dd>${
-            escapeHtml(quotaUsageText(data.userDailyUsed ?? 0, user.dailyQuota, t))
-          }</dd>
-          <dt>${escapeHtml(t("users.totalQuota"))}</dt><dd>${
-            escapeHtml(quotaUsageText(usedTotal, totalQuota, t))
-          }</dd>
-          <dt>${escapeHtml(t("common.status"))}</dt><dd>${
-            !user.enabled
-              ? pill(t("common.disabled"), "bad")
-              : expired
-                ? pill(t("common.expired"), "warn")
-                : pill(t("common.normal"), "ok")
-          }</dd>
-          <dt>${escapeHtml(t("users.expires"))}</dt><dd>${
-            user.expiresAt ? fmtTime(user.expiresAt) : escapeHtml(t("common.forever"))
-          }</dd>
-          <dt>${escapeHtml(t("users.createdAt"))}</dt><dd>${fmtTime(user.createdAt)}</dd>
-          <dt>${escapeHtml(t("users.lastLogin"))}</dt><dd>${
-            user.lastLoginAt ? fmtTime(user.lastLoginAt) : escapeHtml(t("common.never"))
-          }</dd>
-          <dt>${escapeHtml(t("users.totalCalls"))}</dt><dd>${escapeHtml(t("common.count", { n: data.stats.total.requests }))}</dd>
-          <dt>${escapeHtml(t("users.certs"))}</dt><dd>${
-            assigned.length
-              ? assigned.map((cred) => escapeHtml(cred.label)).join("、")
-              : `<span class="muted">${escapeHtml(t("users.noCredits"))}</span>`
-          }</dd>
-        </dl>
-        <div class="row" style="margin-top:16px">
-          <form class="inline" method="post" action="/admin/users/${escapeHtml(user.id)}/reset-total"
-            onsubmit="return confirm('${escapeHtml(t("confirm.resetTotal"))}')">
-            <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
-            <button class="btn btn--sm btn--ghost" type="submit">${escapeHtml(t("users.resetTotal"))}</button>
-          </form>
-          <form class="inline" method="post" action="/admin/users/${escapeHtml(user.id)}/toggle">
-            <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
-            <input type="hidden" name="enabled" value="${user.enabled ? "0" : "1"}">
-            <button class="btn btn--sm" type="submit">${escapeHtml(
-              user.enabled ? t("users.toggleOff") : t("users.toggleOn"),
-            )}</button>
-          </form>
-          <form class="inline" method="post" action="/admin/users/${escapeHtml(user.id)}/delete"
-            onsubmit="return confirm('${escapeHtml(t("confirm.deleteUser"))}')">
-            <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
-            <button class="btn btn--sm btn--danger" type="submit">${escapeHtml(t("users.deleteUser"))}</button>
-          </form>
-        </div>
+    <div class="card" style="margin-bottom:16px">
+      <div class="row" style="justify-content:space-between;margin-bottom:14px">
+        <h2 style="margin:0">${escapeHtml(t("users.basic"))}</h2>
+        <button class="btn btn--sm" type="button" data-open="dlg-user-edit">${escapeHtml(t("users.editUser"))}</button>
       </div>
-
-      <div class="card">
-        <div class="row" style="justify-content:space-between;margin-bottom:10px">
-          <h2 style="margin:0">${escapeHtml(t("users.theirKeys"))}</h2>
-          <button class="btn btn--primary btn--sm" type="button" data-open="dlg-key-new">＋ ${escapeHtml(
-            t("users.createFor"),
+      <div class="info-grid">
+        <div class="info-item"><span class="k">${escapeHtml(t("users.userId"))}</span><span class="v mono">${escapeHtml(user.id)}</span></div>
+        <div class="info-item"><span class="k">${escapeHtml(t("users.email"))}</span><span class="v">${escapeHtml(user.email)} ${
+          user.emailVerified ? pill(t("users.emailVerified"), "ok") : pill(t("users.emailUnverified"), "warn")
+        }</span></div>
+        <div class="info-item"><span class="k">${escapeHtml(t("common.status"))}</span><span class="v">${
+          !user.enabled
+            ? pill(t("common.disabled"), "bad")
+            : expired
+              ? pill(t("common.expired"), "warn")
+              : pill(t("common.normal"), "ok")
+        }</span></div>
+        <div class="info-item"><span class="k">${escapeHtml(t("users.expires"))}</span><span class="v">${
+          user.expiresAt ? fmtTime(user.expiresAt) : escapeHtml(t("common.forever"))
+        }</span></div>
+        <div class="info-item"><span class="k">${escapeHtml(t("users.createdAt"))}</span><span class="v">${fmtTime(user.createdAt)}</span></div>
+        <div class="info-item"><span class="k">${escapeHtml(t("users.lastLogin"))}</span><span class="v">${
+          user.lastLoginAt ? fmtTime(user.lastLoginAt) : escapeHtml(t("common.never"))
+        }</span></div>
+        <div class="info-item"><span class="k">${escapeHtml(t("users.totalCalls"))}</span><span class="v">${escapeHtml(
+          t("common.count", { n: data.stats.total.requests }),
+        )}</span></div>
+        <div class="info-item"><span class="k">${escapeHtml(t("users.quota"))}</span><span class="v"><div class="quota-stack">
+          ${quotaBar(data.userDailyUsed ?? 0, user.dailyQuota, t, t("common.daily"))}
+          ${quotaBar(usedTotal, totalQuota, t, t("common.total"))}
+        </div></span></div>
+        <div class="info-item"><span class="k">${escapeHtml(t("users.certs"))}</span><span class="v">${
+          assigned.length
+            ? assigned.map((cred) => escapeHtml(cred.label)).join("、")
+            : `<span class="muted">${escapeHtml(t("users.noCredits"))}</span>`
+        }</span></div>
+      </div>
+      <div class="row" style="margin-top:16px">
+        <form class="inline" method="post" action="/admin/users/${escapeHtml(user.id)}/reset-total"
+          onsubmit="return confirm('${escapeHtml(t("confirm.resetTotal"))}')">
+          <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
+          <button class="btn btn--sm btn--ghost" type="submit">${escapeHtml(t("users.resetTotal"))}</button>
+        </form>
+        <form class="inline" method="post" action="/admin/users/${escapeHtml(user.id)}/toggle">
+          <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
+          <input type="hidden" name="enabled" value="${user.enabled ? "0" : "1"}">
+          <button class="btn btn--sm" type="submit">${escapeHtml(
+            user.enabled ? t("users.toggleOff") : t("users.toggleOn"),
           )}</button>
-        </div>
-        <div class="table-wrap">
-          <table class="table">
-            <thead><tr><th>${escapeHtml(t("keys.name"))}</th><th>${escapeHtml(t("common.status"))}</th><th>${escapeHtml(
-              t("users.quota"),
-            )}</th><th>${escapeHtml(t("users.total"))}</th><th>${escapeHtml(t("users.lastUsed"))}</th><th></th></tr></thead>
-            <tbody>${keyRows || emptyRow(6, t("users.noKeys"))}</tbody>
-          </table>
-        </div>
+        </form>
+        <form class="inline" method="post" action="/admin/users/${escapeHtml(user.id)}/delete"
+          onsubmit="return confirm('${escapeHtml(t("confirm.deleteUser"))}')">
+          <input type="hidden" name="csrf" value="${escapeHtml(data.csrf)}">
+          <button class="btn btn--sm btn--danger" type="submit">${escapeHtml(t("users.deleteUser"))}</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <h2 style="margin:0">${escapeHtml(t("users.theirKeys"))}</h2>
+        <button class="btn btn--primary btn--sm" type="button" data-open="dlg-key-new">＋ ${escapeHtml(
+          t("users.createFor"),
+        )}</button>
+      </div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>${escapeHtml(t("keys.name"))}</th><th>${escapeHtml(t("common.status"))}</th><th>${escapeHtml(
+            t("users.quota"),
+          )}</th><th>${escapeHtml(t("users.lastUsed"))}</th><th></th></tr></thead>
+          <tbody>${keyRows || emptyRow(5, t("users.noKeys"))}</tbody>
+        </table>
       </div>
     </div>
     ${editDialog}${keyDialog}${keyEditDialogs}`,
@@ -690,29 +757,32 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
       }
       const certCell = isCertum
         ? cred.certificateSha1
-          ? escapeHtml(cred.certificateSha1)
+          ? `<span title="${escapeHtml(cred.certificateSha1)}">${escapeHtml(cred.certificateSha1.slice(0, 12))}…</span>`
           : `<span class="muted">${escapeHtml(t("cred.firstCard"))}</span>`
         : `<span class="muted">—</span>`;
       const usageStats = data.credUsage?.[cred.id] ?? { daily: 0, total: 0 };
+      const sessionCell = !isCertum
+        ? `<span class="muted">${escapeHtml(t("cred.noSession"))}</span>`
+        : status.sessionExpiresAt
+          ? fmtTime(status.sessionExpiresAt)
+          : `<span class="muted">${escapeHtml(t("cred.notLoggedIn"))}</span>`;
       return `<tr>
         <td><strong>${escapeHtml(cred.label)}</strong>${cred.email ? `<div class="small muted">${escapeHtml(cred.email)}</div>` : ""}
-          <div class="small">${pill(kindLabel, "muted")} ${pill(usageLabel, "muted")} ${pill(modeLabel, strictMode ? "ok" : "muted")}</div>
+          <div class="badge-row">${pill(kindLabel, "muted")} ${pill(usageLabel, "muted")} ${pill(modeLabel, strictMode ? "ok" : "muted")}</div>
           ${detail ? `<div class="small muted">${escapeHtml(detail)}</div>` : ""}
           <div class="small">${scanMode === "off" ? `<span class="muted">${escapeHtml(scanText)}</span>` : pill(scanText, "muted")}</div>
           ${cred.lastError ? `<div class="small" style="color:var(--bad)">${escapeHtml(cred.lastError.slice(0, 90))}</div>` : ""}</td>
-        <td class="small mono hide-xs">${certCell}</td>
+        <td class="small mono hide-xs nowrap">${certCell}</td>
         <td>${cred.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}</td>
-        <td class="small">${escapeHtml(quotaUsageText(usageStats.daily, cred.dailyQuota ?? 0, t))}
-          <div class="small muted">${escapeHtml(quotaUsageText(usageStats.total, cred.totalQuota ?? 0, t))}</div></td>
-        <td class="small">${
-          !isCertum
-            ? `<span class="muted">${escapeHtml(t("cred.noSession"))}</span>`
-            : status.sessionExpiresAt
-              ? fmtTime(status.sessionExpiresAt)
-              : `<span class="muted">${escapeHtml(t("cred.notLoggedIn"))}</span>`
-        }</td>
-        <td class="small mono hide-xs">${status.cardSerial ? escapeHtml(status.cardSerial) : "—"}</td>
-        <td><div class="row">
+        <td class="small"><div class="quota-stack">
+          ${quotaBar(usageStats.daily, cred.dailyQuota ?? 0, t, t("common.daily"))}
+          ${quotaBar(usageStats.total, cred.totalQuota ?? 0, t, t("common.total"))}
+        </div></td>
+        <td class="small"><div class="cell-stack">
+          <span class="nowrap">${sessionCell}</span>
+          <span class="mono muted nowrap">${status.cardSerial ? escapeHtml(status.cardSerial) : "—"}</span>
+        </div></td>
+        <td><div class="actions-inline">
           <button class="btn btn--sm" type="button" data-open="dlg-cred-${escapeHtml(cred.id)}">${escapeHtml(
             t("common.edit"),
           )}</button>
@@ -759,6 +829,52 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
       )
       .join("");
 
+  /** 凭据弹窗统一字段：标题 + 说明气泡 + 控件，避免大段说明文字把网格撑歪 */
+  const field = (
+    prefix: string,
+    name: string,
+    label: string,
+    control: string,
+    options: { hint?: string; wide?: boolean; kind?: string } = {},
+  ): string => {
+    const id = `${prefix}-${name}`;
+    const kindAttr = options.kind ? ` data-kind="${options.kind}"` : "";
+    return `<div class="field${options.wide ? " wide" : ""}"${kindAttr}>
+      <div class="field__label"><label for="${escapeHtml(id)}">${escapeHtml(label)}</label>${
+        options.hint ? hintTip(t, options.hint) : ""
+      }</div>
+      ${control.replaceAll("__ID__", escapeHtml(id))}
+    </div>`;
+  };
+
+  const signingModeField = (strict: boolean, direct: boolean) => `<div class="field wide">
+    <div class="field__label"><span>${escapeHtml(t("cred.signingMode"))}</span></div>
+    <div class="toggle-grid">
+      ${toggle(t, "strictSigning", t("cred.strictSigning"), t("cred.strictSigningHint"), strict)}
+      ${toggle(t, "directUpload", t("cred.directUpload"), t("cred.directUploadHint"), direct)}
+    </div>
+  </div>`;
+
+  const scanFields = (prefix: string, mode: string, risk: number) => `
+    ${field(
+      prefix,
+      "scanMode",
+      t("cred.scanMode"),
+      `<select id="__ID__" name="scanMode">
+        <option value="off" ${mode === "off" ? "selected" : ""}>${escapeHtml(t("cred.scanOff"))}</option>
+        <option value="manual" ${mode === "manual" ? "selected" : ""}>${escapeHtml(t("cred.scanManual"))}</option>
+        <option value="auto" ${mode === "auto" ? "selected" : ""}>${escapeHtml(t("cred.scanAuto"))}</option>
+      </select>`,
+      { hint: t("cred.scanModeHint") },
+    )}
+    ${field(
+      prefix,
+      "scanMaxRisk",
+      t("cred.scanMaxRisk"),
+      `<input id="__ID__" type="number" name="scanMaxRisk" min="0" max="100" step="1" value="${risk}">`,
+      { hint: t("cred.scanMaxRiskHint") },
+    )}`;
+
   const createDialog = formModal({
     id: "dlg-cred-new",
     title: t("cred.new"),
@@ -770,128 +886,81 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
     wide: true,
     body: `<div class="form-grid">
       <input type="hidden" name="signingModeForm" value="1">
-      <label class="field">${escapeHtml(t("cred.labelField"))}<input type="text" name="label" placeholder="prod"></label>
-      <label class="field">${escapeHtml(t("cred.kind"))}
-        <select name="kind" data-kind-select>${kindOption("certum", "certum")}${kindOption("x509", "x509")}${kindOption(
-          "openpgp",
-          "openpgp",
-        )}${kindOption("proxy", "proxy")}</select>
-      </label>
-      <div class="field wide">${escapeHtml(t("cred.usage"))}
-        <input type="hidden" name="usagesForm" value="1">
-        <div class="checks">${usageChecks(["code"])}</div>
-      </div>
-      <label class="field">${escapeHtml(t("cred.dailyQuotaField"))}
-        <input type="number" name="dailyQuota" min="0" value="0">
-      </label>
-      <label class="field">${escapeHtml(t("cred.totalQuotaField"))}
-        <input type="number" name="totalQuota" min="0" value="0">
-      </label>
-      <label class="field" data-kind="certum">${escapeHtml(t("cred.email"))}<input type="text" name="email" placeholder="you@example.com"></label>
-      <label class="field wide" data-kind="certum">${escapeHtml(t("cred.otp"))}
-        <textarea name="otp" placeholder="otpauth://totp/Certum:you@example.com?secret=…&algorithm=SHA256"></textarea>
-        <span class="small muted">${escapeHtml(t("cred.otpHint"))}</span>
-      </label>
-      <label class="field wide" data-kind="certum">${escapeHtml(t("cred.sha1Field"))}
-        <input type="text" name="certificateSha1" placeholder="${escapeHtml(t("cred.sha1Hint"))}">
-      </label>
-      <label class="field wide" data-kind="x509">${escapeHtml(t("cred.x509Cert"))}
-        <textarea name="x509CertPem" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
-      </label>
-      <label class="field wide" data-kind="x509">${escapeHtml(t("cred.x509Chain"))}
-        <textarea name="x509ChainPem" placeholder="-----BEGIN CERTIFICATE-----"></textarea>
-      </label>
-      <label class="field wide" data-kind="x509">${escapeHtml(t("cred.x509Key"))}
-        <textarea name="x509PrivateKeyPem" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>
-        <span class="small muted">${escapeHtml(t("cred.x509Hint"))}</span>
-      </label>
-      <label class="field wide" data-kind="openpgp">${escapeHtml(t("cred.openpgpPrivate"))}
-        <textarea name="openpgpPrivateKey" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"></textarea>
-        <span class="small muted">${escapeHtml(t("cred.openpgpHint"))}</span>
-      </label>
-      <label class="field wide" data-kind="openpgp">${escapeHtml(t("cred.openpgpPublic"))}
-        <textarea name="openpgpPublicKey" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"></textarea>
-      </label>
-      <label class="field wide" data-kind="proxy">${escapeHtml(t("cred.proxyUrl"))}
-        <input type="text" name="proxyUrl" placeholder="https://192.168.1.10:8443">
-      </label>
-      <label class="field" data-kind="proxy">${escapeHtml(t("cred.proxyPublicKey"))}
-        <input type="text" name="proxyPublicKey" placeholder="43-char base64url">
-      </label>
-      <label class="field" data-kind="proxy">${escapeHtml(t("cred.proxyCertSha"))}
-        <input type="text" name="proxyCertificateSha256" placeholder="64 hex chars">
-      </label>
-      <div class="field wide" data-kind="proxy" style="grid-column:1/-1"><span class="small muted">${escapeHtml(
-        t("cred.proxyHint"),
-      )}</span></div>
-      <label class="field">${escapeHtml(t("cred.scanMode"))}
-        <select name="scanMode">
-          <option value="off">${escapeHtml(t("cred.scanOff"))}</option>
-          <option value="manual">${escapeHtml(t("cred.scanManual"))}</option>
-          <option value="auto">${escapeHtml(t("cred.scanAuto"))}</option>
-        </select>
-        <span class="small muted">${escapeHtml(t("cred.scanModeHint"))}</span>
-      </label>
-      <label class="field">${escapeHtml(t("cred.scanMaxRisk"))}
-        <input type="number" name="scanMaxRisk" min="0" max="100" step="1" value="0">
-        <span class="small muted">${escapeHtml(t("cred.scanMaxRiskHint"))}</span>
-      </label>
-      <div class="field wide">
-        <span class="field__label">${escapeHtml(t("cred.signingMode"))}</span>
-        ${toggle(t, "strictSigning", t("cred.strictSigning"), t("cred.strictSigningHint"), true)}
-        ${toggle(t, "directUpload", t("cred.directUpload"), t("cred.directUploadHint"), false)}
-      </div>
+      ${field("cred-new", "label", t("cred.labelField"), `<input id="__ID__" type="text" name="label" placeholder="prod">`)}
+      ${field(
+        "cred-new",
+        "kind",
+        t("cred.kind"),
+        `<select id="__ID__" name="kind" data-kind-select>${kindOption("certum", "certum")}${kindOption(
+          "x509",
+          "x509",
+        )}${kindOption("openpgp", "openpgp")}${kindOption("proxy", "proxy")}</select>`,
+      )}
+      ${field(
+        "cred-new",
+        "usages",
+        t("cred.usage"),
+        `<input type="hidden" name="usagesForm" value="1"><div class="checks checks--cols">${usageChecks(["code"])}</div>`,
+        { wide: true },
+      )}
+      ${field("cred-new", "dailyQuota", t("cred.dailyQuotaField"), `<input id="__ID__" type="number" name="dailyQuota" min="0" value="0">`)}
+      ${field("cred-new", "totalQuota", t("cred.totalQuotaField"), `<input id="__ID__" type="number" name="totalQuota" min="0" value="0">`)}
+      ${field("cred-new", "email", t("cred.email"), `<input id="__ID__" type="text" name="email" placeholder="you@example.com">`, { kind: "certum" })}
+      ${field(
+        "cred-new",
+        "certificateSha1",
+        t("cred.sha1Field"),
+        `<input id="__ID__" type="text" name="certificateSha1" placeholder="${escapeHtml(t("cred.sha1Hint"))}">`,
+        { kind: "certum", hint: t("cred.sha1Tip") },
+      )}
+      ${field(
+        "cred-new",
+        "otp",
+        t("cred.otp"),
+        `<textarea id="__ID__" name="otp" rows="2" placeholder="otpauth://totp/Certum:you@example.com?secret=…&algorithm=SHA256"></textarea>`,
+        { kind: "certum", wide: true, hint: t("cred.otpHint") },
+      )}
+      ${field("cred-new", "x509CertPem", t("cred.x509Cert"), `<textarea id="__ID__" name="x509CertPem" rows="3" placeholder="-----BEGIN CERTIFICATE-----"></textarea>`, { kind: "x509", wide: true })}
+      ${field("cred-new", "x509ChainPem", t("cred.x509Chain"), `<textarea id="__ID__" name="x509ChainPem" rows="3" placeholder="-----BEGIN CERTIFICATE-----"></textarea>`, { kind: "x509", wide: true })}
+      ${field("cred-new", "x509PrivateKeyPem", t("cred.x509Key"), `<textarea id="__ID__" name="x509PrivateKeyPem" rows="3" placeholder="-----BEGIN PRIVATE KEY-----"></textarea>`, { kind: "x509", wide: true, hint: t("cred.x509Hint") })}
+      ${field("cred-new", "openpgpPrivateKey", t("cred.openpgpPrivate"), `<textarea id="__ID__" name="openpgpPrivateKey" rows="3" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----"></textarea>`, { kind: "openpgp", wide: true, hint: t("cred.openpgpHint") })}
+      ${field("cred-new", "openpgpPublicKey", t("cred.openpgpPublic"), `<textarea id="__ID__" name="openpgpPublicKey" rows="3" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"></textarea>`, { kind: "openpgp", wide: true })}
+      ${field("cred-new", "proxyUrl", t("cred.proxyUrl"), `<input id="__ID__" type="text" name="proxyUrl" placeholder="https://192.168.1.10:8443">`, { kind: "proxy", wide: true, hint: t("cred.proxyHint") })}
+      ${field("cred-new", "proxyPublicKey", t("cred.proxyPublicKey"), `<input id="__ID__" type="text" name="proxyPublicKey" placeholder="43-char base64url">`, { kind: "proxy" })}
+      ${field("cred-new", "proxyCertificateSha256", t("cred.proxyCertSha"), `<input id="__ID__" type="text" name="proxyCertificateSha256" placeholder="64 hex chars">`, { kind: "proxy" })}
+      ${scanFields("cred-new", "off", 0)}
+      ${signingModeField(true, false)}
     </div>`,
   });
 
   const editDialogs = data.credentials
     .map((cred) => {
-      const kind = cred.kind ?? "certum";
+      const kind = credentialKind(cred);
       const usages = credentialUsages(cred);
       const kindLabel = t(`cred.kind.${kind}` as Parameters<Translate>[0]);
+      const prefix = `cred-${cred.id}`;
       let kindFields = "";
       if (kind === "certum") {
-        kindFields = `<label class="field">${escapeHtml(t("cred.email"))}
-            <input type="text" name="email" value="${escapeHtml(cred.email)}">
-          </label>
-          <label class="field wide">${escapeHtml(t("cred.otp"))}
-            <textarea name="otp" placeholder="${escapeHtml(t("cred.otpKeep"))}"></textarea>
-          </label>
-          <label class="field wide">${escapeHtml(t("cred.sha1Field"))}
-            <input type="text" name="certificateSha1" value="${escapeHtml(cred.certificateSha1 ?? "")}" placeholder="${escapeHtml(
-              t("cred.sha1Hint"),
-            )}">
-          </label>`;
+        kindFields = `${field(prefix, "email", t("cred.email"), `<input id="__ID__" type="text" name="email" value="${escapeHtml(cred.email)}">`)}
+          ${field(
+            prefix,
+            "certificateSha1",
+            t("cred.sha1Field"),
+            `<input id="__ID__" type="text" name="certificateSha1" value="${escapeHtml(cred.certificateSha1 ?? "")}" placeholder="${escapeHtml(t("cred.sha1Hint"))}">`,
+            { hint: t("cred.sha1Tip") },
+          )}
+          ${field(prefix, "otp", t("cred.otp"), `<textarea id="__ID__" name="otp" rows="2" placeholder="${escapeHtml(t("cred.otpKeep"))}"></textarea>`, { wide: true, hint: t("cred.otpHint") })}`;
       } else if (kind === "x509") {
-        kindFields = `<label class="field wide">${escapeHtml(t("cred.x509Cert"))}
-            <textarea name="x509CertPem" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>
-          </label>
-          <label class="field wide">${escapeHtml(t("cred.x509Chain"))}
-            <textarea name="x509ChainPem" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>
-          </label>
-          <label class="field wide">${escapeHtml(t("cred.x509Key"))}
-            <textarea name="x509PrivateKeyPem" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>
-            <span class="small muted">${escapeHtml(t("cred.x509Hint"))}</span>
-          </label>`;
+        kindFields = `${field(prefix, "x509CertPem", t("cred.x509Cert"), `<textarea id="__ID__" name="x509CertPem" rows="3" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>`, { wide: true })}
+          ${field(prefix, "x509ChainPem", t("cred.x509Chain"), `<textarea id="__ID__" name="x509ChainPem" rows="3" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>`, { wide: true })}
+          ${field(prefix, "x509PrivateKeyPem", t("cred.x509Key"), `<textarea id="__ID__" name="x509PrivateKeyPem" rows="3" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>`, { wide: true, hint: t("cred.x509Hint") })}`;
       } else if (kind === "openpgp") {
-        kindFields = `<label class="field wide">${escapeHtml(t("cred.openpgpPrivate"))}
-            <textarea name="openpgpPrivateKey" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>
-            <span class="small muted">${escapeHtml(t("cred.openpgpHint"))}</span>
-          </label>
-          <label class="field wide">${escapeHtml(t("cred.openpgpPublic"))}
-            <textarea name="openpgpPublicKey" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>
-          </label>`;
+        kindFields = `${field(prefix, "openpgpPrivateKey", t("cred.openpgpPrivate"), `<textarea id="__ID__" name="openpgpPrivateKey" rows="3" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>`, { wide: true, hint: t("cred.openpgpHint") })}
+          ${field(prefix, "openpgpPublicKey", t("cred.openpgpPublic"), `<textarea id="__ID__" name="openpgpPublicKey" rows="3" placeholder="${escapeHtml(t("cred.secretKeep"))}"></textarea>`, { wide: true })}`;
       } else {
-        kindFields = `<label class="field wide">${escapeHtml(t("cred.proxyUrl"))}
-            <input type="text" name="proxyUrl" value="${escapeHtml(cred.proxyUrl ?? "")}">
-          </label>
-          <label class="field">${escapeHtml(t("cred.proxyPublicKey"))}
-            <input type="text" name="proxyPublicKey" value="${escapeHtml(cred.proxyPublicKey ?? "")}">
-          </label>
-          <label class="field">${escapeHtml(t("cred.proxyCertSha"))}
-            <input type="text" name="proxyCertificateSha256" value="${escapeHtml(cred.proxyCertificateSha256 ?? "")}">
-          </label>
-          <div class="field wide"><span class="small muted">${escapeHtml(t("cred.proxyHint"))}</span></div>`;
+        kindFields = `${field(prefix, "proxyUrl", t("cred.proxyUrl"), `<input id="__ID__" type="text" name="proxyUrl" value="${escapeHtml(cred.proxyUrl ?? "")}">`, { wide: true, hint: t("cred.proxyHint") })}
+          ${field(prefix, "proxyPublicKey", t("cred.proxyPublicKey"), `<input id="__ID__" type="text" name="proxyPublicKey" value="${escapeHtml(cred.proxyPublicKey ?? "")}">`)}
+          ${field(prefix, "proxyCertificateSha256", t("cred.proxyCertSha"), `<input id="__ID__" type="text" name="proxyCertificateSha256" value="${escapeHtml(cred.proxyCertificateSha256 ?? "")}">`)}`;
       }
       return formModal({
         id: `dlg-cred-${cred.id}`,
@@ -904,57 +973,20 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
         wide: true,
         body: `<div class="form-grid">
           <input type="hidden" name="signingModeForm" value="1">
-          <label class="field">${escapeHtml(t("cred.labelField"))}
-            <input type="text" name="label" value="${escapeHtml(cred.label)}">
-          </label>
-          <div class="field">${escapeHtml(t("cred.kind"))}<div>${pill(kindLabel, "muted")}</div></div>
-          <div class="field wide">${escapeHtml(t("cred.usage"))}
-            <input type="hidden" name="usagesForm" value="1">
-            <div class="checks">${usageChecks(usages)}</div>
-          </div>
-          <label class="field">${escapeHtml(t("cred.dailyQuotaField"))}
-            <input type="number" name="dailyQuota" min="0" value="${cred.dailyQuota ?? 0}">
-          </label>
-          <label class="field">${escapeHtml(t("cred.totalQuotaField"))}
-            <input type="number" name="totalQuota" min="0" value="${cred.totalQuota ?? 0}">
-          </label>
+          ${field(prefix, "label", t("cred.labelField"), `<input id="__ID__" type="text" name="label" value="${escapeHtml(cred.label)}">`)}
+          ${field(prefix, "kind", t("cred.kind"), `<input id="__ID__" type="text" value="${escapeHtml(kindLabel)}" readonly>`)}
+          ${field(
+            prefix,
+            "usages",
+            t("cred.usage"),
+            `<input type="hidden" name="usagesForm" value="1"><div class="checks checks--cols">${usageChecks(usages)}</div>`,
+            { wide: true },
+          )}
+          ${field(prefix, "dailyQuota", t("cred.dailyQuotaField"), `<input id="__ID__" type="number" name="dailyQuota" min="0" value="${cred.dailyQuota ?? 0}">`)}
+          ${field(prefix, "totalQuota", t("cred.totalQuotaField"), `<input id="__ID__" type="number" name="totalQuota" min="0" value="${cred.totalQuota ?? 0}">`)}
           ${kindFields}
-          <label class="field">${escapeHtml(t("cred.scanMode"))}
-            <select name="scanMode">
-              <option value="off" ${(cred.scanMode ?? "off") === "off" ? "selected" : ""}>${escapeHtml(
-                t("cred.scanOff"),
-              )}</option>
-              <option value="manual" ${cred.scanMode === "manual" ? "selected" : ""}>${escapeHtml(
-                t("cred.scanManual"),
-              )}</option>
-              <option value="auto" ${cred.scanMode === "auto" ? "selected" : ""}>${escapeHtml(
-                t("cred.scanAuto"),
-              )}</option>
-            </select>
-            <span class="small muted">${escapeHtml(t("cred.scanModeHint"))}</span>
-          </label>
-          <label class="field">${escapeHtml(t("cred.scanMaxRisk"))}
-            <input type="number" name="scanMaxRisk" min="0" max="100" step="1"
-              value="${cred.scanMaxRisk ?? 0}">
-            <span class="small muted">${escapeHtml(t("cred.scanMaxRiskHint"))}</span>
-          </label>
-          <div class="field wide">
-            <span class="field__label">${escapeHtml(t("cred.signingMode"))}</span>
-            ${toggle(
-              t,
-              "strictSigning",
-              t("cred.strictSigning"),
-              t("cred.strictSigningHint"),
-              credentialStrictSigning(cred),
-            )}
-            ${toggle(
-              t,
-              "directUpload",
-              t("cred.directUpload"),
-              t("cred.directUploadHint"),
-              credentialDirectUpload(cred),
-            )}
-          </div>
+          ${scanFields(prefix, cred.scanMode ?? "off", cred.scanMaxRisk ?? 0)}
+          ${signingModeField(credentialStrictSigning(cred), credentialDirectUpload(cred))}
         </div>`,
       });
     })
@@ -978,8 +1010,8 @@ export function adminCredentialsPage(data: CredentialsPageData): string {
         <table class="table">
           <thead><tr><th>${escapeHtml(t("cred.label"))}</th><th class="hide-xs">${escapeHtml(t("cred.certSha1"))}</th><th>${escapeHtml(
             t("common.status"),
-          )}</th><th>${escapeHtml(t("cred.quota"))}</th><th>${escapeHtml(t("cred.session"))}</th><th class="hide-xs">${escapeHtml(t("cred.card"))}</th><th></th></tr></thead>
-          <tbody>${rows || emptyRow(7, t("cred.empty"))}</tbody>
+          )}</th><th>${escapeHtml(t("cred.quota"))}</th><th>${escapeHtml(t("cred.sessionCard"))}</th><th></th></tr></thead>
+          <tbody>${rows || emptyRow(6, t("cred.empty"))}</tbody>
         </table>
       </div>
     </div>
@@ -1024,13 +1056,12 @@ export function adminKeysPage(data: KeysPageData): string {
           key.credentialId ? credName.get(key.credentialId) ?? t("keys.deletedCred") : t("keys.defaultCred"),
         )}${revokedPill}</td>
         <td>${key.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}</td>
-        <td class="small">${escapeHtml(quotaUsageText(data.keyUsage?.[key.id] ?? 0, key.dailyQuota, t))}
-          <div class="small muted">${escapeHtml(t("users.totalQuota"))}: ${escapeHtml(
-            quotaUsageText(key.totalSigns, key.totalQuota ?? 0, t),
-          )}</div></td>
-        <td class="small hide-xs">${key.totalSigns}</td>
-        <td class="small muted hide-xs">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
-        <td><div class="row">
+        <td class="small"><div class="quota-stack">
+          ${quotaBar(data.keyUsage?.[key.id] ?? 0, key.dailyQuota, t, t("common.daily"))}
+          ${quotaBar(key.totalSigns, key.totalQuota ?? 0, t, t("common.total"))}
+        </div></td>
+        <td class="small muted hide-xs nowrap">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
+        <td><div class="actions-inline">
           <button class="btn btn--sm" type="button" data-open="keyedit-${escapeHtml(key.id)}">${escapeHtml(
             t("keys.edit"),
           )}</button>
@@ -1055,9 +1086,7 @@ export function adminKeysPage(data: KeysPageData): string {
   const userOptions = data.users
     .map((user) => `<option value="${escapeHtml(user.id)}">${escapeHtml(user.email)}</option>`)
     .join("");
-  const credOptions = data.credentials
-    .map((cred) => `<option value="${escapeHtml(cred.id)}">${escapeHtml(cred.label)}（${escapeHtml(cred.email)}）</option>`)
-    .join("");
+  const defaultCred = data.credentials[0];
 
   const dialog = formModal({
     id: "dlg-key-new",
@@ -1068,16 +1097,18 @@ export function adminKeysPage(data: KeysPageData): string {
     cancel: t("common.cancel"),
     body: `<div class="form-grid">
       <label class="field">${escapeHtml(t("keys.name"))}<input type="text" name="name" placeholder="release" required></label>
-      <label class="field">${escapeHtml(t("keys.quota"))}<input type="number" name="dailyQuota" min="0" value="0"></label>
-      <label class="field">${escapeHtml(t("keys.totalQuota"))}<input type="number" name="totalQuota" min="0" value="0"></label>
       <label class="field">${escapeHtml(t("keys.ownerField"))}
         <select name="userId"><option value="">${escapeHtml(t("keys.platformKey"))}</option>${userOptions}</select>
       </label>
+      <label class="field">${escapeHtml(t("keys.quota"))}<input type="number" name="dailyQuota" min="0" value="0"></label>
+      <label class="field">${escapeHtml(t("keys.totalQuota"))}<input type="number" name="totalQuota" min="0" value="0"></label>
       <label class="field">${escapeHtml(t("keys.cert"))}
-        <select name="credentialId" required>${
-          credOptions || `<option value="">${escapeHtml(t("keys.noCred"))}</option>`
+        <select name="credentialId" data-cert-select required>${
+          certOptionsHtml(data.credentials, defaultCred?.id ?? "", t) ||
+          `<option value="">${escapeHtml(t("keys.noCred"))}</option>`
         }</select>
       </label>
+      ${certInfoBox(defaultCred, t, t("keys.certInfo"))}
     </div>`,
   });
 
@@ -1093,14 +1124,8 @@ export function adminKeysPage(data: KeysPageData): string {
           ),
         )
         .join("");
-      const certOptions = data.credentials
-        .map(
-          (cred) =>
-            `<option value="${escapeHtml(cred.id)}"${cred.id === key.credentialId ? " selected" : ""}>${escapeHtml(
-              cred.label,
-            )}（${escapeHtml(cred.email)}）</option>`,
-        )
-        .join("");
+      const certOptions = certOptionsHtml(data.credentials, key.credentialId, t);
+      const current = data.credentials.find((cred) => cred.id === key.credentialId);
       return formModal({
         id: `keyedit-${key.id}`,
         title: t("keys.editTitle"),
@@ -1116,21 +1141,22 @@ export function adminKeysPage(data: KeysPageData): string {
           <label class="field">${escapeHtml(t("keys.name"))}
             <input type="text" name="name" value="${escapeHtml(key.name)}" maxlength="64" required>
           </label>
+          <label class="field">${escapeHtml(t("keys.ownerField"))}
+            <select name="userId">${ownerOptions}</select>
+          </label>
           <label class="field">${escapeHtml(t("keys.quota"))}
             <input type="number" name="dailyQuota" min="0" value="${key.dailyQuota}">
           </label>
           <label class="field">${escapeHtml(t("keys.totalQuota"))}
             <input type="number" name="totalQuota" min="0" value="${key.totalQuota ?? 0}">
           </label>
-          <label class="field">${escapeHtml(t("keys.ownerField"))}
-            <select name="userId">${ownerOptions}</select>
-          </label>
-          <div class="field wide small muted">${escapeHtml(t("keys.ownerChangeHint"))}</div>
           <label class="field">${escapeHtml(t("keys.cert"))}
-            <select name="credentialId" required>${
+            <select name="credentialId" data-cert-select required>${
               certOptions || `<option value="">${escapeHtml(t("keys.noCred"))}</option>`
             }</select>
           </label>
+          ${certInfoBox(current, t, t("keys.certInfo"))}
+          <div class="field wide small muted">${escapeHtml(t("keys.ownerChangeHint"))}</div>
         </div>`,
       });
     })
@@ -1154,9 +1180,9 @@ export function adminKeysPage(data: KeysPageData): string {
           <thead><tr><th>${escapeHtml(t("keys.name"))}</th><th>${escapeHtml(t("keys.owner"))}</th><th class="hide-xs">${escapeHtml(
             t("keys.cert"),
           )}</th><th>${escapeHtml(t("common.status"))}</th><th>${escapeHtml(t("users.quota"))}</th><th class="hide-xs">${escapeHtml(
-            t("users.total"),
-          )}</th><th class="hide-xs">${escapeHtml(t("users.lastUsed"))}</th><th></th></tr></thead>
-          <tbody>${rows || emptyRow(8, t("keys.empty"))}</tbody>
+            t("users.lastUsed"),
+          )}</th><th></th></tr></thead>
+          <tbody>${rows || emptyRow(7, t("keys.empty"))}</tbody>
         </table>
       </div>
     </div>
@@ -1202,9 +1228,11 @@ function logDetailDialog(log: SignLogRecord, data: { t: Translate; userName: Map
         ] as Array<[string, string]>)
       : []),
     [t("logs.algorithm"), escapeHtml(log.algorithm.toUpperCase())],
+    [t("logs.format"), escapeHtml(formatLabel(log.format))],
+    [t("logs.file"), log.fileName ? escapeHtml(log.fileName) : "—"],
     [t("logs.digest"), `<span class="mono">${escapeHtml(log.digestPrefix)}…</span>`],
     [t("logs.digestCount"), escapeHtml(String(log.count))],
-    [t("logs.result"), log.ok ? pill(t("common.success"), "ok") : pill(t("common.failure"), "bad")],
+    [t("logs.result"), resultPill(log, t)],
     [t("logs.duration"), `${log.durationMs} ms`],
     [t("logs.ip"), `<span class="mono">${escapeHtml(log.ip || "—")}</span>`],
     [t("logs.userAgent"), escapeHtml(log.userAgent || "—")],
@@ -1218,18 +1246,19 @@ export function adminLogsPage(data: LogsPageData): string {
   const rows = data.logs
     .map((log) => {
       const id = logDialogId(log);
+      const fileName = log.fileName || "—";
       return `<tr>
-        <td class="small">${fmtTime(log.at)}</td>
-        <td class="small">${escapeHtml(log.keyName)}</td>
-        <td class="small">${
+        <td class="small nowrap">${fmtTime(log.at)}</td>
+        <td class="small nowrap">${escapeHtml(log.keyName)}</td>
+        <td class="small hide-xs">${
           log.userId ? escapeHtml(data.userName.get(log.userId) ?? t("keys.deletedUser")) : escapeHtml(t("common.platform"))
         }</td>
-        <td class="small hide-xs">${log.algorithm.toUpperCase()} × ${log.count}</td>
-        <td class="small mono hide-xs">${escapeHtml(log.digestPrefix)}…</td>
-        <td>${log.ok ? pill(t("common.success"), "ok") : pill(t("common.failure"), "bad")}</td>
-        <td class="small muted hide-xs">${log.durationMs} ms</td>
-        <td class="small muted mono hide-xs">${escapeHtml(log.ip)}</td>
-        <td><div class="row"><button class="btn btn--sm btn--ghost" type="button" data-open="${id}">${escapeHtml(
+        <td class="small nowrap">${log.algorithm.toUpperCase()} × ${log.count}</td>
+        <td class="small hide-xs nowrap">${escapeHtml(formatLabel(log.format))}</td>
+        <td class="small"><span class="file-name" title="${escapeHtml(fileName)}">${escapeHtml(fileName)}</span></td>
+        <td>${resultPill(log, t)}</td>
+        <td class="small muted hide-xs nowrap">${log.durationMs} ms</td>
+        <td><div class="actions-inline"><button class="btn btn--sm btn--ghost" type="button" data-open="${id}">${escapeHtml(
           t("common.detail"),
         )}</button></div></td>
       </tr>`;
@@ -1245,7 +1274,13 @@ export function adminLogsPage(data: LogsPageData): string {
       <p class="hint" style="margin:0 0 12px">${escapeHtml(t("overview.recentHint"))}</p>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>${escapeHtml(t("logs.time"))}</th><th>Key</th><th>${escapeHtml(t("logs.user"))}</th><th class="hide-xs">${escapeHtml(t("logs.algorithm"))}</th><th class="hide-xs">${escapeHtml(t("logs.digest"))}</th><th>${escapeHtml(t("logs.result"))}</th><th class="hide-xs">${escapeHtml(t("logs.duration"))}</th><th class="hide-xs">${escapeHtml(t("logs.ip"))}</th><th></th></tr></thead>
+          <thead><tr><th>${escapeHtml(t("logs.time"))}</th><th>Key</th><th class="hide-xs">${escapeHtml(
+            t("logs.user"),
+          )}</th><th>${escapeHtml(t("logs.algorithm"))}</th><th class="hide-xs">${escapeHtml(
+            t("logs.format"),
+          )}</th><th>${escapeHtml(t("logs.file"))}</th><th>${escapeHtml(t("logs.result"))}</th><th class="hide-xs">${escapeHtml(
+            t("logs.duration"),
+          )}</th><th></th></tr></thead>
           <tbody>${rows || emptyRow(9, t("logs.empty"))}</tbody>
         </table>
       </div>
@@ -1326,7 +1361,7 @@ export function adminSettingsPage(data: SettingsPageData): string {
           ${toggle(t, "loginCaptcha", t("settings.loginCaptcha"), t("settings.loginCaptchaHint"), settings.captchaMode !== "off")}
           <div class="field" style="margin-bottom:14px">
             <div class="field__label"><span>${escapeHtml(t("settings.captchaType"))}</span>${hintTip(t, t("settings.captchaTypeHint"))}</div>
-            <div class="checks">
+            <div class="checks checks--inline">
               <label><input type="radio" name="captchaProvider" value="svg" ${
                 settings.captchaMode === "turnstile" ? "" : "checked"
               }> ${escapeHtml(t("settings.captchaSvg"))}</label>
@@ -1335,7 +1370,7 @@ export function adminSettingsPage(data: SettingsPageData): string {
               }> ${escapeHtml(t("settings.captchaTurnstile"))}</label>
             </div>
           </div>
-          <div class="form-grid" style="margin-bottom:10px">
+          <div class="form-grid" style="margin-bottom:10px" data-show-when="turnstile">
             ${settingField(t, {
               name: "turnstileSiteKey",
               label: t("settings.turnstileSiteKey"),
@@ -1355,15 +1390,18 @@ export function adminSettingsPage(data: SettingsPageData): string {
           </div>
           ${
             data.hasTurnstileSecret
-              ? `<div class="checks" style="margin-bottom:12px">
+              ? `<div class="checks" style="margin-bottom:12px" data-show-when="turnstile">
                   <label><input type="checkbox" name="clearTurnstileSecret" value="1"> ${escapeHtml(
                     t("settings.clearTurnstileSecret"),
                   )}</label>
                 </div>`
               : ""
           }
-          ${toggle(t, "registerEnabled", t("settings.register"), t("settings.registerHint"), settings.registerEnabled)}
-          ${toggle(t, "resetEnabled", t("settings.reset"), t("settings.resetHint"), settings.resetEnabled)}
+          <div class="card-divider"></div>
+          <div class="toggle-grid">
+            ${toggle(t, "registerEnabled", t("settings.register"), t("settings.registerHint"), settings.registerEnabled)}
+            ${toggle(t, "resetEnabled", t("settings.reset"), t("settings.resetHint"), settings.resetEnabled)}
+          </div>
         </div>
         <div class="card">
           <h2 class="h2row">${escapeHtml(t("settings.email"))} ${mailPill} ${hintTip(t, emailTip)}</h2>
@@ -1400,9 +1438,8 @@ export function adminSettingsPage(data: SettingsPageData): string {
                 </div>`
               : ""
           }
-          <div style="margin-top:14px">
-            ${toggle(t, "emailCaptcha", t("settings.emailCaptcha"), t("settings.emailCaptchaHint"), settings.emailCaptcha)}
-          </div>
+          <div class="card-divider"></div>
+          ${toggle(t, "emailCaptcha", t("settings.emailCaptcha"), t("settings.emailCaptchaHint"), settings.emailCaptcha)}
         </div>
       </div>
       <div class="card" style="margin-bottom:16px">
@@ -1431,12 +1468,11 @@ export function adminSettingsPage(data: SettingsPageData): string {
               placeholder="-----BEGIN CERTIFICATE-----">${escapeHtml(config.certumChainPem)}</textarea>`,
           })}
         </div>
-        <div style="margin-top:12px">
-          ${toggle(t, "logSignatures", t("settings.logSignatures"), t("settings.logSignaturesHint"), config.logSignatures)}
-        </div>
+        <div class="card-divider"></div>
+        ${toggle(t, "logSignatures", t("settings.logSignatures"), t("settings.logSignaturesHint"), config.logSignatures)}
         ${
           settings.updatedAt
-            ? `<p class="small muted" style="margin:8px 0 0">${escapeHtml(t("settings.updatedAt"))}：${fmtTime(
+            ? `<p class="small muted" style="margin:10px 0 0">${escapeHtml(t("settings.updatedAt"))}：${fmtTime(
                 settings.updatedAt,
               )}</p>`
             : ""
@@ -1465,6 +1501,7 @@ export function adminSettingsPage(data: SettingsPageData): string {
             name: "scanBaseUrl",
             label: t("settings.scanBaseUrl"),
             hint: t("settings.scanBaseUrlHint"),
+            wide: true,
             control: (id) => `<input id="${id}" type="url" name="scanBaseUrl" value="${escapeHtml(config.scanBaseUrl)}"
               placeholder="https://www.virustotal.com/api/v3">`,
           })}
@@ -1493,7 +1530,8 @@ export function adminSettingsPage(data: SettingsPageData): string {
             : ""
         }
       </div>
-      <div class="row row--end">
+      <div class="card settings-savebar">
+        <p>${escapeHtml(t("settings.saveHint"))}</p>
         <button class="btn btn--primary" type="submit">${escapeHtml(t("settings.save"))}</button>
       </div>
     </form>

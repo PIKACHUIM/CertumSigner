@@ -64,7 +64,8 @@ public:
     bool sign_digest(const std::string &digest_hex, const std::string &algorithm,
                      std::string &signature_hex, RemoteCertificate &certificate, std::string &err,
                      const std::string &file_sha256 = std::string(),
-                     const std::string &format = std::string());
+                     const std::string &format = std::string(),
+                     const std::string &file_name = std::string());
 
     /**
      * 严格模式签名：multipart 上传原始待签文件与 meta JSON 到 /v1/sign/file。

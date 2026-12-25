@@ -65,7 +65,10 @@ type mockWorker struct {
 	signKey     *rsa.PrivateKey
 	certPEM     string
 	nextID      int
+	captchaOn   bool
 }
+
+const mockCaptchaSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40"><rect width="120" height="40" fill="#f4f5f9"/><text x="28" y="28" font-size="24" fill="#1f2937">1234</text></svg>`
 
 func newMockWorker() *mockWorker {
 	m := &mockWorker{keys: map[string]*mockKey{}, nextID: 2}
@@ -112,13 +115,36 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 func (m *mockWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
+	case r.Method == "GET" && r.URL.Path == "/api/client/captcha":
+		writeJSON(w, map[string]any{"ok": true, "id": "cap-refresh", "svg": mockCaptchaSVG, "digits": 4})
 	case r.Method == "POST" && r.URL.Path == "/api/client/login":
 		m.loginCount.Add(1)
 		var body struct {
-			Username string `json:"username"`
-			Password string `json:"password"`
+			Username  string `json:"username"`
+			Password  string `json:"password"`
+			CaptchaID string `json:"captchaId"`
+			Captcha   string `json:"captcha"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		m.mu.Lock()
+		captchaOn := m.captchaOn
+		m.mu.Unlock()
+		if captchaOn {
+			if body.CaptchaID == "" || body.Captcha == "" {
+				w.WriteHeader(401)
+				writeJSON(w, map[string]any{"ok": false,
+					"error":   map[string]any{"code": "captcha_required", "message": "请先获取并输入验证码"},
+					"captcha": map[string]any{"id": "cap-login", "svg": mockCaptchaSVG, "digits": 4}})
+				return
+			}
+			if body.Captcha != "1234" {
+				w.WriteHeader(401)
+				writeJSON(w, map[string]any{"ok": false,
+					"error":   map[string]any{"code": "captcha_invalid", "message": "验证码不正确或已过期"},
+					"captcha": map[string]any{"id": "cap-retry", "svg": mockCaptchaSVG, "digits": 4}})
+				return
+			}
+		}
 		if body.Password != "secret123" {
 			w.WriteHeader(401)
 			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"code": "bad_credentials", "message": "bad"}})
@@ -753,6 +779,26 @@ func TestUIWorkflow(t *testing.T) {
 	app.Press("id:confirm-ok")
 	app.WaitFor("id:login-submit", 2*time.Second)
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.APIKey == "" && st.Page == "login" }, "重新登录清空 Key")
+
+	// 11. 开启登录验证码：首次提交返回图形码，可刷新并输入正确验证码登录
+	mock.mu.Lock()
+	mock.captchaOn = true
+	mock.mu.Unlock()
+	app.Clear("id:login-server")
+	app.Type("id:login-server", server.URL)
+	app.Clear("id:login-user")
+	app.Type("id:login-user", "tester@example.com")
+	app.Clear("id:login-pass")
+	app.Type("id:login-pass", "secret123")
+	app.Press("id:login-submit")
+	app.WaitFor("id:login-captcha", 4*time.Second)
+	app.WaitFor("id:login-captcha-image", 2*time.Second)
+	app.Find("id:login-captcha-refresh")
+	waitSnapshot(t, func(st corelib.State) bool { return st.CaptchaID == "cap-login" }, "登录失败后拿到验证码")
+	app.Type("id:login-captcha", "1234")
+	app.Press("id:login-submit")
+	app.WaitFor("id:nav-sign", 5*time.Second)
+	waitSnapshot(t, func(st corelib.State) bool { return st.CaptchaID == "" && st.Page != "login" }, "验证码登录成功并清空验证码")
 }
 
 // newCrossMockWorker 生成一个模拟 Worker：叶子证书由「Certum Trusted Network CA」签发（命中内置驱动交叉证书），

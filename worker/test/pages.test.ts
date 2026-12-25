@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { ApiKeyRecord, CredentialRecord, StatsBucket, UserRecord } from "../src/types.ts";
-import { adminCredentialsPage, adminKeysPage, adminSettingsPage, adminUserPage } from "../src/ui/admin-pages.ts";
+import type { ApiKeyRecord, CredentialRecord, SignLogRecord, StatsBucket, UserRecord } from "../src/types.ts";
+import {
+  adminCredentialsPage,
+  adminKeysPage,
+  adminLogsPage,
+  adminSettingsPage,
+  adminUserPage,
+  adminUsersPage,
+} from "../src/ui/admin-pages.ts";
 import { DEFAULT_SETTINGS } from "../src/store/settings.ts";
 import type { RuntimeConfig } from "../src/store/config.ts";
 import { userDashboardPage } from "../src/ui/user-pages.ts";
@@ -221,6 +228,8 @@ test("系统设置页把说明文字收进信息图标气泡，签名模式不�
   assert.ok(!outsideTips.includes(t("settings.strictSigningHint")), "说明文字不应再铺在页面上");
   assert.ok(!html.includes('name="strictSigning"'), "严格模式改到凭据上设置，不再出现在系统设置");
   assert.ok(!html.includes('name="scanDirectUpload"'), "直传开关改到凭据上设置，不再出现在系统设置");
+  assert.ok(html.includes("settings-savebar"), "保存按钮应放进卡片里的保存栏，不再悬在外面");
+  assert.ok(html.includes('data-show-when="turnstile"'), "Turnstile 字段按验证码类型显示");
 });
 
 test("凭据页支持四种来源和用途选择，且不回显导入的私钥", () => {
@@ -286,4 +295,84 @@ test("凭据页支持四种来源和用途选择，且不回显导入的私钥",
   assert.ok(!html.includes("SECRET-X509"), "X.509 私钥不能出现在页面里");
   assert.ok(!html.includes("SECRET-PGP"), "OpenPGP 私钥不能出现在页面里");
   assert.ok(html.includes("/admin/credentials"), "操作按钮仍指向凭据路由");
+});
+
+test("签名记录列表显示算法、类型与文件名，摘要前缀只留在详情里；失败结果悬停显示原因", () => {
+  const base: SignLogRecord = {
+    id: "log_1",
+    at: 1760000000000,
+    keyId: "key_1",
+    keyName: "构建机",
+    algorithm: "sha256",
+    digestPrefix: "abcdef0123456789",
+    count: 1,
+    ok: false,
+    durationMs: 35,
+    ip: "1.2.3.4",
+    userAgent: "certumsigner/2.0",
+    error: "usage_mismatch: 该证书用途不匹配",
+    format: "pe",
+    fileName: "setup.exe",
+    userId: "user_1",
+    credentialId: "cred_a",
+  };
+  const html = adminLogsPage({
+    csrf,
+    prefs,
+    t,
+    self: "/admin/logs",
+    logs: [base],
+    userName: new Map([["user_1", "owner@example.com"]]),
+    credName: new Map([["cred_a", "第一张证书"]]),
+  });
+  assert.ok(html.includes("setup.exe"), "列表要显示文件名");
+  assert.ok(html.includes(">PE<"), "列表要显示文件类型");
+  assert.ok(html.includes("SHA256"), "列表要显示算法");
+  assert.ok(html.includes('title="usage_mismatch: 该证书用途不匹配"'), "失败结果要能悬浮看到原因");
+  const listPart = html.slice(0, html.indexOf('<dialog'));
+  assert.ok(!listPart.includes("abcdef0123456789"), "列表不再显示摘要前缀");
+  assert.ok(html.includes("usage_mismatch: 该证书用途不匹配"), "详情仍保留错误信息");
+});
+
+test("密钥、用户与凭据页用进度条展示配额使用情况", () => {
+  const keysHtml = adminKeysPage({
+    csrf,
+    prefs,
+    t,
+    self: "/admin/keys",
+    keys: [makeKey({ dailyQuota: 100, totalQuota: 500, totalSigns: 40 })],
+    keyUsage: { key_1: 12 },
+    users: [makeUser(["cred_a"])],
+    credentials: [{ ...credential, dailyQuota: 20, totalQuota: 100 }],
+  });
+  assert.ok(keysHtml.includes("quota__bar"), "密钥配额要有进度条");
+  assert.ok(keysHtml.includes("已用 12 / 总计 100 / 可用 88"), "保留完整配额提示");
+  assert.ok(keysHtml.includes('data-cert-info'), "编辑密钥时右侧显示证书类型与支持格式");
+  assert.ok(keysHtml.includes('data-kind="Certum 云端"'), "证书下拉携带类型信息");
+
+  const usersHtml = adminUsersPage({
+    csrf,
+    prefs,
+    t,
+    self: "/admin/users",
+    users: [{ ...makeUser(["cred_a"]), dailyQuota: 50, totalQuota: 200 }],
+    credentials: [credential],
+    keyCounts: { user_1: 1 },
+    userUsage: { user_1: { daily: 10, total: 20 } },
+  });
+  assert.ok(usersHtml.includes("quota__bar"), "用户列表展示配额进度");
+  assert.ok(usersHtml.includes("10/50"), "用户列表展示每日已用/总计");
+  assert.ok(usersHtml.includes("20/200"), "用户列表展示累计已用/总计");
+
+  const credHtml = adminCredentialsPage({
+    csrf,
+    prefs,
+    t,
+    self: "/admin/credentials",
+    credentials: [{ ...credential, dailyQuota: 20, totalQuota: 100 }],
+    statuses: {},
+    credUsage: { cred_a: { daily: 3, total: 9 } },
+  });
+  assert.ok(credHtml.includes("quota__bar"), "凭据页也复用进度条");
+  assert.ok(credHtml.includes("3/20"), "凭据页展示每日已用/总计");
 });

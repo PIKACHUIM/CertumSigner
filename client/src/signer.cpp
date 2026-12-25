@@ -407,7 +407,7 @@ bool Signer::sign_pe_file(const std::string &path, const std::string &name, cons
         } else {
             write("请求云端签名（" + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
             if (!api.sign_digest(to_hex(attrs_digest), api_algorithm, signature_hex, remote, err, file_sha256,
-                                 format)) {
+                                 format, name)) {
                 return false;
             }
         }
@@ -498,7 +498,7 @@ bool Signer::sign_jar_file(const std::string &path, const std::string &name, con
     } else {
         write("请求云端签名（" + label + "）：" + prepared.digest_hex.substr(0, 16) + "…");
         if (!api.sign_digest(prepared.digest_hex, digest::api_name(algorithm), signature_hex, remote, err,
-                             file_sha256, "jar")) {
+                             file_sha256, "jar", name)) {
             return false;
         }
     }
@@ -591,7 +591,7 @@ bool Signer::sign_apk_file(const std::string &path, const std::string &name, con
             write("请求云端签名（" + plan.scheme + " / " + label + "）：" + plan.digest_hex.substr(0, 16) + "…");
             std::string signature_hex;
             if (!api.sign_digest(plan.digest_hex, digest::api_name(algorithm), signature_hex, remote, err,
-                                 file_sha256, "apk")) {
+                                 file_sha256, "apk", name)) {
                 return false;
             }
             if (!remote.pem.empty() && remote.pem != certificate_pem_) {
@@ -693,7 +693,7 @@ bool Signer::sign_pdf_file(const std::string &path, const std::string &name, con
     } else {
         write("请求云端签名（" + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
         if (!api.sign_digest(to_hex(attrs_digest), digest::api_name(algorithm), signature_hex, remote, err,
-                             file_sha256, "pdf")) {
+                             file_sha256, "pdf", name)) {
             return false;
         }
     }
@@ -798,7 +798,7 @@ bool Signer::sign_detached_file(const std::string &path, const std::string &name
     } else {
         write("请求云端签名（分离式 CMS / " + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
         if (!api.sign_digest(to_hex(attrs_digest), digest::api_name(algorithm), signature_hex, remote, err,
-                             file_sha256, "detached")) {
+                             file_sha256, "detached", name)) {
             return false;
         }
     }
@@ -890,7 +890,7 @@ bool Signer::sign_ko_file(const std::string &path, const std::string &name, cons
     } else {
         write("请求云端签名（模块摘要 / " + label + "）：" + to_hex(digest).substr(0, 16) + "…");
         if (!api.sign_digest(to_hex(digest), digest::api_name(algorithm), signature_hex, remote, err, file_sha256,
-                             "ko")) {
+                             "ko", name)) {
             return false;
         }
     }
@@ -1049,7 +1049,7 @@ bool Signer::sign_ooxml_file(const std::string &path, const std::string &name, c
     } else {
         write("请求云端签名（" + label + "）：" + prepared.digest_hex.substr(0, 16) + "…");
         if (!api.sign_digest(prepared.digest_hex, digest::api_name(algorithm), signature_hex, remote, err,
-                             file_sha256, "ooxml")) {
+                             file_sha256, "ooxml", name)) {
             return false;
         }
     }
@@ -1121,7 +1121,7 @@ bool Signer::sign_cat_file(const std::string &path, const std::string &name, con
         signature_hex = signatures_hex[0];
     } else {
         write("请求云端签名（" + label + "）：" + digest_hex.substr(0, 16) + "…");
-        if (!api.sign_digest(digest_hex, digest::api_name(algorithm), signature_hex, remote, err, file_sha256, "cat")) {
+        if (!api.sign_digest(digest_hex, digest::api_name(algorithm), signature_hex, remote, err, file_sha256, "cat", name)) {
             return false;
         }
     }

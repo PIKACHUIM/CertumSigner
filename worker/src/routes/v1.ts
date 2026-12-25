@@ -218,6 +218,11 @@ function normalizeSha256(raw: unknown): string {
   return /^[0-9a-f]{64}$/.test(value) ? value : "";
 }
 
+function logFileName(raw: unknown): string | undefined {
+  const name = typeof raw === "string" ? raw.trim() : "";
+  return name ? name.slice(0, 120) : undefined;
+}
+
 function manualScanUrl(config: RuntimeConfig, requestUrl: string): string {
   const base = config.publicBaseUrl || new URL(requestUrl).origin;
   return `${base.replace(/\/+$/, "")}/user/scan`;
@@ -404,6 +409,7 @@ v1.post("/sign", async (c) => {
       credentialUsage: credentialUsage(credential),
       binding: "declared",
       ...(declaredFormat ? { format: declaredFormat } : {}),
+      ...(logFileName(body.file?.name) ? { fileName: logFileName(body.file?.name) } : {}),
       ...(scanMeta
         ? { scanSha256: scanMeta.sha256, scanRisk: scanMeta.risk, scanProvider: scanMeta.provider }
         : {}),
@@ -460,6 +466,7 @@ v1.post("/sign", async (c) => {
       error: `${code}: ${message}`.slice(0, 240),
       userId: key.userId,
       credentialId: credential.id,
+      ...(logFileName(body.file?.name) ? { fileName: logFileName(body.file?.name) } : {}),
     };
     c.executionCtx.waitUntil(recordSign(c.env, { record: log, algorithm: log.algorithm, ok: false, count: 0 }));
 
@@ -484,6 +491,7 @@ v1.post("/sign/file", async (c) => {
   let algorithm: SignAlgorithm = "sha256";
   let digestPrefix = "";
   let count = 0;
+  let fileName: string | undefined;
 
   try {
     const maxBytes = scanUploadLimitBytes(settings);
@@ -505,6 +513,7 @@ v1.post("/sign/file", async (c) => {
       throw new SigningVerifyError("bad_request", "缺少上传文件 file");
     }
     const blob = filePart as Blob;
+    fileName = logFileName((filePart as { name?: unknown }).name);
     if (blob.size <= 0) throw new SigningVerifyError("bad_request", "上传文件为空");
     if (blob.size > maxBytes) {
       return jsonError(c, 413, "file_too_large", `文件 ${(blob.size / 1048576).toFixed(1)} MB 超过单文件上限 ${settings.maxUploadMb} MB`);
@@ -607,6 +616,7 @@ v1.post("/sign/file", async (c) => {
       credentialUsage: credentialUsage(credential),
       binding: "verified",
       format,
+      ...(fileName ? { fileName } : {}),
       ...(scanMeta
         ? { scanSha256: scanMeta.sha256, scanRisk: scanMeta.risk, scanProvider: scanMeta.provider }
         : {}),
@@ -666,6 +676,7 @@ v1.post("/sign/file", async (c) => {
       credentialId: credential.id,
       binding: "verified",
       ...(format ? { format } : {}),
+      ...(fileName ? { fileName } : {}),
     };
     c.executionCtx.waitUntil(recordSign(c.env, { record: log, algorithm, ok: false, count: 0 }));
     return c.json({ ok: false, error: { code, message } }, status as ContentfulStatusCode);

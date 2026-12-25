@@ -2,6 +2,7 @@
 import type { ApiKeyRecord, CredentialRecord, ScanVerdict, SignLogRecord, UserRecord } from "../types";
 import type { Translate } from "./i18n";
 import type { Prefs } from "./prefs";
+import { credentialUsages } from "../store/credentials.ts";
 import {
   captchaField,
   detailModal,
@@ -12,6 +13,8 @@ import {
   loginShell,
   navIcon,
   pill,
+  quotaBar,
+  quotaUsageText,
   revealBanner,
   shell,
   statCard,
@@ -19,12 +22,43 @@ import {
   type NavItem,
 } from "./layout.ts";
 
-function quotaUsageText(used: number, quota: number, t: Translate): string {
-  const safeUsed = Number.isFinite(used) && used > 0 ? Math.floor(used) : 0;
-  if (Number.isFinite(quota) && quota > 0) {
-    return t("common.quotaUsage", { used: safeUsed, quota, left: Math.max(0, quota - safeUsed) });
-  }
-  return t("common.quotaUnlimited", { used: safeUsed });
+const FORMAT_LABELS: Record<string, string> = {
+  pe: "PE",
+  jar: "JAR",
+  apk: "APK",
+  pdf: "PDF",
+  ooxml: "Office",
+  detached: "Detached",
+  ko: "KO",
+  efi: "EFI",
+  sys: "SYS",
+  cat: "CAT",
+  rpm: "RPM",
+  deb: "DEB",
+  appimage: "AppImage",
+  flatpak: "Flatpak",
+};
+
+function formatLabel(format?: string): string {
+  if (!format) return "—";
+  return FORMAT_LABELS[format] ?? format.toUpperCase();
+}
+
+function resultPill(log: SignLogRecord, t: Translate): string {
+  if (log.ok) return pill(t("common.success"), "ok");
+  const reason = log.error || t("common.failure");
+  return `<span title="${escapeHtml(reason)}">${pill(t("common.failure"), "bad")}</span>`;
+}
+
+function credentialInfo(cred: CredentialRecord, t: Translate): { kindLabel: string; usageLabel: string } {
+  const usages = credentialUsages(cred);
+  const kind = cred.kind ?? "certum";
+  return {
+    kindLabel: t(`cred.kind.${kind}` as Parameters<Translate>[0]),
+    usageLabel: usages.length
+      ? usages.map((item) => t(`cred.usage.${item}` as Parameters<Translate>[0])).join(" / ")
+      : "—",
+  };
 }
 
 export interface UserPageData {
@@ -378,6 +412,8 @@ function logDetailDialog(log: SignLogRecord, t: Translate): string {
     [t("logs.time"), escapeHtml(fmtTime(log.at))],
     [t("logs.key"), `${escapeHtml(log.keyName)} <span class="mono muted">${escapeHtml(log.keyId)}</span>`],
     [t("logs.algorithm"), escapeHtml(log.algorithm.toUpperCase())],
+    [t("logs.format"), escapeHtml(formatLabel(log.format))],
+    [t("logs.file"), log.fileName ? escapeHtml(log.fileName) : "—"],
     [t("logs.digest"), `<span class="mono">${escapeHtml(log.digestPrefix)}…</span>`],
     [t("logs.digestCount"), escapeHtml(String(log.count))],
     ...(log.scanSha256
@@ -386,7 +422,7 @@ function logDetailDialog(log: SignLogRecord, t: Translate): string {
           [t("logs.scanSha"), `<span class="mono">${escapeHtml(log.scanSha256)}</span>`],
         ] as Array<[string, string]>)
       : []),
-    [t("logs.result"), log.ok ? pill(t("common.success"), "ok") : pill(t("common.failure"), "bad")],
+    [t("logs.result"), resultPill(log, t)],
     [t("logs.duration"), `${log.durationMs} ms`],
     [t("logs.ip"), `<span class="mono">${escapeHtml(log.ip || "—")}</span>`],
     [t("logs.userAgent"), escapeHtml(log.userAgent || "—")],
@@ -415,13 +451,12 @@ export function userDashboardPage(data: UserPageData): string {
           key.credentialId ? credName.get(key.credentialId) ?? t("keys.deletedCred") : t("keys.defaultCred"),
         )}${revokedPill}</td>
         <td>${key.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}</td>
-        <td class="small">${escapeHtml(quotaUsageText(data.usage[key.id] ?? 0, key.dailyQuota, t))}
-          <div class="small muted">${escapeHtml(t("users.totalQuota"))}: ${escapeHtml(
-            quotaUsageText(key.totalSigns, key.totalQuota ?? 0, t),
-          )}</div></td>
-        <td class="small hide-xs">${key.totalSigns}</td>
-        <td class="small muted">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
-        <td><div class="row">
+        <td class="small"><div class="quota-stack">
+          ${quotaBar(data.usage[key.id] ?? 0, key.dailyQuota, t, t("common.daily"))}
+          ${quotaBar(key.totalSigns, key.totalQuota ?? 0, t, t("common.total"))}
+        </div></td>
+        <td class="small muted nowrap">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
+        <td><div class="actions-inline">
           <button class="btn btn--sm btn--ghost" type="button" data-open="keyedit-${escapeHtml(key.id)}">${escapeHtml(
             t("keys.edit"),
           )}</button>
@@ -444,7 +479,12 @@ export function userDashboardPage(data: UserPageData): string {
     .join("");
 
   const credentialOptions = data.credentials
-    .map((cred) => `<option value="${escapeHtml(cred.id)}">${escapeHtml(cred.label)} · ${escapeHtml(cred.email)}</option>`)
+    .map((cred) => {
+      const info = credentialInfo(cred, t);
+      return `<option value="${escapeHtml(cred.id)}" data-kind="${escapeHtml(info.kindLabel)}" data-usage="${escapeHtml(
+        info.usageLabel,
+      )}">${escapeHtml(cred.label)}${cred.email ? ` · ${escapeHtml(cred.email)}` : ""}</option>`;
+    })
     .join("");
 
   const recent = data.logs.slice(0, 8);
@@ -455,9 +495,13 @@ export function userDashboardPage(data: UserPageData): string {
         <td class="small">${fmtTime(log.at)}</td>
         <td class="small">${escapeHtml(log.keyName)}</td>
         <td class="small hide-xs">${log.algorithm.toUpperCase()} × ${log.count}</td>
-        <td>${log.ok ? pill(t("common.success"), "ok") : pill(t("common.failure"), "bad")}</td>
+        <td class="small hide-xs">${escapeHtml(formatLabel(log.format))}</td>
+        <td class="small"><span class="file-name" title="${escapeHtml(log.fileName || "—")}">${escapeHtml(
+          log.fileName || "—",
+        )}</span></td>
+        <td>${resultPill(log, t)}</td>
         <td class="small muted hide-xs">${log.durationMs} ms</td>
-        <td><div class="row"><button class="btn btn--sm btn--ghost" type="button" data-open="${id}">${escapeHtml(
+        <td><div class="actions-inline"><button class="btn btn--sm btn--ghost" type="button" data-open="${id}">${escapeHtml(
           t("common.detail"),
         )}</button></div></td>
       </tr>`;
@@ -473,12 +517,24 @@ export function userDashboardPage(data: UserPageData): string {
     submit: t("keys.create"),
     cancel: t("common.cancel"),
     body: `<div class="form-grid">
-      <label class="field">${escapeHtml(t("keys.name"))}<input type="text" name="name" placeholder="laptop" required></label>
-      <label class="field wide">${escapeHtml(t("keys.cert"))}
-        <select name="credentialId" required>${
+      <label class="field wide">${escapeHtml(t("keys.name"))}<input type="text" name="name" placeholder="laptop" required></label>
+      <label class="field">${escapeHtml(t("keys.cert"))}
+        <select name="credentialId" data-cert-select required>${
           credentialOptions || `<option value="">${escapeHtml(t("me.noCert"))}</option>`
         }</select>
       </label>
+      <div class="field">
+        <div class="field__label">${escapeHtml(t("keys.certInfo"))}</div>
+        <div class="cert-info__box" data-cert-info
+          data-kind-title="${escapeHtml(t("cred.kind"))}" data-usage-title="${escapeHtml(t("cred.usage"))}">
+          ${
+            data.credentials[0]
+              ? `<div><b>${escapeHtml(t("cred.kind"))}：</b>${escapeHtml(credentialInfo(data.credentials[0], t).kindLabel)}</div>
+                 <div><b>${escapeHtml(t("cred.usage"))}：</b>${escapeHtml(credentialInfo(data.credentials[0], t).usageLabel)}</div>`
+              : `<div>—</div>`
+          }
+        </div>
+      </div>
     </div>`,
   });
 
@@ -493,22 +549,21 @@ export function userDashboardPage(data: UserPageData): string {
         submit: t("common.save"),
         cancel: t("common.cancel"),
         body: `<div class="form-grid">
-          <label class="field wide">${escapeHtml(t("keys.prefix"))}
+          <label class="field">${escapeHtml(t("keys.prefix"))}
             <input type="text" value="${escapeHtml(key.prefix)}…" readonly>
           </label>
-          <label class="field wide">${escapeHtml(t("keys.name"))}
+          <label class="field">${escapeHtml(t("keys.name"))}
             <input type="text" name="name" value="${escapeHtml(key.name)}" maxlength="64" required>
           </label>
-          <label class="field wide">${escapeHtml(t("keys.quota"))}
+          <label class="field">${escapeHtml(t("keys.quota"))}
             <input type="text" value="${
               key.dailyQuota ? escapeHtml(t("common.perDay", { n: key.dailyQuota })) : escapeHtml(t("common.unlimited"))
             }" readonly>
-            <span class="small muted">${escapeHtml(t("me.quotaManaged"))}</span>
           </label>
-          <label class="field wide">${escapeHtml(t("keys.totalQuota"))}
+          <label class="field">${escapeHtml(t("keys.totalQuota"))}
             <input type="text" value="${escapeHtml(quotaUsageText(key.totalSigns, key.totalQuota ?? 0, t))}" readonly>
-            <span class="small muted">${escapeHtml(t("me.quotaManaged"))}</span>
           </label>
+          <div class="field wide small muted">${escapeHtml(t("me.quotaManaged"))}</div>
         </div>`,
       }),
     )
@@ -551,10 +606,8 @@ export function userDashboardPage(data: UserPageData): string {
         <table class="table">
           <thead><tr><th>${escapeHtml(t("keys.name"))}</th><th class="hide-xs">${escapeHtml(t("keys.cert"))}</th><th>${escapeHtml(
             t("common.status"),
-          )}</th><th>${escapeHtml(t("overview.todaySignatures"))}</th><th class="hide-xs">${escapeHtml(t("users.total"))}</th><th>${escapeHtml(
-            t("users.lastUsed"),
-          )}</th><th></th></tr></thead>
-          <tbody>${rows || emptyRow(7, t("me.noKey"))}</tbody>
+          )}</th><th>${escapeHtml(t("users.quota"))}</th><th>${escapeHtml(t("users.lastUsed"))}</th><th></th></tr></thead>
+          <tbody>${rows || emptyRow(6, t("me.noKey"))}</tbody>
         </table>
       </div>
     </div>
@@ -565,8 +618,12 @@ export function userDashboardPage(data: UserPageData): string {
       </div>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>${escapeHtml(t("logs.time"))}</th><th>Key</th><th class="hide-xs">${escapeHtml(t("logs.algorithm"))}</th><th>${escapeHtml(t("logs.result"))}</th><th class="hide-xs">${escapeHtml(t("logs.duration"))}</th><th></th></tr></thead>
-          <tbody>${logRows || emptyRow(6, t("logs.empty"))}</tbody>
+          <thead><tr><th>${escapeHtml(t("logs.time"))}</th><th>Key</th><th>${escapeHtml(
+            t("logs.algorithm"),
+          )}</th><th class="hide-xs">${escapeHtml(t("logs.format"))}</th><th>${escapeHtml(t("logs.file"))}</th><th>${escapeHtml(
+            t("logs.result"),
+          )}</th><th class="hide-xs">${escapeHtml(t("logs.duration"))}</th><th></th></tr></thead>
+          <tbody>${logRows || emptyRow(8, t("logs.empty"))}</tbody>
         </table>
       </div>
     </div>
@@ -705,13 +762,16 @@ export function userLogsPage(data: UserPageData): string {
     .map((log) => {
       const id = logDialogId(log);
       return `<tr>
-        <td class="small">${fmtTime(log.at)}</td>
-        <td class="small">${escapeHtml(log.keyName)}</td>
-        <td class="small hide-xs">${log.algorithm.toUpperCase()} × ${log.count}</td>
-        <td class="small mono">${escapeHtml(log.digestPrefix)}…</td>
-        <td>${log.ok ? pill(t("common.success"), "ok") : pill(t("common.failure"), "bad")}</td>
-        <td class="small muted hide-xs">${log.durationMs} ms</td>
-        <td><div class="row"><button class="btn btn--sm btn--ghost" type="button" data-open="${id}">${escapeHtml(
+        <td class="small nowrap">${fmtTime(log.at)}</td>
+        <td class="small nowrap">${escapeHtml(log.keyName)}</td>
+        <td class="small nowrap">${log.algorithm.toUpperCase()} × ${log.count}</td>
+        <td class="small hide-xs nowrap">${escapeHtml(formatLabel(log.format))}</td>
+        <td class="small"><span class="file-name" title="${escapeHtml(log.fileName || "—")}">${escapeHtml(
+          log.fileName || "—",
+        )}</span></td>
+        <td>${resultPill(log, t)}</td>
+        <td class="small muted hide-xs nowrap">${log.durationMs} ms</td>
+        <td><div class="actions-inline"><button class="btn btn--sm btn--ghost" type="button" data-open="${id}">${escapeHtml(
           t("common.detail"),
         )}</button></div></td>
       </tr>`;
@@ -726,8 +786,12 @@ export function userLogsPage(data: UserPageData): string {
     `<div class="card">
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>${escapeHtml(t("logs.time"))}</th><th>Key</th><th class="hide-xs">${escapeHtml(t("logs.algorithm"))}</th><th>${escapeHtml(t("logs.digest"))}</th><th>${escapeHtml(t("logs.result"))}</th><th class="hide-xs">${escapeHtml(t("logs.duration"))}</th><th></th></tr></thead>
-          <tbody>${rows || emptyRow(7, t("logs.empty"))}</tbody>
+          <thead><tr><th>${escapeHtml(t("logs.time"))}</th><th>Key</th><th>${escapeHtml(
+            t("logs.algorithm"),
+          )}</th><th class="hide-xs">${escapeHtml(t("logs.format"))}</th><th>${escapeHtml(t("logs.file"))}</th><th>${escapeHtml(
+            t("logs.result"),
+          )}</th><th class="hide-xs">${escapeHtml(t("logs.duration"))}</th><th></th></tr></thead>
+          <tbody>${rows || emptyRow(8, t("logs.empty"))}</tbody>
         </table>
       </div>
     </div>

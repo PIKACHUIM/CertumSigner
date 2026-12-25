@@ -414,6 +414,13 @@ secure.get("/users", async (c) => {
   for (const key of keys) {
     if (key.userId) keyCounts[key.userId] = (keyCounts[key.userId] ?? 0) + 1;
   }
+  const userUsage: Record<string, { daily: number; total: number }> = {};
+  for (const user of users) {
+    userUsage[user.id] = {
+      daily: await getUserDailyUsage(c.env, user.id),
+      total: await getUserTotalUsage(c.env, user.id, user.totalUsedBase ?? 0),
+    };
+  }
   return c.html(
     adminUsersPage({
       ...pageContext(c),
@@ -422,6 +429,7 @@ secure.get("/users", async (c) => {
       users,
       credentials,
       keyCounts,
+      userUsage,
     }),
   );
 });

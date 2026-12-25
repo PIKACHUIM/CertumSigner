@@ -34,6 +34,9 @@ var texts = []textRow{
 	{"login.busy", "登录中…", "Signing in…"},
 	{"login.hint", "Key 会保存在本机，下次启动直接进入签名页。", "Your key is stored locally; next launch skips this page."},
 	{"login.empty", "请填写平台地址、邮箱和密码", "Server, email and password are required"},
+	{"login.captcha", "验证码", "Verification code"},
+	{"login.captchaPlaceholder", "4 位数字", "4 digits"},
+	{"login.captchaRefresh", "换一张", "New code"},
 
 	{"keys.title", "密钥管理", "API keys"},
 	{"keys.sub", "与平台实时同步；明文只存在本机，平台只存 SHA-256",

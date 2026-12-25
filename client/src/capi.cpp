@@ -297,6 +297,8 @@ struct State {
     ErrorInfo error;
     bool has_error = false;
     std::string token;
+    std::string captcha_id;
+    std::string captcha_svg;
     bool keys_synced = false;
     int cred_index = 0;
     int user_daily_quota = 0;
@@ -989,12 +991,55 @@ std::string cmd_init(const Json &) {
     return "{\"ok\":true}";
 }
 
+std::string cmd_login_captcha(const Json &payload) {
+    State &s = state();
+    std::string server = get_str(payload, "server");
+    if (server.empty()) server = s.settings.server;
+    if (server.empty()) return "{\"ok\":true}";
+    clear_error_l();
+    s.busy = true;
+    set_status_l("login_busy");
+    std::thread([server]() {
+        HttpHeaders headers;
+        headers.emplace_back("Accept", "application/json");
+        headers.emplace_back("X-Client", "certumsigner/2.0");
+        HttpResponse response = http_get(join_url(server, "/api/client/captcha"), headers, 20);
+        Guard lock(mutex_ref());
+        State &s = state();
+        s.busy = false;
+        auto fail = [&](const std::string &code, const std::string &message) {
+            set_error_l(code, message);
+        };
+        if (!response.error.empty()) {
+            fail("network", response.error);
+            return;
+        }
+        Json root;
+        std::string parse_error;
+        if (!Json::parse(response.body, root, parse_error)) {
+            fail("server", response.body.substr(0, 120));
+            return;
+        }
+        if (!response.ok() || !root.get_bool("ok", false)) {
+            fail(error_code_from(root), error_text_from(root, "获取验证码失败"));
+            return;
+        }
+        clear_error_l();
+        s.captcha_id = root.get_string("id");
+        s.captcha_svg = root.get_string("svg");
+        set_status_l("ready");
+    }).detach();
+    return "{\"ok\":true}";
+}
+
 std::string cmd_login(const Json &payload) {
     State &s = state();
     if (s.busy) return "{\"ok\":true}";
     const std::string server = get_str(payload, "server");
     const std::string username = get_str(payload, "username");
     const std::string password = get_str(payload, "password");
+    const std::string captcha_id = get_str(payload, "captcha_id");
+    const std::string captcha = get_str(payload, "captcha");
     const bool remember = get_bool(payload, "remember", false);
     if (server.empty() || username.empty() || password.empty()) {
         set_error_l("login_empty");
@@ -1003,8 +1048,12 @@ std::string cmd_login(const Json &payload) {
     clear_error_l();
     s.busy = true;
     set_status_l("login_busy");
-    const std::string body =
-        "{\"username\":\"" + json_escape(username) + "\",\"password\":\"" + json_escape(password) + "\"}";
+    std::string body =
+        "{\"username\":\"" + json_escape(username) + "\",\"password\":\"" + json_escape(password) + "\"";
+    if (!captcha_id.empty() && !captcha.empty()) {
+        body += ",\"captchaId\":\"" + json_escape(captcha_id) + "\",\"captcha\":\"" + json_escape(captcha) + "\"";
+    }
+    body += "}";
 
     std::thread([server, body, password, remember]() {
         HttpHeaders headers;
@@ -1034,11 +1083,18 @@ std::string cmd_login(const Json &payload) {
             return;
         }
         if (!response.ok() || !root.get_bool("ok", false)) {
+            // 服务端开启登录验证码时，会在 401 响应里带回新的图形码
+            if (const Json *cap = root.find("captcha"); cap && cap->type == Json::Type::Object) {
+                s.captcha_id = cap->get_string("id");
+                s.captcha_svg = cap->get_string("svg");
+            }
             fail(error_code_from(root), error_text_from(root, "登录失败"));
             return;
         }
 
         clear_error_l();
+        s.captcha_id.clear();
+        s.captcha_svg.clear();
         s.settings.server = server;
         s.token = root.get_string("token");
         std::string user = root.get_string("username");
@@ -1551,6 +1607,8 @@ std::string cmd_relogin(const Json &) {
     s.error = ErrorInfo();
     s.keys_synced = false;
     s.keys_note = NoteInfo();
+    s.captcha_id.clear();
+    s.captcha_svg.clear();
     s.user_daily_quota = 0;
     s.user_daily_used = 0;
     s.user_total_quota = 0;
@@ -2163,6 +2221,8 @@ Json snapshot_state_l() {
     }
 
     jput(out, "has_session", jbool(!s.settings.session_token.empty()));
+    jput(out, "login_captcha_id", jstr(s.captcha_id));
+    jput(out, "login_captcha_svg", jstr(s.captcha_svg));
     jput(out, "keys_synced", jbool(s.keys_synced));
     jput(out, "cred_index", jnum(s.cred_index));
 
@@ -2311,6 +2371,7 @@ CS_CAPI_EXPORT char *cs_call(const char *command, const char *payload_text) {
         std::string result;
         if (cmd == "init") result = cmd_init(payload);
         else if (cmd == "login") result = cmd_login(payload);
+        else if (cmd == "login.captcha") result = cmd_login_captcha(payload);
         else if (cmd == "keys.sync") result = cmd_keys_sync(payload);
         else if (cmd == "keys.refresh_credentials") result = cmd_keys_refresh_creds(payload);
         else if (cmd == "key.create") result = cmd_key_create(payload);

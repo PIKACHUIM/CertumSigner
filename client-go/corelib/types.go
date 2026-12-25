@@ -123,6 +123,8 @@ type State struct {
 	KeysNote             Note             `json:"keys_note"`
 	Error                *ErrorInfo       `json:"error"`
 	HasSession           bool             `json:"has_session"`
+	CaptchaID            string           `json:"login_captcha_id"`
+	CaptchaSVG           string           `json:"login_captcha_svg"`
 	KeysSynced           bool             `json:"keys_synced"`
 	CredIndex            int              `json:"cred_index"`
 	Quota                UserQuota        `json:"quota"`
