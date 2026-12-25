@@ -3,12 +3,14 @@
 #include "capi.h"
 
 #include "api.h"
+#include "catalog.h"
 #include "digest.h"
 #include "driver_cross.h"
 #include "http.h"
 #include "json.h"
 #include "keygen.h"
 #include "pe.h"
+#include "pkcs7.h"
 #include "settings.h"
 #include "signer.h"
 #include "tsa.h"
@@ -30,6 +32,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -324,6 +327,8 @@ struct State {
     std::vector<CredentialItem> credentials;
     std::vector<std::string> logs;
     std::vector<HistoryItem> history;
+    /** 客户端生成的 .cat 路径 -> 生成时使用的原始文件路径列表 */
+    std::map<std::string, std::vector<std::string>> cat_sources;
     std::vector<Json> events;
 };
 
@@ -449,6 +454,40 @@ void load_history_l() {
         item.lines = node.get_strings("lines");
         if (!item.id.empty()) s.history.push_back(std::move(item));
         if (s.history.size() >= kHistoryLimit) break;
+    }
+}
+
+std::string cat_sources_file_l() { return join_path(config_dir(), "cat_sources.json"); }
+
+void save_cat_sources_l() {
+    State &s = state();
+    Json root = jobj();
+    for (const auto &item : s.cat_sources) {
+        Json list = jarr();
+        for (const auto &source : item.second) list.items.push_back(jstr(source));
+        jput(root, item.first, list);
+    }
+    std::string err;
+    make_dirs(config_dir());
+    write_file(cat_sources_file_l(), root.dump(), err);
+}
+
+void load_cat_sources_l() {
+    State &s = state();
+    s.cat_sources.clear();
+    std::string text, err;
+    if (!read_file(cat_sources_file_l(), text, err)) return;
+    if (trim(text).empty()) return;
+    Json root;
+    std::string parse_error;
+    if (!Json::parse(text, root, parse_error) || root.type != Json::Type::Object) return;
+    for (const auto &member : root.members) {
+        if (member.second.type != Json::Type::Array || member.first.empty()) continue;
+        std::vector<std::string> sources;
+        for (const auto &item : member.second.items) {
+            if (item.type == Json::Type::String && !item.text.empty()) sources.push_back(item.text);
+        }
+        if (!sources.empty()) s.cat_sources[member.first] = std::move(sources);
     }
 }
 
@@ -996,6 +1035,7 @@ std::string cmd_init(const Json &) {
     s.logs.clear();
     s.events.clear();
     load_history_l();
+    load_cat_sources_l();
     s.has_error = false;
     s.keys_note = NoteInfo();
     s.status = StatusInfo();
@@ -1783,6 +1823,9 @@ std::string cmd_settings_save(const Json &payload) {
         s.settings.skip_signed = get_bool(payload, "skip_signed", s.settings.skip_signed);
     }
     if (payload.find("detached")) s.settings.detached = get_bool(payload, "detached", s.settings.detached);
+    if (payload.find("detach_p7s")) s.settings.detach_p7s = get_bool(payload, "detach_p7s", s.settings.detach_p7s);
+    if (payload.find("detach_sig")) s.settings.detach_sig = get_bool(payload, "detach_sig", s.settings.detach_sig);
+    if (payload.find("detach_cat")) s.settings.detach_cat = get_bool(payload, "detach_cat", s.settings.detach_cat);
     if (const Json *value = payload.find("lang"); value && value->type == Json::Type::String) s.settings.lang = value->text;
     if (const Json *value = payload.find("theme"); value && value->type == Json::Type::String) s.settings.theme = value->text;
     if (const Json *value = payload.find("theme_preset"); value && value->type == Json::Type::String) {
@@ -1830,6 +1873,64 @@ std::string cmd_files_remove(const Json &payload) {
 std::string cmd_files_clear(const Json &) {
     state().files.clear();
     return "{\"ok\":true}";
+}
+
+std::string cmd_files_cat(const Json &payload) {
+    State &s = state();
+    const std::vector<std::string> raw_paths = get_str_list(payload, "paths");
+    std::vector<std::string> paths;
+    for (const auto &path : raw_paths) {
+        if (!path.empty() && std::find(paths.begin(), paths.end(), path) == paths.end()) paths.push_back(path);
+    }
+    auto fail = [](const std::string &message) {
+        Json out = jobj();
+        jput(out, "ok", jbool(false));
+        jput(out, "error", jstr(message));
+        return out.dump();
+    };
+    if (paths.empty()) return fail("请先选择要生成 CAT 的文件");
+
+    std::vector<catalog::CatalogEntry> entries;
+    entries.reserve(paths.size());
+    for (const auto &path : paths) {
+        if (is_directory(path)) return fail("只能选择文件生成 CAT：" + path);
+        if (!file_exists(path)) return fail("文件不存在：" + path);
+        std::string data, err;
+        if (!read_file(path, data, err)) return fail(err.empty() ? "读取文件失败：" + path : err);
+        if (data.empty()) return fail("文件为空，无法生成 CAT：" + file_name(path));
+        const std::string sha256 = to_lower(to_hex(hash_bytes(data, "sha256")));
+        if (sha256.empty()) return fail("计算文件 SHA-256 失败：" + file_name(path));
+        pe::Layout layout;
+        std::string layout_error;
+        const bool pe_image = pe::analyze(data, layout, layout_error);
+        entries.push_back(catalog::CatalogEntry{sha256, pe_image});
+    }
+
+    std::string err;
+    const std::string cat_data = catalog::build_unsigned(entries, "sha256", err);
+    if (cat_data.empty()) return fail(err.empty() ? "生成 CAT 失败" : err);
+
+    const std::string first = file_name(paths[0]);
+    std::string stem = first;
+    const size_t dot = stem.find_last_of('.');
+    if (dot != std::string::npos && dot > 0) stem = stem.substr(0, dot);
+    if (stem.empty()) stem = "catalog";
+    const std::string base = paths.size() == 1 ? stem : std::string("catalog");
+    const std::string dir = dir_name(paths[0]);
+    std::string output = join_path(dir, base + ".cat");
+    for (int suffix = 2; file_exists(output) && suffix < 10000; ++suffix) {
+        output = join_path(dir, base + "-" + std::to_string(suffix) + ".cat");
+    }
+    if (!write_file(output, cat_data, err)) return fail(err.empty() ? "写入 CAT 失败" : err);
+    s.cat_sources[output] = paths;
+    save_cat_sources_l();
+    add_file_l(output);
+    append_log_l("已生成 CAT：" + file_name(output));
+    emit_toast_l("cat_created", file_name(output), true);
+    Json out = jobj();
+    jput(out, "ok", jbool(true));
+    jput(out, "path", jstr(output));
+    return out.dump();
 }
 
 std::string cmd_logs_clear(const Json &) {
@@ -2057,11 +2158,15 @@ std::string cmd_sign_start(const Json &) {
         bool backup = false;
         bool skip_signed = true;
         bool detached = false;
+        bool detach_p7s = true;
+        bool detach_sig = false;
+        bool detach_cat = false;
         bool ignore_usage = false;
         bool driver_cross = false;
         std::string history_id;
         std::vector<std::string> paths;
         std::vector<size_t> indices;
+        std::map<std::string, std::vector<std::string>> cat_sources;
     };
     auto job = std::make_shared<Job>();
     job->server = s.settings.server;
@@ -2072,8 +2177,12 @@ std::string cmd_sign_start(const Json &) {
     job->backup = s.settings.backup;
     job->skip_signed = s.settings.skip_signed;
     job->detached = s.settings.detached;
+    job->detach_p7s = s.settings.detach_p7s;
+    job->detach_sig = s.settings.detach_sig;
+    job->detach_cat = s.settings.detach_cat;
     job->ignore_usage = s.settings.ignore_usage;
     job->driver_cross = s.settings.driver_cross;
+    job->cat_sources = s.cat_sources;
     for (size_t index : pending) {
         job->paths.push_back(s.files[index].path);
         job->indices.push_back(index);
@@ -2105,6 +2214,10 @@ std::string cmd_sign_start(const Json &) {
         signer.options.backup = job->backup;
         signer.options.skip_signed = job->skip_signed;
         signer.options.detached = job->detached;
+        signer.options.detach_p7s = job->detach_p7s;
+        signer.options.detach_sig = job->detach_sig;
+        signer.options.detach_cat = job->detach_cat;
+        signer.options.cat_sources = job->cat_sources;
         signer.options.ignore_usage = job->ignore_usage;
         signer.options.driver_cross = job->driver_cross;
         if (!job->tsa.empty()) signer.options.tsa_url = job->tsa;
@@ -2317,6 +2430,9 @@ Json snapshot_settings_l() {
     jput(out, "sidebar_collapsed", jbool(s.settings.sidebar_collapsed));
     jput(out, "skip_signed", jbool(s.settings.skip_signed));
     jput(out, "detached", jbool(s.settings.detached));
+    jput(out, "detach_p7s", jbool(s.settings.detach_p7s));
+    jput(out, "detach_sig", jbool(s.settings.detach_sig));
+    jput(out, "detach_cat", jbool(s.settings.detach_cat));
     jput(out, "driver_cross", jbool(s.settings.driver_cross));
     jput(out, "ignore_usage", jbool(s.settings.ignore_usage));
     jput(out, "remember_password", jbool(s.settings.remember_password));
@@ -2547,6 +2663,7 @@ CS_CAPI_EXPORT char *cs_call(const char *command, const char *payload_text) {
         else if (cmd == "files.add") result = cmd_files_add(payload);
         else if (cmd == "files.remove") result = cmd_files_remove(payload);
         else if (cmd == "files.clear") result = cmd_files_clear(payload);
+        else if (cmd == "files.cat") result = cmd_files_cat(payload);
         else if (cmd == "logs.clear") result = cmd_logs_clear(payload);
         else if (cmd == "files.verify") result = cmd_files_verify(payload);
         else if (cmd == "file.details") result = cmd_file_details(payload);

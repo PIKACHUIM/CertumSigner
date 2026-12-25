@@ -152,6 +152,9 @@ bool load_settings(Settings &out, std::string &err) {
             out.sidebar_collapsed = root.get_bool("sidebar_collapsed", out.sidebar_collapsed);
             out.skip_signed = root.get_bool("skip_signed", out.skip_signed);
             out.detached = root.get_bool("detached", out.detached);
+            out.detach_p7s = root.get_bool("detach_p7s", out.detach_p7s);
+            out.detach_sig = root.get_bool("detach_sig", out.detach_sig);
+            out.detach_cat = root.get_bool("detach_cat", out.detach_cat);
             out.driver_cross = root.get_bool("driver_cross", out.driver_cross);
             out.tsa_proxy = root.get_bool("tsa_proxy", out.tsa_proxy);
             out.ignore_usage = root.get_bool("ignore_usage", out.ignore_usage);
@@ -215,6 +218,9 @@ bool save_settings(const Settings &settings, std::string &err) {
     root.members.emplace_back("sidebar_collapsed", json_bool(settings.sidebar_collapsed));
     root.members.emplace_back("skip_signed", json_bool(settings.skip_signed));
     root.members.emplace_back("detached", json_bool(settings.detached));
+    root.members.emplace_back("detach_p7s", json_bool(settings.detach_p7s));
+    root.members.emplace_back("detach_sig", json_bool(settings.detach_sig));
+    root.members.emplace_back("detach_cat", json_bool(settings.detach_cat));
     root.members.emplace_back("driver_cross", json_bool(settings.driver_cross));
     root.members.emplace_back("ignore_usage", json_bool(settings.ignore_usage));
     root.members.emplace_back("remember_password", json_bool(settings.remember_password));

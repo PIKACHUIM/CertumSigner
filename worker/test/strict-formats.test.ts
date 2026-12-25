@@ -7,6 +7,8 @@ import {
   buildCatalogSignedAttrs,
   buildDetachedSignedAttrs,
   buildOpenPgpSignatureTrailer,
+  extractCatalogMemberDigests,
+  resolveCatalogScanTargets,
   verifyUploadedArtifact,
 } from "../src/signing/index.ts";
 import { derConcat, derOctet, derOid, derSeq, derSet, derTlv } from "./crypto-fixtures.ts";
@@ -41,6 +43,71 @@ function buildCatalog(): { bytes: Uint8Array; contentTypeOid: string; ctlBody: U
   const bytes = derSeq(derOid("1.2.840.113549.1.7.2"), derContext(0, signedData));
   return { bytes, contentTypeOid, ctlBody };
 }
+
+function buildCatalogWithMembers(members: string[], digestOid = "2.16.840.1.101.3.4.2.1"): Uint8Array {
+  const entries = members.map((hex) => {
+    const utf16 = new Uint8Array(hex.length * 2 + 2);
+    for (let i = 0; i < hex.length; i++) utf16[i * 2] = hex.charCodeAt(i);
+    const digest = Uint8Array.from(Buffer.from(hex, "hex"));
+    const spc = derSeq(
+      derSeq(
+        derOid("1.3.6.1.4.1.311.2.1.25"),
+        derTlv(0xa2, derTlv(0x80, new Uint8Array())),
+      ),
+      derSeq(
+        derSeq(derOid(digestOid), derTlv(0x05, new Uint8Array())),
+        derOctet(digest),
+      ),
+    );
+    const attr = derSeq(derOid("1.3.6.1.4.1.311.2.1.4"), derSet(spc));
+    return derSeq(derOctet(utf16), derSet(attr));
+  });
+  const ctl = derSeq(
+    derSeq(derOid("1.3.6.1.4.1.311.12.1.1")),
+    derOctet(new Uint8Array(16)),
+    derTlv(0x17, new TextEncoder().encode("260101000000Z")),
+    derSeq(derOid("1.3.6.1.4.1.311.12.1.2"), derTlv(0x05, new Uint8Array())),
+    derSeq(...entries),
+  );
+  const contentTypeOid = "1.3.6.1.4.1.311.10.1";
+  const contentInfo = derSeq(derOid(contentTypeOid), derContext(0, ctl));
+  const signedData = derSeq(
+    derTlv(0x02, Uint8Array.of(1)),
+    derSet(),
+    contentInfo,
+    derSet(),
+  );
+  return derSeq(derOid("1.2.840.113549.1.7.2"), derContext(0, signedData));
+}
+
+test("目录 .cat 严格模式：从 CTL 提取成员 SHA-256 并绑定原始文件查杀目标", async () => {
+  const first = "11".repeat(32);
+  const second = "22".repeat(32);
+  const catalog = buildCatalogWithMembers([first, second]);
+  const digests = extractCatalogMemberDigests(catalog);
+  assert.deepEqual(digests, [
+    { algorithm: "sha256", digest: first },
+    { algorithm: "sha256", digest: second },
+  ]);
+  assert.deepEqual(resolveCatalogScanTargets(catalog, [second, first]).sort(), [first, second]);
+  // 少传、多传或与目录成员不一致都拒绝
+  assert.throws(
+    () => resolveCatalogScanTargets(catalog, [first]),
+    (error: unknown) => (error as { code?: string }).code === "cat_sources_required",
+  );
+  assert.throws(
+    () => resolveCatalogScanTargets(catalog, [first, "33".repeat(32)]),
+    (error: unknown) => (error as { code?: string }).code === "cat_sources_required",
+  );
+  // 非 SHA-256 目录成员不能绑定原始文件查杀结果
+  const sha1Catalog = buildCatalogWithMembers(["ab".repeat(20)], "1.3.14.3.2.26");
+  assert.throws(
+    () => resolveCatalogScanTargets(sha1Catalog, ["ab".repeat(32)]),
+    (error: unknown) => (error as { code?: string }).code === "cat_scan_source_unsupported",
+  );
+  assert.equal(resolveCatalogScanTargets(catalog, [first, second]).length, 2);
+  assert.deepEqual(extractCatalogMemberDigests(buildCatalog().bytes), []);
+});
 
 test("目录 .cat 严格校验：从上传文件重建签名属性并核对提交值", async () => {
   const { bytes, contentTypeOid, ctlBody } = buildCatalog();

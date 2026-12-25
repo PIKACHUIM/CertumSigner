@@ -144,7 +144,7 @@ bool Signer::request_signature(const std::string &format, const std::string &met
 }
 
 void Signer::backup_original(const std::string &path) {
-    if (!options.backup) return;
+    if (!options.backup || options.detached) return;
     const std::string backup = path + ".orig";
     if (file_exists(backup)) return;
     std::string original;
@@ -230,7 +230,7 @@ bool Signer::prepare(std::string &err) {
 
     // 驱动交叉签名：只有驱动交叉 CA 下签发的证书才能启用，并在签名前校验
     driver_cross_pems_.clear();
-    if (options.driver_cross) {
+    if (options.driver_cross && !options.detached) {
         if (kind_ == "openpgp") {
             err = "OpenPGP 凭据不支持驱动交叉签名";
             return false;
@@ -297,7 +297,7 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
         return false;
     }
 
-    if (options.skip_signed) {
+    if (options.skip_signed && !options.detached) {
         bool signed_file = false;
         if (is_apk) {
             signed_file = apk::has_signature(path);
@@ -327,6 +327,8 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
 
     // 证书要求先过病毒查杀时，签名前把原始文件 SHA-256 一起提交给 Worker 复核
     ApiClient api(options.server, options.api_key, options.ignore_usage);
+    // 目录文件本身只是成员摘要清单，严格模式/查杀都针对它记录的原始文件，在 sign_cat_file 内处理
+    if (is_cat && !options.detached) return sign_cat_file(path, name, api, err);
     std::string file_sha256;
     // 严格模式下的 PDF / Office 需要扫描实际提交的占位文件（追加签名域或占位签名部件后的字节），改在各自流程内部做
     if (scan_policy_.required && !(scan_policy_.strict_signing && (is_pdf || is_ooxml))) {
@@ -342,7 +344,7 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
     if (is_pdf) return sign_pdf_file(path, name, file_sha256, api, err);
     if (is_ko) return sign_ko_file(path, name, file_sha256, api, err);
     if (is_ooxml) return sign_ooxml_file(path, name, file_sha256, api, err);
-    if (is_cat) return sign_cat_file(path, name, file_sha256, api, err);
+    if (is_cat) return sign_cat_file(path, name, api, err);
     if (is_openpgp_pkg) {
         if (ends_with(lower, ".deb")) return sign_deb_file(path, name, file_sha256, api, err);
         if (ends_with(lower, ".rpm")) return sign_rpm_file(path, name, file_sha256, api, err);
@@ -754,7 +756,28 @@ bool Signer::sign_detached_file(const std::string &path, const std::string &name
         write("分离式签名仅支持单一算法，将使用 " + label + "，其他所选算法已忽略");
     }
 
-    if (kind_ == "openpgp") {
+    std::vector<std::string> selected;
+    if (options.detach_p7s) selected.push_back("p7s");
+    if (options.detach_sig) selected.push_back("sig");
+    if (options.detach_cat) selected.push_back("cat");
+    if (selected.empty()) selected.push_back(kind_ == "openpgp" ? "sig" : "p7s");
+
+    std::vector<std::string> formats;
+    for (const std::string &format : selected) {
+        const bool compatible = format == "sig" ? kind_ == "openpgp" : kind_ != "openpgp";
+        if (compatible) {
+            if (std::find(formats.begin(), formats.end(), format) == formats.end()) formats.push_back(format);
+        } else {
+            write("提示：" + format + " 与当前凭据类型不兼容，已跳过");
+        }
+    }
+    if (formats.empty()) {
+        const std::string fallback = kind_ == "openpgp" ? "sig" : "p7s";
+        write("提示：所选输出格式均与当前凭据类型不兼容，改用默认 ." + fallback);
+        formats.push_back(fallback);
+    }
+
+    auto sign_openpgp = [&]() -> bool {
         std::string packet;
         if (!sign_openpgp_bytes(bytes, 0, "detached", scan_policy_.strict_signing ? path : std::string(), file_sha256,
                                 algorithm, api, packet, err)) {
@@ -764,81 +787,136 @@ bool Signer::sign_detached_file(const std::string &path, const std::string &name
         if (!write_file(output, packet, err)) return false;
         write("签名完成：" + name + " → " + file_name(output) + "（OpenPGP 分离签名 / " + label + "）");
         return true;
-    }
+    };
 
-    const std::string content_digest = hash_bytes(bytes, algorithm);
-    if (content_digest.size() != digest::byte_length(algorithm)) {
-        err = "计算文件摘要失败";
-        return false;
-    }
-    const std::string signed_attrs = build_data_signed_attributes_from_digest(content_digest, algorithm);
-    if (signed_attrs.empty()) {
-        err = "生成分离签名属性失败";
-        return false;
-    }
-    const std::string attrs_digest = hash_bytes(signed_attrs, algorithm);
-    if (attrs_digest.size() != digest::byte_length(algorithm)) {
-        err = "计算签名输入摘要失败";
-        return false;
-    }
-
-    RemoteCertificate remote;
-    std::string signature_hex;
-    if (scan_policy_.strict_signing) {
-        const std::string meta = "{\"format\":\"detached\",\"algorithm\":\"" + algorithm + "\",\"signedAttrs\":\"" +
-                                 base64_encode(signed_attrs) + "\"}";
-        write("请求云端签名（" + label + "，严格模式上传校验）：" + to_hex(attrs_digest).substr(0, 16) + "…");
-        std::vector<std::string> signatures_hex;
-        if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;
-        if (signatures_hex.size() != 1) {
-            err = "签名响应里的签名数量不正确";
+    auto sign_cms = [&]() -> bool {
+        const std::string content_digest = hash_bytes(bytes, algorithm);
+        if (content_digest.size() != digest::byte_length(algorithm)) {
+            err = "计算文件摘要失败";
             return false;
         }
-        signature_hex = signatures_hex[0];
-    } else {
-        write("请求云端签名（分离式 CMS / " + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
-        if (!api.sign_digest(to_hex(attrs_digest), digest::api_name(algorithm), signature_hex, remote, err,
-                             file_sha256, "detached", name)) {
+        const std::string signed_attrs = build_data_signed_attributes_from_digest(content_digest, algorithm);
+        if (signed_attrs.empty()) {
+            err = "生成分离签名属性失败";
             return false;
         }
-    }
-    if (!adopt_remote(remote, err)) return false;
-
-    const std::string signature = bytes_from_hex(signature_hex);
-    if (signature.empty()) {
-        err = "云端返回的签名不是合法十六进制";
-        return false;
-    }
-
-    CertificateBlob certificate;
-    if (!load_certificate(certificate_pem_, certificate, err)) return false;
-    const std::vector<std::string> chain = load_certificate_chain(chain_pem_);
-
-    if (options.self_check) {
-        std::string verify_error;
-        if (!verify_signature(certificate.der, signed_attrs, algorithm, signature, verify_error)) {
-            err = verify_error;
+        const std::string attrs_digest = hash_bytes(signed_attrs, algorithm);
+        if (attrs_digest.size() != digest::byte_length(algorithm)) {
+            err = "计算签名输入摘要失败";
             return false;
         }
-        write("签名自检通过（" + label + "）");
+
+        RemoteCertificate remote;
+        std::string signature_hex;
+        if (scan_policy_.strict_signing) {
+            const std::string meta = "{\"format\":\"detached\",\"algorithm\":\"" + algorithm +
+                                     "\",\"signedAttrs\":\"" + base64_encode(signed_attrs) + "\"}";
+            write("请求云端签名（" + label + "，严格模式上传校验）：" + to_hex(attrs_digest).substr(0, 16) + "…");
+            std::vector<std::string> signatures_hex;
+            if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;
+            if (signatures_hex.size() != 1) {
+                err = "签名响应里的签名数量不正确";
+                return false;
+            }
+            signature_hex = signatures_hex[0];
+        } else {
+            write("请求云端签名（分离式 CMS / " + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
+            if (!api.sign_digest(to_hex(attrs_digest), digest::api_name(algorithm), signature_hex, remote, err,
+                                 file_sha256, "detached", name)) {
+                return false;
+            }
+        }
+        if (!adopt_remote(remote, err)) return false;
+
+        const std::string signature = bytes_from_hex(signature_hex);
+        if (signature.empty()) {
+            err = "云端返回的签名不是合法十六进制";
+            return false;
+        }
+
+        CertificateBlob certificate;
+        if (!load_certificate(certificate_pem_, certificate, err)) return false;
+        const std::vector<std::string> chain = load_certificate_chain(chain_pem_);
+
+        if (options.self_check) {
+            std::string verify_error;
+            if (!verify_signature(certificate.der, signed_attrs, algorithm, signature, verify_error)) {
+                err = verify_error;
+                return false;
+            }
+            write("签名自检通过（" + label + "）");
+        }
+
+        CmsRequest request;
+        request.content.clear();
+        request.detached = true;
+        request.signed_attrs = signed_attrs;
+        request.certificate = certificate;
+        request.chain_der = chain;
+        request.algorithm = algorithm;
+        request.signature = signature;
+        request.timestamp_token = fetch_timestamp_token(signature);
+
+        std::string cms = build_cms_pkcs7(request, err);
+        if (cms.empty()) return false;
+
+        const std::string output = path + ".p7s";
+        if (!write_file(output, cms, err)) return false;
+        write("签名完成：" + name + " → " + file_name(output) + "（分离式 CMS / " + label + "）");
+        return true;
+    };
+
+    auto sign_catalog = [&]() -> bool {
+        // 分离式目录：为原文件生成只含它自己的 .cat 并签名，原文件保持不变
+        const std::string file_hash = to_hex(hash_bytes(bytes, "sha256"));
+        if (file_hash.empty()) {
+            err = "计算文件 SHA-256 失败";
+            return false;
+        }
+        pe::Layout layout;
+        std::string layout_error;
+        const bool pe_image = pe::analyze(bytes, layout, layout_error);
+        std::vector<catalog::CatalogEntry> entries;
+        entries.push_back(catalog::CatalogEntry{file_hash, pe_image});
+        std::string build_error;
+        const std::string unsigned_catalog = catalog::build_unsigned(entries, "sha256", build_error);
+        if (unsigned_catalog.empty()) {
+            err = build_error.empty() ? "生成目录数据失败" : build_error;
+            return false;
+        }
+        const std::string output = path + ".cat";
+        if (!write_file(output, unsigned_catalog, err)) return false;
+        const std::string catalog_alg = "sha256";
+        const std::string catalog_label = digest::display_name(catalog_alg);
+        const std::string primary_sha = file_sha256.empty() ? file_hash : file_sha256;
+        if (!sign_catalog_file(output, file_name(output), unsigned_catalog, {file_hash}, primary_sha, api, false,
+                               err)) {
+            remove_temp_file(output);
+            return false;
+        }
+        write("签名完成：" + name + " → " + file_name(output) + "（分离式目录 / " + catalog_label + "）");
+        return true;
+    };
+
+    for (const std::string &format : formats) {
+        std::string format_error;
+        bool ok = false;
+        if (format == "p7s") {
+            ok = sign_cms();
+            format_error = err;
+        } else if (format == "sig") {
+            ok = sign_openpgp();
+            format_error = err;
+        } else {
+            ok = sign_catalog();
+            format_error = err;
+        }
+        if (!ok) {
+            err = format + " 分离签名生成失败：" + (format_error.empty() ? std::string("未知错误") : format_error);
+            return false;
+        }
+        err.clear();
     }
-
-    CmsRequest request;
-    request.content.clear();
-    request.detached = true;
-    request.signed_attrs = signed_attrs;
-    request.certificate = certificate;
-    request.chain_der = chain;
-    request.algorithm = algorithm;
-    request.signature = signature;
-    request.timestamp_token = fetch_timestamp_token(signature);
-
-    std::string cms = build_cms_pkcs7(request, err);
-    if (cms.empty()) return false;
-
-    const std::string output = path + ".p7s";
-    if (!write_file(output, cms, err)) return false;
-    write("签名完成：" + name + " → " + file_name(output) + "（分离式 CMS / " + label + "）");
     return true;
 }
 
@@ -1080,20 +1158,19 @@ bool Signer::sign_ooxml_file(const std::string &path, const std::string &name, c
     return true;
 }
 
-bool Signer::sign_cat_file(const std::string &path, const std::string &name, const std::string &file_sha256,
-                           ApiClient &api, std::string &err) {
+bool Signer::sign_catalog_file(const std::string &path, const std::string &display_name,
+                               const std::string &cat_data, const std::vector<std::string> &source_sha256,
+                               const std::string &file_sha256, ApiClient &api, bool backup_output, std::string &err) {
     const std::vector<std::string> algorithms = effective_algorithms(options.algorithms);
     const std::string algorithm = algorithms.front();
     const std::string label = digest::display_name(algorithm);
     if (algorithms.size() > 1) {
         write("目录（.cat）签名仅支持单一算法，将使用 " + label + "，其他所选算法已忽略");
     }
-    std::string data;
-    if (!read_file(path, data, err)) return false;
     catalog::Catalog parsed;
-    if (!catalog::parse(data, parsed, err)) return false;
+    if (!catalog::parse(cat_data, parsed, err)) return false;
 
-    write("生成目录签名数据（" + label + "）：" + name);
+    write("生成目录签名数据（" + label + "）：" + display_name);
     const std::string signed_attrs = catalog::build_signed_attributes(parsed.ctl, parsed.content_type_oid, algorithm);
     if (signed_attrs.empty()) {
         err = "生成目录签名属性失败";
@@ -1109,8 +1186,17 @@ bool Signer::sign_cat_file(const std::string &path, const std::string &name, con
     RemoteCertificate remote;
     std::string signature_hex;
     if (scan_policy_.strict_signing) {
-        const std::string meta = "{\"format\":\"cat\",\"algorithm\":\"" + algorithm + "\",\"signedAttrs\":\"" +
-                                 base64_encode(signed_attrs) + "\"}";
+        std::string meta = "{\"format\":\"cat\",\"algorithm\":\"" + algorithm + "\",\"signedAttrs\":\"" +
+                           base64_encode(signed_attrs) + "\"";
+        if (!source_sha256.empty()) {
+            meta += ",\"sourceSha256\":[";
+            for (size_t i = 0; i < source_sha256.size(); i++) {
+                if (i > 0) meta += ",";
+                meta += "\"" + source_sha256[i] + "\"";
+            }
+            meta += "]";
+        }
+        meta += "}";
         write("请求云端签名（" + label + "，严格模式上传校验）：" + digest_hex.substr(0, 16) + "…");
         std::vector<std::string> signatures_hex;
         if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;
@@ -1121,7 +1207,8 @@ bool Signer::sign_cat_file(const std::string &path, const std::string &name, con
         signature_hex = signatures_hex[0];
     } else {
         write("请求云端签名（" + label + "）：" + digest_hex.substr(0, 16) + "…");
-        if (!api.sign_digest(digest_hex, digest::api_name(algorithm), signature_hex, remote, err, file_sha256, "cat", name)) {
+        if (!api.sign_digest(digest_hex, digest::api_name(algorithm), signature_hex, remote, err, file_sha256, "cat",
+                             display_name)) {
             return false;
         }
     }
@@ -1154,10 +1241,107 @@ bool Signer::sign_cat_file(const std::string &path, const std::string &name, con
                                                              algorithm, signature, timestamp_token, err);
     if (signed_catalog.empty()) return false;
 
-    backup_original(path);
+    if (backup_output) backup_original(path);
     if (!write_file(path, signed_catalog, err)) return false;
-    write("签名完成：" + name + "（" + label + "）");
+    write("签名完成：" + display_name + "（" + label + "）");
     return true;
+}
+
+bool Signer::sign_cat_file(const std::string &path, const std::string &name, ApiClient &api, std::string &err) {
+    std::string data;
+    if (!read_file(path, data, err)) return false;
+    std::vector<catalog::MemberDigest> members;
+    if (!catalog::member_digests(data, members, err)) return false;
+
+    // 客户端「生成 CAT」时记录了原始文件路径，优先按原始文件查杀；没有记录时只按目录里的 SHA-256 查记录
+    std::vector<std::string> source_paths;
+    auto found = options.cat_sources.find(path);
+    if (found != options.cat_sources.end()) {
+        source_paths = found->second;
+    } else {
+        const std::string lower = lower_ascii(path);
+        for (const auto &item : options.cat_sources) {
+            if (lower_ascii(item.first) == lower) {
+                source_paths = item.second;
+                break;
+            }
+        }
+    }
+
+    auto scan_log = [this](const std::string &message) { write(message); };
+    std::vector<std::string> source_sha256;
+    if (scan_policy_.required) {
+        if (stage) stage(SignStage::Scan);
+        if (!source_paths.empty()) {
+            for (const std::string &source : source_paths) {
+                if (!file_exists(source)) {
+                    err = "目录的原始文件不存在：" + source;
+                    return false;
+                }
+                std::string sha;
+                if (!scan::ensure_clear(api, scan_policy_, source, scan_log, sha, err)) return false;
+                source_sha256.push_back(to_lower(sha));
+            }
+            if (members.empty()) {
+                err = "目录里没有可核对查杀的成员";
+                return false;
+            }
+            std::vector<std::string> member_hashes;
+            for (const auto &member : members) {
+                if (member.algorithm != "sha256") {
+                    err = "目录成员不是 SHA-256 摘要，无法核对原始文件查杀结果，请用「生成 CAT」重新生成目录";
+                    return false;
+                }
+                member_hashes.push_back(to_lower(member.digest_hex));
+            }
+            std::sort(member_hashes.begin(), member_hashes.end());
+            member_hashes.erase(std::unique(member_hashes.begin(), member_hashes.end()), member_hashes.end());
+            std::vector<std::string> scanned = source_sha256;
+            std::sort(scanned.begin(), scanned.end());
+            scanned.erase(std::unique(scanned.begin(), scanned.end()), scanned.end());
+            if (member_hashes != scanned) {
+                err = "目录内容与记录的原始文件不一致，请重新生成 CAT：" + name;
+                return false;
+            }
+            source_sha256 = scanned;
+        } else {
+            if (members.empty()) {
+                err = "目录里没有可核对查杀的成员";
+                return false;
+            }
+            for (const auto &member : members) {
+                if (member.algorithm != "sha256") {
+                    err = "目录成员不是 SHA-256 摘要，无法核对原始文件查杀结果，请用「生成 CAT」重新生成目录";
+                    return false;
+                }
+                if (!scan::ensure_hash_clear(api, scan_policy_, to_lower(member.digest_hex), scan_log, err)) {
+                    return false;
+                }
+                source_sha256.push_back(to_lower(member.digest_hex));
+            }
+            std::sort(source_sha256.begin(), source_sha256.end());
+            source_sha256.erase(std::unique(source_sha256.begin(), source_sha256.end()), source_sha256.end());
+        }
+        if (stage) stage(SignStage::Sign);
+    } else {
+        bool all_sha256 = !members.empty();
+        for (const auto &member : members) {
+            if (member.algorithm != "sha256") all_sha256 = false;
+        }
+        if (all_sha256) {
+            for (const auto &member : members) source_sha256.push_back(to_lower(member.digest_hex));
+            std::sort(source_sha256.begin(), source_sha256.end());
+            source_sha256.erase(std::unique(source_sha256.begin(), source_sha256.end()), source_sha256.end());
+        }
+    }
+
+    std::string primary_sha = source_sha256.empty() ? std::string() : source_sha256.front();
+    if (primary_sha.empty()) {
+        std::string sha;
+        std::string sha_error;
+        if (scan::file_sha256(path, sha, sha_error)) primary_sha = sha;
+    }
+    return sign_catalog_file(path, name, data, source_sha256, primary_sha, api, true, err);
 }
 
 bool Signer::sign_deb_file(const std::string &path, const std::string &name, const std::string &file_sha256,

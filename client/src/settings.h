@@ -48,8 +48,12 @@ struct Settings {
     bool sidebar_collapsed = true;
     /** 签名页的「跳过已有签名」，默认勾选 */
     bool skip_signed = true;
-    /** 生成分离式签名（<文件>.p7s / .sig），不修改原文件 */
+    /** 生成分离式签名（<文件>.p7s / .sig / .cat），不修改原文件 */
     bool detached = false;
+    /** 分离式签名输出格式（可多选）：p7s = CMS，sig = OpenPGP，cat = 目录 */
+    bool detach_p7s = true;
+    bool detach_sig = false;
+    bool detach_cat = false;
     /** 驱动交叉签名：内置 Microsoft 驱动交叉证书（仅驱动交叉 CA 签发的证书可用） */
     bool driver_cross = false;
     /** 无视证书签名类型限制：允许添加任意受支持后缀（可能产生无效签名） */

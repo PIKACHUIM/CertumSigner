@@ -3,7 +3,7 @@
  * 与客户端提交的 signedAttrs 核对后返回其 SHA-256 作为服务端签名输入。
  */
 import { SigningVerifyError } from "./error.ts";
-import { hashByteLength, hashHexFrom, hexToBytes, type HashAlgorithm } from "./digest.ts";
+import { bytesToHex, hashByteLength, hashHexFrom, hexToBytes, type HashAlgorithm } from "./digest.ts";
 import { bytesCompare, concatBytes, derOctetString, derOid, derSequence, derSet } from "./der.ts";
 import { base64Decode } from "../lib/pem.ts";
 
@@ -164,4 +164,154 @@ export function verifyCatalogUpload(
     }
   }
   return hashHexFrom(algorithm, [expected]);
+}
+
+export interface CatalogMemberDigest {
+  algorithm: HashAlgorithm;
+  /** 目录成员记录的原始文件摘要（小写十六进制） */
+  digest: string;
+}
+
+function decodeUtf16LeHex(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i + 1 < bytes.length; i += 2) {
+    const low = bytes[i]!;
+    const high = bytes[i + 1]!;
+    if (low === 0 && high === 0) break;
+    if (high !== 0) throw new SigningVerifyError("bad_cat", "目录成员的哈希字符串编码无效");
+    out += String.fromCharCode(low);
+  }
+  return out;
+}
+
+const DIGEST_OID_TO_ALGORITHM: Record<string, HashAlgorithm> = {
+  "1.3.14.3.2.26": "sha1",
+  "2.16.840.1.101.3.4.2.1": "sha256",
+  "2.16.840.1.101.3.4.2.2": "sha384",
+  "2.16.840.1.101.3.4.2.3": "sha512",
+};
+
+/**
+ * 解析目录 CTL 中每个成员记录的原始文件摘要。
+ * 严格模式签目录时服务端用它核对 meta.sourceSha256，确保查杀的是原始文件而不是 .cat 本身。
+ */
+export function extractCatalogMemberDigests(data: Uint8Array): CatalogMemberDigest[] {
+  const { ctl } = parseCatalogContent(data);
+  const ctlTlv = readTlv(ctl, 0, ctl.length);
+  const parts = children(ctl, ctlTlv);
+  let entries: Tlv | undefined;
+  for (let i = 3; i < parts.length; i++) {
+    const part = parts[i]!;
+    if (part.tag !== 0x30) continue;
+    const kids = children(ctl, part);
+    if (kids.length === 0 || kids[0]!.tag !== 0x30) continue;
+    const firstKids = children(ctl, kids[0]!);
+    if (firstKids.length > 0 && firstKids[0]!.tag === 0x04) {
+      entries = part;
+      break;
+    }
+  }
+  if (!entries) return [];
+
+  const out: CatalogMemberDigest[] = [];
+  for (const entry of children(ctl, entries)) {
+    if (entry.tag !== 0x30) continue;
+    const fields = children(ctl, entry);
+    if (fields.length < 2 || fields[0]!.tag !== 0x04 || fields[1]!.tag !== 0x31) {
+      throw new SigningVerifyError("bad_cat", "目录成员结构无效");
+    }
+    const rawHash = ctl.subarray(fields[0]!.content, fields[0]!.end);
+    const algorithmForHexLength = (length: number): HashAlgorithm | null => {
+      if (length === 40) return "sha1";
+      if (length === 64) return "sha256";
+      if (length === 96) return "sha384";
+      if (length === 128) return "sha512";
+      return null;
+    };
+    const algorithmForByteLength = (length: number): HashAlgorithm | null => {
+      if (length === 20) return "sha1";
+      if (length === 32) return "sha256";
+      if (length === 48) return "sha384";
+      if (length === 64) return "sha512";
+      return null;
+    };
+    // 目录成员有两种写法：makecat/客户端生成的 UTF-16LE 十六进制字符串，以及系统新目录直接放的原始摘要字节
+    let hashText: string;
+    try {
+      const decoded = decodeUtf16LeHex(rawHash);
+      hashText = /^[0-9a-fA-F]+$/.test(decoded) && algorithmForHexLength(decoded.length) ? decoded : "";
+    } catch {
+      hashText = "";
+    }
+    let found: CatalogMemberDigest | null = null;
+    if (hashText) {
+      found = {
+        algorithm: algorithmForHexLength(hashText.length)!,
+        digest: hashText.toLowerCase(),
+      };
+    } else {
+      const rawAlgorithm = algorithmForByteLength(rawHash.length);
+      if (rawAlgorithm) found = { algorithm: rawAlgorithm, digest: bytesToHex(rawHash).toLowerCase() };
+    }
+    let attrApplied = false;
+    for (const attr of children(ctl, fields[1]!)) {
+      if (attrApplied || attr.tag !== 0x30) continue;
+      const attrParts = children(ctl, attr);
+      if (attrParts.length !== 2 || attrParts[0]!.tag !== 0x06 || attrParts[1]!.tag !== 0x31) continue;
+      if (decodeOid(ctl, attrParts[0]!) !== "1.3.6.1.4.1.311.2.1.4") continue;
+      for (const value of children(ctl, attrParts[1]!)) {
+        if (value.tag !== 0x30) continue;
+        const valueParts = children(ctl, value);
+        if (valueParts.length < 2 || valueParts[0]!.tag !== 0x30 || valueParts[1]!.tag !== 0x30) continue;
+        const digestParts = children(ctl, valueParts[1]!);
+        if (digestParts.length < 2 || digestParts[0]!.tag !== 0x30 || digestParts[1]!.tag !== 0x04) continue;
+        const algParts = children(ctl, digestParts[0]!);
+        if (algParts.length === 0 || algParts[0]!.tag !== 0x06) continue;
+        const algorithm = DIGEST_OID_TO_ALGORITHM[decodeOid(ctl, algParts[0]!)];
+        if (!algorithm) continue;
+        const attrDigest = bytesToHex(ctl.subarray(digestParts[1]!.content, digestParts[1]!.end)).toLowerCase();
+        if (found && found.digest.toLowerCase() !== attrDigest) {
+          throw new SigningVerifyError("bad_cat", "目录成员的哈希字符串与摘要属性不一致");
+        }
+        found = { algorithm, digest: attrDigest };
+        attrApplied = true;
+        break;
+      }
+    }
+    if (!found) throw new SigningVerifyError("bad_cat", "目录成员缺少摘要属性");
+    out.push(found);
+  }
+  return out;
+}
+
+/**
+ * 严格模式签目录：查杀对象是目录成员记录的原始文件，而不是 .cat 自身。
+ * 校验 meta.sourceSha256 必须覆盖目录里的每个成员摘要，返回需要查杀的 SHA-256 列表。
+ */
+export function resolveCatalogScanTargets(data: Uint8Array, declaredRaw: unknown): string[] {
+  const members = extractCatalogMemberDigests(data);
+  if (members.length === 0) {
+    throw new SigningVerifyError("cat_empty", "目录里没有可校验的成员，无法核对原始文件查杀结果");
+  }
+  if (members.some((member) => member.algorithm !== "sha256")) {
+    throw new SigningVerifyError(
+      "cat_scan_source_unsupported",
+      "目录成员不是 SHA-256 摘要，无法核对原始文件查杀结果，请用新版客户端重新生成 CAT",
+    );
+  }
+  const declared = Array.isArray(declaredRaw)
+    ? declaredRaw
+        .filter((value): value is string => typeof value === "string")
+        .map((value) => value.trim().toLowerCase())
+        .filter((value) => /^[0-9a-f]{64}$/.test(value))
+    : [];
+  const memberSet = new Set(members.map((member) => member.digest.toLowerCase()));
+  const declaredSet = new Set(declared);
+  if (declaredSet.size === 0 || declaredSet.size !== memberSet.size || [...memberSet].some((digest) => !declaredSet.has(digest))) {
+    throw new SigningVerifyError(
+      "cat_sources_required",
+      "严格模式签目录需要提供全部原始文件的 SHA-256（meta.sourceSha256）且与目录成员一致，请用新版客户端「生成 CAT」重新生成后再签名",
+    );
+  }
+  return [...memberSet];
 }

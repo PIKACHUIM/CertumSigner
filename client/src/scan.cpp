@@ -249,6 +249,33 @@ bool ensure_clear(ApiClient &api, const ScanPolicy &policy, const std::string &p
     return true;
 }
 
+bool ensure_hash_clear(ApiClient &api, const ScanPolicy &policy, const std::string &sha256, const LogFn &log,
+                       std::string &err) {
+    err.clear();
+    if (!policy.required) return true;
+    ScanVerdict verdict;
+    if (!api.check_scan(sha256, verdict, err)) return false;
+    if (!verdict.found) {
+        err = "查杀记录里没有该原始文件（SHA-256 " + sha256.substr(0, 16) + "…）";
+        if (policy.mode != "auto") {
+            if (!policy.manual_url.empty()) {
+                err += "，请先打开 " + policy.manual_url + " 手动上传扫描";
+            } else {
+                err += "，请先手动上传扫描";
+            }
+        }
+        err += "；请用「生成 CAT」重新生成目录后再签名";
+        return false;
+    }
+    if (!verdict.allowed) {
+        err = "病毒查杀未通过：" + verdict_text(verdict) + "，超过允许的风险等级 " +
+              std::to_string(policy.max_risk);
+        return false;
+    }
+    if (log) log("病毒查杀通过（原始文件）：" + verdict_text(verdict));
+    return true;
+}
+
 bool scan_file(ApiClient &api, const ScanPolicy &policy, const std::string &path, const LogFn &log,
                ScanVerdict &out, std::string &err) {
     err.clear();

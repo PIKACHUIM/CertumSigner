@@ -91,7 +91,7 @@ sudo cmake --install build
    登录后会自动挑 Key：本机保存且平台仍在的 Key 直接用（进签名页）；账号下只有一把
    就静默换发并进入；一把都没有但有可用证书时自动新建；多把且都对不上才需要手选。
 3. **签名**：拖文件进窗口或点上传（支持 PE / EFI / SYS / Windows 目录 `.cat` / PDF / JAR / APK / Office DOCX·XLSX·PPTX / `.ko` / RPM·DEB·AppImage），队列里逐条可删，`开始签名` 批量跑，
-   每行显示等待 / 查杀中 / 签名中 / 成功 / 失败（失败行直接显示原因）/ 已跳过；可选「跳过已有签名」与「分离式签名（.p7s）」；
+   每行显示等待 / 查杀中 / 签名中 / 成功 / 失败（失败行直接显示原因）/ 已跳过；可选「跳过已有签名」与「分离式签名」（可多选 `.p7s` / `.sig` / `.cat`，并隐藏跳过已有 / 备份原文件 / 驱动交叉选项）；工具栏「生成 CAT」可多选文件生成目录并加入队列；
    签完点 `验证签名`：PE / JAR / APK 走 WinVerifyTrust，PDF / Office / `.cat` / `.ko` / 分离式走客户端本地校验。
 
 登录换到的会话 token 与 Key 明文、偏好一起写进配置文件，下次启动直接进签名页并后台同步；
@@ -132,7 +132,8 @@ certumsigner config --server https://sign.example.com --api-key csk_xxxxxxxx
 | `tsa_name` | 内置 TSA 名字，默认 `DigiCert` |
 | `tsa_url` | 自定义 TSA 地址，非空时优先于 `tsa_name`（也支持 `worker` / `auto`） |
 | `backup` | 是否留一份 `.orig` 备份，默认 `false` |
-| `detached` | 是否启用分离式签名（生成 `<文件>.p7s`，不改原文件），默认 `false` |
+| `detached` | 是否启用分离式签名，默认 `false` |
+| `detach_p7s` / `detach_sig` / `detach_cat` | 分离式签名输出格式（可多选）：CMS `.p7s` / OpenPGP `.sig` / 单文件目录 `.cat` |
 | `lang` | `zh` / `en`；空 = 跟随系统 |
 | `theme` | `auto` / `dark` / `light` |
 
@@ -212,7 +213,7 @@ certumsigner scan app.exe
 
 `scan` 会打印风险等级（报毒 + 可疑）、引擎统计与结果页链接；风险超过证书允许值时签名会被服务端拒绝（`scan_risk_too_high`）。没有开启查杀的证书不需要这一步，`sign` 行为与以前完全一致。
 
-**严格签名模式与直传**：严格签名模式按证书（凭据）在后台单独设置，新凭据默认开启、不允许直传；开启后所有签名都必须把待签文件通过 `POST /v1/sign/file` 上传（`multipart/form-data`，字段 `meta` + `file`）：PE / EFI / SYS / JAR / APK / PDF / `.ko` / 分离式 / `.cat` / OpenPGP RPM / DEB / AppImage 都上传原文件，Office 上传带占位签名部件的临时文档；Worker 重算整文件 SHA-256、强制查杀，再按格式从上传文件重算或核对真正送签的摘要（Office 从 `sig1.xml` 规范化 SignedInfo，RPM/DEB/AppImage 从上传包解析被签数据），一致才签发。开启严格模式时旧版 `/v1/sign` 返回 403 `artifact_binding_required`，1.4.0 起客户端会自动走文件上传。严格模式目前只支持 SHA-256。单文件上传受服务端上限（默认 100 MB）与 Cloudflare 域名入站上限约束，超限返回 413。
+**严格签名模式与直传**：严格签名模式按证书（凭据）在后台单独设置，新凭据默认开启、不允许直传；开启后所有签名都必须把待签文件通过 `POST /v1/sign/file` 上传（`multipart/form-data`，字段 `meta` + `file`）：PE / EFI / SYS / JAR / APK / PDF / `.ko` / 分离式 / `.cat` / OpenPGP RPM / DEB / AppImage 都上传原文件，Office 上传带占位签名部件的临时文档；Worker 重算整文件 SHA-256、强制查杀，再按格式从上传文件重算或核对真正送签的摘要（Office 从 `sig1.xml` 规范化 SignedInfo，RPM/DEB/AppImage 从上传包解析被签数据），一致才签发。开启严格模式时旧版 `/v1/sign` 返回 403 `artifact_binding_required`，1.4.0 起客户端会自动走文件上传。严格模式目前只支持 SHA-256。严格模式下 `.cat` 目录签名的查杀目标是目录记录的原始文件（`meta.sourceSha256`，需与 CTL 成员摘要一致），而不是 `.cat` 本身。单文件上传受服务端上限（默认 100 MB）与 Cloudflare 域名入站上限约束，超限返回 413。
 
 ### 2.2 代理智能卡服务（Windows）
 

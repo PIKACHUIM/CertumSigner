@@ -42,5 +42,27 @@ std::string build_signed(const Catalog &catalog, const std::string &signed_attrs
 /** 校验 .cat 目录签名（核对 CTL 摘要与签名，返回签名者摘要） */
 bool verify(const std::string &data, std::string &summary, std::string &err);
 
+/** 生成目录时的成员：原始文件摘要（小写十六进制）与是否为 PE 镜像 */
+struct CatalogEntry {
+    std::string digest_hex;
+    bool pe_image = false;
+};
+
+/** 目录成员里记录的文件摘要（用于严格模式下核对/查询原始文件查杀） */
+struct MemberDigest {
+    std::string algorithm;
+    std::string digest_hex;
+};
+
+/**
+ * 生成未签名的 .cat 目录文件（PKCS#7 ContentInfo，eContent 直接是 CTL），
+ * 与 makecat 的编码一致：成员摘要写在 OCTET STRING 的 UTF-16LE 十六进制字符串里，
+ * 并附带 SpcAttributeTypeAndOptionalValue（通用文件 / PE 镜像）与目录成员信息。
+ */
+std::string build_unsigned(const std::vector<CatalogEntry> &entries, const std::string &algorithm, std::string &err);
+
+/** 解析目录 CTL 里每个成员的摘要算法与摘要值（小写十六进制） */
+bool member_digests(const std::string &data, std::vector<MemberDigest> &out, std::string &err);
+
 } // namespace catalog
 } // namespace cs

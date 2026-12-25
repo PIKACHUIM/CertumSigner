@@ -405,6 +405,8 @@ func (a *App) handleEvent(ev corelib.Event) {
 			n, _ := strconv.Atoi(ev.Text)
 			text = trfIn(a.lang(), "sign.usageFiltered", n)
 			ok = false
+		case "cat_created":
+			text = trfIn(a.lang(), "sign.catCreated", ev.Text)
 		default:
 			text = ev.Text
 		}

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -20,8 +21,13 @@ struct SignOptions {
     /** 文件已经带签名时直接跳过（图形界面的签名页默认勾选；命令行默认不跳过） */
     bool skip_signed = false;
     bool self_check = true;
-    /** 为任意文件生成分离式签名 <文件>.p7s，而不是原地嵌入 */
+    /** 为任意文件生成分离式签名，而不是原地嵌入；输出格式可多选 */
     bool detached = false;
+    bool detach_p7s = false;
+    bool detach_sig = false;
+    bool detach_cat = false;
+    /** 客户端生成的 .cat 对应的原始文件路径（用于严格模式下查杀原文件） */
+    std::map<std::string, std::vector<std::string>> cat_sources;
     /** 驱动交叉签名：在 PE / .cat 的证书链里内置对应 Microsoft 交叉证书 */
     bool driver_cross = false;
     /** 无视证书签名类型限制（客户端设置勾选时透传给 Worker） */
@@ -83,8 +89,10 @@ private:
                       ApiClient &api, std::string &err);
     bool sign_ooxml_file(const std::string &path, const std::string &name, const std::string &file_sha256,
                          ApiClient &api, std::string &err);
-    bool sign_cat_file(const std::string &path, const std::string &name, const std::string &file_sha256,
-                       ApiClient &api, std::string &err);
+    bool sign_cat_file(const std::string &path, const std::string &name, ApiClient &api, std::string &err);
+    bool sign_catalog_file(const std::string &path, const std::string &display_name, const std::string &cat_data,
+                           const std::vector<std::string> &source_sha256, const std::string &file_sha256,
+                           ApiClient &api, bool backup_output, std::string &err);
     bool sign_deb_file(const std::string &path, const std::string &name, const std::string &file_sha256,
                        ApiClient &api, std::string &err);
     bool sign_rpm_file(const std::string &path, const std::string &name, const std::string &file_sha256,

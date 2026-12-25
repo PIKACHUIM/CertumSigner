@@ -15,6 +15,9 @@ type Settings struct {
 	SidebarCollapsed bool     `json:"sidebar_collapsed"`
 	SkipSigned       bool     `json:"skip_signed"`
 	Detached         bool     `json:"detached"`
+	DetachP7s        bool     `json:"detach_p7s"`
+	DetachSig        bool     `json:"detach_sig"`
+	DetachCat        bool     `json:"detach_cat"`
 	DriverCross      bool     `json:"driver_cross"`
 	IgnoreUsage      bool     `json:"ignore_usage"`
 	RememberPassword bool     `json:"remember_password"`

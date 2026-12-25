@@ -52,7 +52,7 @@ import {
   uploadStreamForScan,
   virustotalUploadUrl,
 } from "../scan";
-import { SigningVerifyError, verifyUploadedArtifact, type UploadMeta } from "../signing/index.ts";
+import { SigningVerifyError, resolveCatalogScanTargets, verifyUploadedArtifact, type UploadMeta } from "../signing/index.ts";
 import {
   assertUsageForFormat,
   normalizeArtifactFormat,
@@ -538,51 +538,61 @@ v1.post("/sign/file", async (c) => {
     const fileBytes = new Uint8Array(await blob.arrayBuffer());
     const artifactSha256 = await sha256Hex(fileBytes);
 
-    // 严格模式下无论证书是否单独开启查杀，都要求上传文件哈希有通过的查杀结果
+    // 严格模式下无论证书是否单独开启查杀，都要求上传文件哈希有通过的查杀结果。
+    // .cat 目录只是成员摘要清单：查杀目标是它记录的原始文件（meta.sourceSha256），而不是 .cat 本身。
+    let scanTargets: string[] = [artifactSha256];
+    if (strict && format === "cat") {
+      scanTargets = resolveCatalogScanTargets(fileBytes, (meta as { sourceSha256?: unknown }).sourceSha256);
+    }
+
     let scanMeta: { sha256: string; risk: number; provider: string } | undefined;
     if (scanRequired(policy, strict)) {
       if (!isScanConfigured(settings)) {
         return jsonError(c, 503, "scan_not_configured", "服务端要求病毒查杀，但管理员还没有配置查杀 API Key");
       }
-      const verdict = await lookupVerdict(c.env, settings, artifactSha256);
-      if (!verdict) {
-        const uploadUrl = manualScanUrl(config, c.req.url);
-        return c.json(
-          {
-            ok: false,
-            error: {
-              code: "scan_required",
-              message:
-                policy.mode === "auto"
-                  ? "上传文件尚未通过病毒查杀，客户端应先自动上传扫描；也可以打开手动上传页"
-                  : `上传文件尚未通过病毒查杀，请先打开 ${uploadUrl} 手动上传扫描，或运行 certumsigner scan <文件> 后再签名`,
+      let maxRisk = 0;
+      for (const target of scanTargets) {
+        const verdict = await lookupVerdict(c.env, settings, target);
+        if (!verdict) {
+          const uploadUrl = manualScanUrl(config, c.req.url);
+          return c.json(
+            {
+              ok: false,
+              error: {
+                code: "scan_required",
+                message:
+                  policy.mode === "auto"
+                    ? "上传文件的原始文件尚未通过病毒查杀，客户端应先自动上传扫描；也可以打开手动上传页"
+                    : `上传文件的原始文件尚未通过病毒查杀，请先打开 ${uploadUrl} 手动上传扫描，或运行 certumsigner scan <文件> 后再签名`,
+              },
+              scan: {
+                policy,
+                sha256: target,
+                provider: settings.provider,
+                uploadMode: policy.mode,
+                manualUrl: uploadUrl,
+              },
             },
-            scan: {
-              policy,
-              sha256: artifactSha256,
-              provider: settings.provider,
-              uploadMode: policy.mode,
-              manualUrl: uploadUrl,
+            409,
+          );
+        }
+        const { risk, allowed } = evaluateVerdict(verdict, policy.maxRisk);
+        if (!allowed) {
+          return c.json(
+            {
+              ok: false,
+              error: {
+                code: "scan_risk_too_high",
+                message: `病毒查杀未通过：风险等级 ${risk}（报毒 ${verdict.malicious} + 可疑 ${verdict.suspicious}），超过允许的 ${policy.maxRisk}`,
+              },
+              scan: { policy, verdict, risk, maxRisk: policy.maxRisk, allowed: false, sha256: target },
             },
-          },
-          409,
-        );
+            403,
+          );
+        }
+        maxRisk = Math.max(maxRisk, risk);
       }
-      const { risk, allowed } = evaluateVerdict(verdict, policy.maxRisk);
-      if (!allowed) {
-        return c.json(
-          {
-            ok: false,
-            error: {
-              code: "scan_risk_too_high",
-              message: `病毒查杀未通过：风险等级 ${risk}（报毒 ${verdict.malicious} + 可疑 ${verdict.suspicious}），超过允许的 ${policy.maxRisk}`,
-            },
-            scan: { policy, verdict, risk, maxRisk: policy.maxRisk, allowed: false },
-          },
-          403,
-        );
-      }
-      scanMeta = { sha256: artifactSha256, risk, provider: settings.provider };
+      scanMeta = { sha256: scanTargets[0]!, risk: maxRisk, provider: settings.provider };
     }
 
     const preIdentity = await resolveIdentity(c.env, credential);

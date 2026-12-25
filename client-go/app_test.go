@@ -4,8 +4,10 @@ import (
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -66,6 +68,10 @@ type mockWorker struct {
 	certPEM     string
 	nextID      int
 	captchaOn   bool
+	strict      bool
+	scanChecks  []string
+	uploadMetas []map[string]any
+	uploadNames []string
 }
 
 const mockCaptchaSVG = `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40" viewBox="0 0 120 40"><rect width="120" height="40" fill="#f4f5f9"/><text x="28" y="28" font-size="24" fill="#1f2937">1234</text></svg>`
@@ -262,6 +268,60 @@ func (m *mockWorker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ok": true, "kind": "x509", "usage": "code",
 			"certificate": map[string]any{"pem": m.certPEM, "chain": []string{}, "serial": "1092",
 				"fingerprint256": "AA:BB:CC"}})
+	case r.Method == "GET" && r.URL.Path == "/v1/scan/policy":
+		m.mu.Lock()
+		strict := m.strict
+		m.mu.Unlock()
+		if !strict {
+			w.WriteHeader(404)
+			writeJSON(w, map[string]any{"ok": false})
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true, "policy": map[string]any{"mode": "auto", "maxRisk": 0},
+			"provider": "mock", "strictSigning": true, "directUpload": false, "maxUploadMb": 64, "manualUrl": ""})
+	case r.Method == "GET" && r.URL.Path == "/v1/scan/check":
+		sha := r.URL.Query().Get("sha256")
+		m.mu.Lock()
+		m.scanChecks = append(m.scanChecks, sha)
+		m.mu.Unlock()
+		writeJSON(w, map[string]any{"ok": true, "found": true, "allowed": true, "risk": 0,
+			"verdict": map[string]any{"risk": 0, "malicious": 0, "suspicious": 0, "total": 70}})
+	case r.Method == "POST" && r.URL.Path == "/v1/sign/file":
+		if err := r.ParseMultipartForm(32 << 20); err != nil {
+			w.WriteHeader(400)
+			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"message": err.Error()}})
+			return
+		}
+		metaText := r.FormValue("meta")
+		var meta map[string]any
+		_ = json.Unmarshal([]byte(metaText), &meta)
+		name := ""
+		if file, header, err := r.FormFile("file"); err == nil {
+			name = header.Filename
+			buf := make([]byte, 16)
+			_, _ = file.Read(buf)
+			_ = file.Close()
+		}
+		m.mu.Lock()
+		m.uploadMetas = append(m.uploadMetas, meta)
+		m.uploadNames = append(m.uploadNames, name)
+		m.mu.Unlock()
+		signedAttrs, _ := meta["signedAttrs"].(string)
+		raw, err := base64.StdEncoding.DecodeString(signedAttrs)
+		if err != nil || len(raw) == 0 {
+			w.WriteHeader(400)
+			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"message": "missing signedAttrs"}})
+			return
+		}
+		digest := sha256.Sum256(raw)
+		sig, err := rsa.SignPKCS1v15(rand.Reader, m.signKey, crypto.SHA256, digest[:])
+		if err != nil {
+			w.WriteHeader(500)
+			writeJSON(w, map[string]any{"ok": false, "error": map[string]any{"message": err.Error()}})
+			return
+		}
+		m.signHits.Add(1)
+		writeJSON(w, map[string]any{"ok": true, "signatures": []string{hex.EncodeToString(sig)}})
 	case r.Method == "POST" && r.URL.Path == "/v1/sign":
 		m.signHits.Add(1)
 		var body struct {
@@ -590,6 +650,19 @@ func TestUIWorkflow(t *testing.T) {
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.SkipSigned }, "重新勾选跳过已有签名")
 	app.Press("id:chk-detached")
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Detached }, "勾选分离式签名")
+	// 分离式签名下隐藏跳过已有 / 备份 / 驱动交叉，显示可多选的输出格式与信息图标
+	app.WaitForGone("id:chk-skip", 2*time.Second)
+	app.WaitForGone("id:chk-sign-backup", 2*time.Second)
+	app.WaitForGone("id:chk-driver-cross", 2*time.Second)
+	app.WaitFor("id:chk-detached-info", 2*time.Second)
+	app.WaitFor("id:chk-detach-p7s", 2*time.Second)
+	app.WaitFor("id:chk-detach-sig", 2*time.Second)
+	app.WaitFor("id:chk-detach-cat", 2*time.Second)
+	app.WaitFor("id:chk-detach-p7s-info", 2*time.Second)
+	app.Press("id:chk-detach-cat")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.DetachCat }, "分离式签名可勾选 .cat 输出")
+	app.Press("id:chk-detach-cat")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.DetachCat }, "取消 .cat 输出")
 	// 分离式签名下允许添加任意类型文件
 	notePath := filepath.Join(dir, "notes.txt")
 	if err := os.WriteFile(notePath, []byte("hello detached"), 0o600); err != nil {

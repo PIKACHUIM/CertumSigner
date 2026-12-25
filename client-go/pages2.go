@@ -58,6 +58,47 @@ func (a *App) pickFiles() {
 	})
 }
 
+// pickCatalogFiles 选择多个文件生成 .cat 目录并加入签名队列。
+func (a *App) pickCatalogFiles() {
+	if a.st().Busy {
+		return
+	}
+	title := a.tr("sign.catPickTitle")
+	a.cx.PickFiles(core.PickFilesOptions{
+		Multiple: true,
+		Title:    title,
+	}, func(files []core.File, err error) {
+		if err != nil || len(files) == 0 {
+			return
+		}
+		paths := make([]string, 0, len(files))
+		for _, file := range files {
+			if file.Path != "" {
+				paths = append(paths, file.Path)
+			}
+		}
+		if len(paths) == 0 {
+			return
+		}
+		a.cx.Post(func() {
+			failText := a.tr("sign.catFailed")
+			a.runAsync(func() {
+				ok, msg, err := corelib.Command("files.cat", map[string]any{"paths": paths})
+				if err != nil {
+					a.cx.Post(func() { a.showToast(err.Error(), false) })
+					return
+				}
+				if !ok {
+					if msg == "" {
+						msg = failText
+					}
+					a.cx.Post(func() { a.showToast(msg, false) })
+				}
+			})
+		})
+	})
+}
+
 // pickDirectory 选择目录后交给核心递归添加其中文件（受格式/分离式签名规则约束）。
 func (a *App) pickDirectory() {
 	if a.st().Busy {
@@ -353,13 +394,34 @@ func (a *App) verifySelected() {
 func (a *App) signPage() core.Node {
 	hoverDrop := core.NewSignal(a.cx, false)
 
-	checkbox := func(key, testID string, field func(st *corelib.State) bool, patch func(v bool) map[string]any) core.Node {
+	checkboxLabel := func(label func() string, testID string, field func(st *corelib.State) bool,
+		patch func(bool) map[string]any) core.Node {
 		return ui.Checkbox{
 			TestID:   testID,
 			Checked:  func() bool { return field(a.st()) },
 			OnChange: func(v bool) { a.cmd("settings.save", patch(v)) },
-			TextFunc: func() string { return a.tr(key) },
+			TextFunc: label,
 			Style:    core.Style{FontSize: 12},
+		}
+	}
+	checkbox := func(key, testID string, field func(st *corelib.State) bool, patch func(bool) map[string]any) core.Node {
+		return checkboxLabel(func() string { return a.tr(key) }, testID, field, patch)
+	}
+	infoIcon := func(testID, tipKey string) core.Node {
+		return core.View{
+			TestID:  testID,
+			Style:   core.Style{Width: core.Pt(16), Height: core.Pt(16), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
+			Tooltip: core.Text{ContentFunc: func() string { return a.tr(tipKey) }, Style: core.Style{FontSize: 12}},
+			Children: []core.Node{
+				a.icon(lucide.Info, 13, func(p palette) core.Color { return p.Muted }),
+			},
+		}
+	}
+	checkWithInfo := func(key, testID, tipKey string, field func(st *corelib.State) bool,
+		patch func(bool) map[string]any) core.Node {
+		return core.View{
+			Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2},
+			Children: []core.Node{checkbox(key, testID, field, patch), infoIcon(testID+"-info", tipKey)},
 		}
 	}
 
@@ -378,7 +440,7 @@ func (a *App) signPage() core.Node {
 			if cert == "" {
 				cert = trIn(a.lang(), "keys.noCred")
 			}
-			label += " · " + cert + " · " + usageLabels(a.lang(), normalizeUsages(k.Usages, k.Usage))
+			label += " · " + cert
 			out = append(out, ui.Option[string]{Value: k.ID, Label: label})
 		}
 		return out
@@ -399,12 +461,13 @@ func (a *App) signPage() core.Node {
 		},
 		LabelFunc:  func() string { return a.tr("sign.cert") },
 		Style:      core.Style{Width: core.Pt(200), Height: core.Pt(34), FontSize: 12},
-		PopupStyle: core.Style{MinWidth: core.Pt(330)},
+		PopupStyle: core.Style{MinWidth: core.Pt(420)},
 	}
 
 	fileButtons := core.View{Style: core.Style{Direction: core.Row, Gap: 6, FlexShrink: core.NoShrink}, Children: []core.Node{
 		withID(a.smallIconButton(lucide.FilePlus, func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 78, 28), "file-add"),
 		withID(a.smallIconButton(lucide.FolderOpen, func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 78, 28), "file-add-dir"),
+		withID(a.smallIconButton(lucide.FileArchive, func() string { return a.tr("sign.genCat") }, a.pickCatalogFiles, func() bool { return a.st().Busy }, 80, 28), "file-cat"),
 		withID(a.smallIconButton(lucide.X, func() string { return a.tr("sign.remove") }, func() {
 			idx := a.selectedFile.Get()
 			if idx >= 0 && idx < len(a.st().Files) {
@@ -432,21 +495,58 @@ func (a *App) signPage() core.Node {
 		Style:    core.Style{FontSize: 12},
 	}
 	driverHint := core.View{
-		Tooltip:  core.Text{ContentFunc: func() string { return a.tr("sign.driverCrossHint") }, Style: core.Style{FontSize: 12}},
-		Children: []core.Node{driverCrossCheck},
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2},
+		Children: []core.Node{
+			driverCrossCheck,
+			infoIcon("chk-driver-cross-info", "sign.driverCrossHint"),
+		},
+	}
+	normalOptions := core.Show{
+		When: func() bool { return !a.st().Settings.Detached },
+		Then: func(cx *core.Scope) core.Node {
+			return core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+				Children: []core.Node{
+					checkWithInfo("sign.skipSigned", "chk-skip", "sign.skipSignedHint",
+						func(st *corelib.State) bool { return st.Settings.SkipSigned },
+						func(v bool) map[string]any { return map[string]any{"skip_signed": v} }),
+					checkWithInfo("set.backup", "chk-sign-backup", "sign.backupHint",
+						func(st *corelib.State) bool { return st.Settings.Backup },
+						func(v bool) map[string]any { return map[string]any{"backup": v} }),
+					driverHint,
+				},
+			}
+		},
+	}
+	detachedOptions := core.Show{
+		When: func() bool { return a.st().Settings.Detached },
+		Then: func(cx *core.Scope) core.Node {
+			return core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+				Children: []core.Node{
+					checkWithInfo("sign.fmtP7s", "chk-detach-p7s", "sign.detachP7sHint",
+						func(st *corelib.State) bool { return st.Settings.DetachP7s },
+						func(v bool) map[string]any { return map[string]any{"detach_p7s": v} }),
+					checkWithInfo("sign.fmtSig", "chk-detach-sig", "sign.detachSigHint",
+						func(st *corelib.State) bool { return st.Settings.DetachSig },
+						func(v bool) map[string]any { return map[string]any{"detach_sig": v} }),
+					checkWithInfo("sign.fmtCat", "chk-detach-cat", "sign.detachCatHint",
+						func(st *corelib.State) bool { return st.Settings.DetachCat },
+						func(v bool) map[string]any { return map[string]any{"detach_cat": v} }),
+				},
+			}
+		},
 	}
 	toolbarRow := core.View{
 		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink, Wrap: core.Wrap, RowGap: 6, ColumnGap: 8},
 		Children: []core.Node{
 			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, RowGap: 6, ColumnGap: 8}, Children: []core.Node{
 				signCertSelect,
-				checkbox("sign.detached", "chk-detached", func(st *corelib.State) bool { return st.Settings.Detached },
+				checkWithInfo("sign.detached", "chk-detached", "sign.detachedHint",
+					func(st *corelib.State) bool { return st.Settings.Detached },
 					func(v bool) map[string]any { return map[string]any{"detached": v} }),
-				checkbox("sign.skipSigned", "chk-skip", func(st *corelib.State) bool { return st.Settings.SkipSigned },
-					func(v bool) map[string]any { return map[string]any{"skip_signed": v} }),
-				checkbox("set.backup", "chk-sign-backup", func(st *corelib.State) bool { return st.Settings.Backup },
-					func(v bool) map[string]any { return map[string]any{"backup": v} }),
-				driverHint,
+				normalOptions,
+				detachedOptions,
 			}},
 			fileButtons,
 		},

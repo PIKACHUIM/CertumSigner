@@ -22,6 +22,13 @@ bool file_sha256(const std::string &path, std::string &hex, std::string &err);
 bool ensure_clear(ApiClient &api, const ScanPolicy &policy, const std::string &path, const LogFn &log,
                   std::string &sha256_out, std::string &err);
 
+/**
+ * 仅按已知 SHA-256 查询查杀结果（不要求本地文件），用于 .cat 目录成员这类
+ * 无法直接拿到原始文件、但目录里记录了原始文件摘要的场景。
+ */
+bool ensure_hash_clear(ApiClient &api, const ScanPolicy &policy, const std::string &sha256, const LogFn &log,
+                       std::string &err);
+
 /** 主动扫描（CLI `scan`）：未收录就上传并等待，返回最终结果 */
 bool scan_file(ApiClient &api, const ScanPolicy &policy, const std::string &path, const LogFn &log,
                ScanVerdict &out, std::string &err);

@@ -36,7 +36,13 @@ export {
   createHasher,
   hashHexFrom,
 } from "./digest.ts";
-export { buildCatalogSignedAttrs, verifyCatalogUpload } from "./cat.ts";
+export {
+  buildCatalogSignedAttrs,
+  extractCatalogMemberDigests,
+  resolveCatalogScanTargets,
+  verifyCatalogUpload,
+  type CatalogMemberDigest,
+} from "./cat.ts";
 export { canonicalizeXml, verifyOoxmlUpload } from "./ooxml.ts";
 export { appimageDigestHex, debSignedData, rpmSignedData } from "./linuxpkg.ts";
 export { parseFlatpakBundle, flatpakCommitBytes, OSTREE_COMMIT_TYPE, FLATPAK_SUPERBLOCK_TYPE } from "./flatpak.ts";
@@ -68,6 +74,8 @@ export interface SignedAttrsUploadMeta {
   format: "detached" | "ko" | "pdf" | "cat" | "ooxml" | "deb" | "rpm" | "appimage" | "flatpak";
   algorithm?: string;
   signedAttrs?: string;
+  /** 目录 .cat 成员的原始文件 SHA-256（严格模式查杀原文件，而不是 .cat 本身） */
+  sourceSha256?: string[];
   /** Office 占位文档里的规范化 SignedInfo（可选核对） */
   signedInfo?: string;
   digest?: string;

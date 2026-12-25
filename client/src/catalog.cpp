@@ -10,6 +10,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <random>
 #include <vector>
 
 namespace cs {
@@ -106,6 +109,76 @@ std::string attribute(const char *oid, const std::string &value) {
 
 const char *kCatalogListOid() { return kCatalogList; }
 const char *kCatalogListLegacyOid() { return kCatalogListLegacy; }
+
+namespace {
+
+const char *kGenericFileGuid = "{DE351A42-8E59-11D0-8C47-00C04FC295EE}";
+const char *kPeImageGuid = "{C689AAB8-8E78-11D0-8C47-00C04FC295EE}";
+const char *kSpcAttributeOid = "1.3.6.1.4.1.311.2.1.4";
+const char *kMemberInfoOid = "1.3.6.1.4.1.311.12.2.2";
+const char *kGenericFileTypeOid = "1.3.6.1.4.1.311.2.1.25";
+const char *kPeImageTypeOid = "1.3.6.1.4.1.311.2.1.15";
+
+std::string upper_ascii(std::string value) {
+    for (char &ch : value) {
+        if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+    }
+    return value;
+}
+
+/** makecat 把文件哈希写成 UTF-16LE 的十六进制字符串，末尾带 NUL */
+std::string utf16le_hex(const std::string &hex) {
+    std::string out;
+    out.reserve(hex.size() * 2 + 2);
+    for (char ch : hex) {
+        out.push_back(ch);
+        out.push_back('\0');
+    }
+    out.push_back('\0');
+    out.push_back('\0');
+    return out;
+}
+
+std::string decode_utf16le_hex(const std::string &data) {
+    std::string out;
+    for (size_t i = 0; i + 1 < data.size(); i += 2) {
+        const unsigned char low = static_cast<unsigned char>(data[i]);
+        const unsigned char high = static_cast<unsigned char>(data[i + 1]);
+        if (low == 0 && high == 0) break;
+        if (high != 0) return {};
+        out.push_back(static_cast<char>(low));
+    }
+    return out;
+}
+
+std::string utc_time_now() {
+    const std::time_t now = std::time(nullptr);
+    std::tm tm{};
+#ifdef _WIN32
+    gmtime_s(&tm, &now);
+#else
+    gmtime_r(&now, &tm);
+#endif
+    char buffer[32];
+    std::snprintf(buffer, sizeof(buffer), "%02d%02d%02d%02d%02d%02dZ", (tm.tm_year + 1900) % 100, tm.tm_mon + 1,
+                  tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    return der::tlv(0x17, buffer);
+}
+
+std::string random_guid_bytes() {
+    std::random_device rd;
+    std::mt19937_64 gen((static_cast<uint64_t>(rd()) << 32) ^ static_cast<uint64_t>(rd()) ^
+                        static_cast<uint64_t>(std::time(nullptr)));
+    std::string out(16, '\0');
+    for (size_t i = 0; i < 16; i++) out[i] = static_cast<char>(gen() & 0xFF);
+    return out;
+}
+
+std::string catalog_attribute(const char *oid, const std::string &value) {
+    return der::sequence(der::oid(oid) + der::set(value));
+}
+
+} // namespace
 
 bool parse(const std::string &data, Catalog &out, std::string &err) {
     out = Catalog();
@@ -390,6 +463,176 @@ bool verify(const std::string &data, std::string &summary, std::string &err) {
     }
     err = "目录签名与证书不匹配";
     return false;
+}
+
+std::string build_unsigned(const std::vector<CatalogEntry> &entries, const std::string &algorithm, std::string &err) {
+    err.clear();
+    const std::string alg = digest::normalize(algorithm);
+    const char *digest_oid = digest::oid(alg);
+    if (!digest_oid) {
+        err = "不支持的摘要算法：" + algorithm;
+        return {};
+    }
+    if (entries.empty()) {
+        err = "目录至少需要一个文件";
+        return {};
+    }
+    const size_t expected_length = digest::hex_length(alg);
+    std::string entry_list;
+    for (const CatalogEntry &entry : entries) {
+        const std::string hex = to_lower(entry.digest_hex);
+        if (!looks_like_hex(hex, expected_length)) {
+            err = "文件摘要格式无效：" + entry.digest_hex;
+            return {};
+        }
+        const std::string hash_octet = der::octet_string(utf16le_hex(upper_ascii(hex)));
+
+        // SpcAttributeTypeAndOptionalValue：通用文件带 [2]{[0]空}，PE 镜像带 BIT STRING 0x05A0 与同样的空值
+        const char *type_oid = entry.pe_image ? kPeImageTypeOid : kGenericFileTypeOid;
+        std::string optional;
+        if (entry.pe_image) {
+            optional = der::sequence(der::bit_string(std::string(1, static_cast<char>(0xA0)), 5) +
+                                     der::context(0, der::context(2, der::context_primitive(0, std::string()))));
+        } else {
+            optional = der::context(2, der::context_primitive(0, std::string()));
+        }
+        const std::string spc_value = der::sequence(der::oid(type_oid) + optional);
+        const std::vector<uint8_t> digest_bytes = from_hex(hex);
+        const std::string digest_raw(reinterpret_cast<const char *>(digest_bytes.data()), digest_bytes.size());
+        const std::string digest_info =
+            der::sequence(der::algorithm_identifier(digest_oid) + der::octet_string(digest_raw));
+        const std::string spc_attribute =
+            catalog_attribute(kSpcAttributeOid, der::sequence(spc_value + digest_info));
+
+        const std::string guid = entry.pe_image ? kPeImageGuid : kGenericFileGuid;
+        const std::string member_info = der::sequence(der::tlv(0x1E, der::bmp_string(guid)) + der::integer(512));
+        const std::string member_attribute = catalog_attribute(kMemberInfoOid, member_info);
+
+        std::vector<std::string> attributes = {spc_attribute, member_attribute};
+        std::sort(attributes.begin(), attributes.end());
+        std::string attr_body;
+        for (const auto &item : attributes) attr_body += item;
+        entry_list += der::sequence(hash_octet + der::set(attr_body));
+    }
+
+    const std::string ctl = der::sequence(
+        der::sequence(der::oid("1.3.6.1.4.1.311.12.1.1")) + der::octet_string(random_guid_bytes()) +
+        utc_time_now() + der::sequence(der::oid("1.3.6.1.4.1.311.12.1.2") + der::null_value()) +
+        der::sequence(entry_list));
+    const std::string content_info =
+        der::sequence(der::oid(kCatalogList) + der::context(0, ctl));
+    const std::string signed_data = der::sequence(der::integer(1) + der::set(std::string()) + content_info +
+                                                  der::set(std::string()));
+    const std::string out = der::sequence(der::oid(kSignedDataOid) + der::context(0, signed_data));
+    if (!der::is_complete_element(out)) {
+        err = "生成的未签名目录结构长度不一致";
+        return {};
+    }
+    return out;
+}
+
+bool member_digests(const std::string &data, std::vector<MemberDigest> &out, std::string &err) {
+    out.clear();
+    err.clear();
+    Catalog parsed;
+    if (!parse(data, parsed, err)) return false;
+    Tlv ctl;
+    if (!read_tlv(parsed.ctl, 0, parsed.ctl.size(), ctl) || ctl.tag != 0x30) {
+        err = "目录 CTL 编码无效";
+        return false;
+    }
+    const auto parts = children(parsed.ctl, ctl);
+    // CTL：版本 SEQUENCE、subjectGuid OCTET、thisUpdate、目录列表标识 SEQUENCE、成员 SEQUENCE OF
+    const Tlv *entries = nullptr;
+    for (size_t i = 3; i < parts.size(); i++) {
+        if (parts[i].tag != 0x30) continue;
+        const auto maybe = children(parsed.ctl, parts[i]);
+        if (!maybe.empty() && maybe[0].tag == 0x30) {
+            const auto first = children(parsed.ctl, maybe[0]);
+            if (!first.empty() && first[0].tag == 0x04) {
+                entries = &parts[i];
+                break;
+            }
+        }
+    }
+    if (!entries) return true;
+    for (const Tlv &entry : children(parsed.ctl, *entries)) {
+        if (entry.tag != 0x30) continue;
+        const auto fields = children(parsed.ctl, entry);
+        if (fields.size() < 2 || fields[0].tag != 0x04 || fields[1].tag != 0x31) continue;
+        // 目录成员有两种写法：makecat/客户端生成的 UTF-16LE 十六进制字符串，
+        // 以及系统新目录直接放的原始摘要字节；两种都识别。
+        const std::string raw_hash = parsed.ctl.substr(fields[0].content, fields[0].end - fields[0].content);
+        auto algorithm_for_hex_length = [](size_t length) -> std::string {
+            if (length == 40) return "sha1";
+            if (length == 64) return "sha256";
+            if (length == 96) return "sha384";
+            if (length == 128) return "sha512";
+            return {};
+        };
+        auto algorithm_for_byte_length = [](size_t length) -> std::string {
+            if (length == 20) return "sha1";
+            if (length == 32) return "sha256";
+            if (length == 48) return "sha384";
+            if (length == 64) return "sha512";
+            return {};
+        };
+        MemberDigest found;
+        const std::string hash_text = decode_utf16le_hex(raw_hash);
+        const std::string text_algorithm =
+            hash_text.empty() ? std::string() : algorithm_for_hex_length(hash_text.size());
+        if (!text_algorithm.empty() && looks_like_hex(hash_text, hash_text.size())) {
+            found.algorithm = text_algorithm;
+            found.digest_hex = to_lower(hash_text);
+        } else {
+            const std::string raw_algorithm = algorithm_for_byte_length(raw_hash.size());
+            if (!raw_algorithm.empty()) {
+                found.algorithm = raw_algorithm;
+                found.digest_hex = to_lower(to_hex(raw_hash));
+            }
+        }
+        bool attr_found = false;
+        for (const Tlv &attr : children(parsed.ctl, fields[1])) {
+            if (attr_found || attr.tag != 0x30) continue;
+            const auto parts_attr = children(parsed.ctl, attr);
+            if (parts_attr.size() != 2 || parts_attr[0].tag != 0x06 || parts_attr[1].tag != 0x31) continue;
+            if (decode_oid(parsed.ctl, parts_attr[0]) != kSpcAttributeOid) continue;
+            for (const Tlv &value : children(parsed.ctl, parts_attr[1])) {
+                if (attr_found || value.tag != 0x30) continue;
+                const auto value_parts = children(parsed.ctl, value);
+                if (value_parts.size() < 2 || value_parts[0].tag != 0x30 || value_parts[1].tag != 0x30) continue;
+                const auto digest_parts = children(parsed.ctl, value_parts[1]);
+                if (digest_parts.size() < 2 || digest_parts[0].tag != 0x30 || digest_parts[1].tag != 0x04) continue;
+                const auto alg_parts = children(parsed.ctl, digest_parts[0]);
+                if (alg_parts.empty() || alg_parts[0].tag != 0x06) continue;
+                const std::string oid = decode_oid(parsed.ctl, alg_parts[0]);
+                std::string algorithm;
+                for (const char *name : {"sha1", "sha256", "sha384", "sha512"}) {
+                    const char *candidate = digest::oid(name);
+                    if (candidate && oid == candidate) {
+                        algorithm = name;
+                        break;
+                    }
+                }
+                if (algorithm.empty()) continue;
+                const std::string attr_digest = to_lower(to_hex(parsed.ctl.substr(
+                    digest_parts[1].content, digest_parts[1].end - digest_parts[1].content)));
+                if (!found.digest_hex.empty() && found.digest_hex != attr_digest) {
+                    err = "目录成员的哈希字符串与摘要属性不一致";
+                    return false;
+                }
+                found.algorithm = algorithm;
+                found.digest_hex = attr_digest;
+                attr_found = true;
+            }
+        }
+        if (found.algorithm.empty() || found.digest_hex.empty()) {
+            err = "目录成员缺少摘要属性";
+            return false;
+        }
+        out.push_back(std::move(found));
+    }
+    return true;
 }
 
 } // namespace catalog
