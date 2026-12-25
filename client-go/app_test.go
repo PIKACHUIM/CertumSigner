@@ -503,8 +503,12 @@ func TestUIWorkflow(t *testing.T) {
 	prevRight := core.Points(-1)
 	for _, id := range []string{"file-add", "file-add-dir", "file-cat", "file-remove", "file-clear"} {
 		frame := app.WaitFor("id:"+id, 2*time.Second).WindowFrame()
-		if centerY(frame) <= centerY(certFrame)+2 {
-			t.Fatalf("文件按钮 %s 应位于选项行下方", id)
+		diff := centerY(frame) - centerY(certFrame)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 2.5 {
+			t.Fatalf("文件按钮 %s 不应换行：按钮中心 %.1f，证书中心 %.1f", id, centerY(frame), centerY(certFrame))
 		}
 		if prevRight >= 0 && frame.Origin.X < prevRight-1 {
 			t.Fatalf("文件按钮 %s 与上一个按钮重叠", id)
@@ -952,6 +956,13 @@ func TestUIWorkflow(t *testing.T) {
 	var ruLastRight core.Points
 	for _, id := range []string{"file-add", "file-add-dir", "file-cat", "file-remove", "file-clear"} {
 		frame := app.WaitFor("id:"+id, 2*time.Second).WindowFrame()
+		diff := centerY(frame) - centerY(ruCert)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 2.5 {
+			t.Fatalf("俄语文件按钮 %s 换行了", id)
+		}
 		if ruPrevRight >= 0 && frame.Origin.X < ruPrevRight-1 {
 			t.Fatalf("俄语文件按钮 %s 与上一个按钮重叠", id)
 		}
