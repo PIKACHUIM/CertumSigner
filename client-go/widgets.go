@@ -171,7 +171,7 @@ func (a *App) smallIconButton(svg func() *core.SVG, label func() string, onPress
 	if svg != nil {
 		content = append(content, core.Icon{
 			SVG:       svg(),
-			Style:     core.Style{Width: core.Pt(12), Height: core.Pt(12), FlexShrink: core.NoShrink},
+			Style:     core.Style{Width: core.Pt(11), Height: core.Pt(11), FlexShrink: core.NoShrink},
 			StyleFunc: func() core.Style { return core.Style{Color: a.pal().Text} },
 		})
 	}
@@ -190,7 +190,7 @@ func (a *App) smallIconButton(svg func() *core.SVG, label func() string, onPress
 		},
 		OnMouseEnter: func(core.MouseEvent) { hovered.Set(true) },
 		OnMouseLeave: func(core.MouseEvent) { hovered.Set(false) },
-		Style:        core.Style{MinWidth: core.Pt(width), Height: core.Pt(height), Padding: core.Symmetric(0, 4), FlexShrink: core.NoShrink},
+		Style:        core.Style{MinWidth: core.Pt(width), Height: core.Pt(height), Padding: core.Symmetric(0, 3), FlexShrink: core.NoShrink},
 		StyleFunc: func() core.Style {
 			p := a.pal()
 			out := core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
@@ -203,7 +203,39 @@ func (a *App) smallIconButton(svg func() *core.SVG, label func() string, onPress
 			}
 			return out
 		},
-		Children: []core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3}, Children: content}},
+		Children: []core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2}, Children: content}},
+	}
+}
+
+// iconActionButton 工具栏图标按钮：仅图标 + 悬浮提示，节省横向空间并避免多语言换行。
+func (a *App) iconActionButton(svg func() *core.SVG, label func() string, onPress func(), disabled func() bool,
+	size core.Points) core.Node {
+	hovered := core.NewSignal(a.cx, false)
+	isDisabled := func() bool { return disabled != nil && disabled() }
+	return core.View{
+		Role:    core.RoleButton,
+		Tooltip: a.tooltipBox(label),
+		OnPress: func(core.PressEvent) {
+			if !isDisabled() && onPress != nil {
+				onPress()
+			}
+		},
+		OnMouseEnter: func(core.MouseEvent) { hovered.Set(true) },
+		OnMouseLeave: func(core.MouseEvent) { hovered.Set(false) },
+		Style:        core.Style{Width: core.Pt(size), Height: core.Pt(size), FlexShrink: core.NoShrink},
+		StyleFunc: func() core.Style {
+			p := a.pal()
+			out := core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+				CornerRadius: 6, BorderWidth: 1, BorderColor: p.BorderStrong, Background: p.Card}
+			if hovered.Get() && !isDisabled() {
+				out.Background = p.Hover
+			}
+			if isDisabled() {
+				out.Opacity = core.Alpha(0.45)
+			}
+			return out
+		},
+		Children: []core.Node{a.icon(svg, size*0.5, func(p palette) core.Color { return p.Text })},
 	}
 }
 

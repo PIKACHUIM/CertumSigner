@@ -1195,3 +1195,39 @@ func TestAllLanguagesTranslated(t *testing.T) {
 		}
 	}
 }
+
+func TestToolbarSingleRowAllLanguages(t *testing.T) {
+	mock := newMockWorker()
+	server := httptest.NewServer(mock)
+	defer server.Close()
+	centerY := func(f core.Bounds) core.Points { return f.Origin.Y + f.Size.Height/2 }
+	for _, l := range supportedLangs {
+		_, _, _ = corelib.Command("settings.save", map[string]any{
+			"server": server.URL, "api_key": "csk_test_mock", "lang": l.code, "timestamp": false,
+			"detached": false, "skip_signed": true, "sidebar_collapsed": false,
+		})
+		_, _, _ = corelib.Command("page.set", map[string]any{"page": "sign"})
+		app := nsgotest.Start(t, Root, nsgotest.Size(1060, 740), nsgotest.Idiom(core.IdiomDesktop))
+		cert := app.WaitFor("id:sign-cert", 3*time.Second).WindowFrame()
+		ids := []string{"chk-detached", "chk-skip", "chk-sign-backup", "chk-driver-cross", "file-add", "file-add-dir", "file-cat", "file-remove", "file-clear"}
+		lastRight := cert.Origin.X + cert.Size.Width
+		for _, id := range ids {
+			f := app.WaitFor("id:"+id, 2*time.Second).WindowFrame()
+			diff := centerY(f) - centerY(cert)
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > 2.5 {
+				t.Fatalf("语言 %s：%s 换行了（中心 y=%.1f，证书 y=%.1f）", l.code, id, centerY(f), centerY(cert))
+			}
+			if f.Origin.X+f.Size.Width > lastRight {
+				lastRight = f.Origin.X + f.Size.Width
+			}
+		}
+		drop := app.WaitFor("id:drop-zone", 2*time.Second).WindowFrame()
+		if lastRight > drop.Origin.X+drop.Size.Width+1 {
+			t.Fatalf("语言 %s：工具栏超出内容区（%.1f > %.1f）", l.code, lastRight, drop.Origin.X+drop.Size.Width)
+		}
+	}
+	_, _, _ = corelib.Command("settings.save", map[string]any{"lang": "zh", "sidebar_collapsed": true})
+}
