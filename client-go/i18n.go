@@ -186,6 +186,7 @@ var texts = []textRow{
 	{"set.saved", "已保存", "Saved"},
 	{"common.unlimited", "不限", "Unlimited"},
 	{"keys.perDay", " 次/天", " / day"},
+	{"keys.totalQuota", "总限额", "Total limit"},
 	{"set.version", "v2.0.0 · 私钥始终在 Certum 云端，本机只发送摘要",
 		"v2.0.0 · the private key stays in Certum's cloud; only digests leave this machine"},
 

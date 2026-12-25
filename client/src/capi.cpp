@@ -240,6 +240,7 @@ struct KeyItem {
     std::vector<std::string> usages;
     bool enabled = true;
     int quota = 0;
+    int total_quota = 0;
     int used_today = 0;
     int total_signs = 0;
     long long created_at = 0;
@@ -469,6 +470,7 @@ void parse_key_view(const Json &node, KeyItem &out) {
     out.credentialAssigned = get_bool(node, "credentialAssigned", true);
     out.enabled = get_bool(node, "enabled", true);
     out.quota = static_cast<int>(get_int(node, "dailyQuota", 0));
+    out.total_quota = static_cast<int>(get_int(node, "totalQuota", 0));
     out.used_today = static_cast<int>(get_int(node, "usedToday", 0));
     out.total_signs = static_cast<int>(get_int(node, "totalSigns", 0));
     out.created_at = get_int(node, "createdAt", 0);
@@ -2209,6 +2211,7 @@ Json snapshot_state_l() {
         jput(node, "usages", usage_list);
         jput(node, "enabled", jbool(key.enabled));
         jput(node, "quota", jnum(key.quota));
+        jput(node, "total_quota", jnum(key.total_quota));
         jput(node, "used_today", jnum(key.used_today));
         jput(node, "total_signs", jnum(key.total_signs));
         jput(node, "created_at", jnum(static_cast<double>(key.created_at)));

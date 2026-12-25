@@ -12,6 +12,8 @@ const PREFIX = "key:";
 export interface CreateKeyInput {
   name: string;
   dailyQuota?: number;
+  /** 总共可签名次数；0 = 不限 */
+  totalQuota?: number;
   expiresAt?: number;
   createdBy: string;
   /** 归属用户；管理员建的“平台 Key”留空 */
@@ -60,6 +62,7 @@ function buildRecord(input: CreateKeyInput, hash: string, prefix: string): ApiKe
     createdBy: input.createdBy,
     enabled: true,
     dailyQuota: Math.max(0, Math.floor(input.dailyQuota ?? 0)),
+    totalQuota: Math.max(0, Math.floor(input.totalQuota ?? 0)),
     expiresAt: input.expiresAt,
     totalSigns: 0,
     userId: input.userId,
@@ -171,11 +174,17 @@ export async function setApiKeyEnabled(env: Env, id: string, enabled: boolean): 
   return true;
 }
 
-/** 改名称 / 每日限额（0 = 不限） / 归属 / 绑定凭据；不传的字段保持不变 */
+/** 改名称 / 每日限额 / 总限额（0 = 不限） / 归属 / 绑定凭据；不传的字段保持不变 */
 export async function updateApiKey(
   env: Env,
   id: string,
-  patch: { name?: string; dailyQuota?: number; userId?: string | null; credentialId?: string },
+  patch: {
+    name?: string;
+    dailyQuota?: number;
+    totalQuota?: number;
+    userId?: string | null;
+    credentialId?: string;
+  },
 ): Promise<boolean> {
   const record = await findApiKeyById(env, id);
   if (!record) return false;
@@ -186,6 +195,7 @@ export async function updateApiKey(
     record.name = name;
   }
   if (patch.dailyQuota !== undefined) record.dailyQuota = Math.max(0, Math.floor(patch.dailyQuota));
+  if (patch.totalQuota !== undefined) record.totalQuota = Math.max(0, Math.floor(patch.totalQuota));
   // null 表示收回归属，变回平台密钥
   if (patch.userId !== undefined) record.userId = patch.userId || undefined;
   if (patch.credentialId !== undefined) record.credentialId = patch.credentialId;

@@ -415,7 +415,10 @@ export function userDashboardPage(data: UserPageData): string {
           key.credentialId ? credName.get(key.credentialId) ?? t("keys.deletedCred") : t("keys.defaultCred"),
         )}${revokedPill}</td>
         <td>${key.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}</td>
-        <td class="small">${escapeHtml(quotaUsageText(data.usage[key.id] ?? 0, key.dailyQuota, t))}</td>
+        <td class="small">${escapeHtml(quotaUsageText(data.usage[key.id] ?? 0, key.dailyQuota, t))}
+          <div class="small muted">${escapeHtml(t("users.totalQuota"))}: ${escapeHtml(
+            quotaUsageText(key.totalSigns, key.totalQuota ?? 0, t),
+          )}</div></td>
         <td class="small hide-xs">${key.totalSigns}</td>
         <td class="small muted">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
         <td><div class="row">
@@ -500,6 +503,10 @@ export function userDashboardPage(data: UserPageData): string {
             <input type="text" value="${
               key.dailyQuota ? escapeHtml(t("common.perDay", { n: key.dailyQuota })) : escapeHtml(t("common.unlimited"))
             }" readonly>
+            <span class="small muted">${escapeHtml(t("me.quotaManaged"))}</span>
+          </label>
+          <label class="field wide">${escapeHtml(t("keys.totalQuota"))}
+            <input type="text" value="${escapeHtml(quotaUsageText(key.totalSigns, key.totalQuota ?? 0, t))}" readonly>
             <span class="small muted">${escapeHtml(t("me.quotaManaged"))}</span>
           </label>
         </div>`,

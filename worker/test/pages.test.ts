@@ -169,6 +169,20 @@ test("用户门户展示账号总配额，且不再暴露 Key 级额度输入", 
   assert.ok(!html.includes('name="dailyQuota"'), "用户不能自己设置 Key 级额度");
 });
 
+test("后台密钥可以设置总签名次数并显示已用/总计/可用", () => {
+  const html = adminKeysPage({
+    csrf,
+    prefs,
+    t,
+    self: "/admin/keys",
+    keys: [makeKey({ dailyQuota: 10, totalQuota: 100, totalSigns: 12 })],
+    users: [makeUser(["cred_a"])],
+    credentials: [credential],
+  });
+  assert.ok(html.includes('name="totalQuota"'), "新建与编辑弹窗都要有总限额输入框");
+  assert.ok(html.includes("已用 12 / 总计 100 / 可用 88"), "列表要显示 Key 总限额进度");
+});
+
 const baseConfig: RuntimeConfig = {
   publicBaseUrl: "",
   certumApiBase: "https://cloudsign.webnotarius.pl",

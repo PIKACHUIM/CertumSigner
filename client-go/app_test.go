@@ -45,6 +45,7 @@ type mockKey struct {
 	Usages             []string `json:"usages"`
 	Enabled            bool     `json:"enabled"`
 	DailyQuota         int      `json:"dailyQuota"`
+	TotalQuota         int      `json:"totalQuota"`
 	UsedToday          int      `json:"usedToday"`
 	TotalSigns         int      `json:"totalSigns"`
 	CreatedAt          int64    `json:"createdAt"`
@@ -70,7 +71,7 @@ func newMockWorker() *mockWorker {
 	m := &mockWorker{keys: map[string]*mockKey{}, nextID: 2}
 	m.keys["key-1"] = &mockKey{ID: "key-1", Name: "laptop", Prefix: "csk_abc12345", CredentialID: "cred-1",
 		CredentialLabel: "Code Signing", CredentialAssigned: true, Usage: "code", Usages: []string{"code", "kernel"},
-		Enabled: true, DailyQuota: 100, UsedToday: 7, TotalSigns: 40, CreatedAt: 1760000000}
+		Enabled: true, DailyQuota: 100, TotalQuota: 500, UsedToday: 7, TotalSigns: 40, CreatedAt: 1760000000}
 	m.order = []string{"key-1"}
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -313,11 +314,13 @@ func TestUIWorkflow(t *testing.T) {
 		return !st.Settings.RememberPassword && st.Settings.SavedPassword == "" &&
 			st.Quota.DailyQuota == 100 && st.Quota.DailyUsed == 5 && st.Quota.TotalQuota == 1000 && st.Quota.TotalUsed == 20 &&
 			len(st.Keys) == 1 && st.Keys[0].Usage == "code" && st.Keys[0].UsedToday == 7 &&
+			st.Keys[0].TotalQuota == 500 && st.Keys[0].TotalSigns == 40 &&
 			len(st.Keys[0].Usages) == 2 && st.Keys[0].Usages[0] == "code" && st.Keys[0].Usages[1] == "kernel" &&
 			len(st.Credentials) == 2 && st.Credentials[1].Usage == "document" && st.Credentials[1].TotalQuota == 300 &&
 			len(st.Credentials[0].Usages) == 2 && st.Credentials[0].Usages[1] == "kernel"
 	}, "登录后同步配额、证书多选用途与用量")
 	app.Find("text:/已用 5 \\/ 总计 100 \\/ 可用 95/")
+	app.Find("text:/总限额：已用 40 \\/ 总计 500 \\/ 可用 460/")
 	// 凭据类型支持多选用途，界面展示全部类型
 	app.WaitFor("text:/代码签名 \\/ 内核模块/ >> nth=0", 2*time.Second)
 

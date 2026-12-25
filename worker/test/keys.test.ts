@@ -8,6 +8,7 @@ import {
   deleteApiKey,
   findApiKeyById,
   rotateApiKeyToHash,
+  updateApiKey,
   verifyApiKey,
 } from "../src/store/keys.ts";
 import { createUser } from "../src/store/users.ts";
@@ -171,4 +172,32 @@ test("旧路径（服务端生成明文）仍可用，便于旧客户端", async
   });
   assert.match(created.plaintext, /^csk_/);
   assert.equal((await verifyApiKey(env, created.plaintext))?.id, created.record.id);
+});
+
+test("Key 支持设置总签名次数上限，0 或缺省表示不限", async () => {
+  const { env } = makeEnv();
+  const ownerId = await makeUser(env);
+  const plain = await createApiKey(env, {
+    name: "不限",
+    createdBy: ownerId,
+    userId: ownerId,
+    credentialId: "cred_1",
+  });
+  assert.equal(plain.record.totalQuota, 0);
+
+  const limited = await createApiKey(env, {
+    name: "限量",
+    dailyQuota: 5,
+    totalQuota: 100,
+    createdBy: ownerId,
+    userId: ownerId,
+    credentialId: "cred_1",
+  });
+  assert.equal(limited.record.dailyQuota, 5);
+  assert.equal(limited.record.totalQuota, 100);
+
+  assert.equal(await updateApiKey(env, limited.record.id, { totalQuota: 250 }), true);
+  assert.equal((await findApiKeyById(env, limited.record.id))?.totalQuota, 250);
+  await updateApiKey(env, limited.record.id, { totalQuota: -3 });
+  assert.equal((await findApiKeyById(env, limited.record.id))?.totalQuota, 0);
 });

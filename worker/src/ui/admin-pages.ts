@@ -423,7 +423,10 @@ export function adminUserPage(data: UserDetailData): string {
         return `<tr>
         <td><strong>${escapeHtml(key.name)}</strong><div class="small muted mono">${escapeHtml(key.prefix)}…</div></td>
         <td>${key.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}${revokedPill}</td>
-        <td class="small">${escapeHtml(quotaUsageText(data.keyUsage?.[key.id] ?? 0, key.dailyQuota, t))}</td>
+        <td class="small">${escapeHtml(quotaUsageText(data.keyUsage?.[key.id] ?? 0, key.dailyQuota, t))}
+          <div class="small muted">${escapeHtml(t("users.totalQuota"))}: ${escapeHtml(
+            quotaUsageText(key.totalSigns, key.totalQuota ?? 0, t),
+          )}</div></td>
         <td class="small">${key.totalSigns}</td>
         <td class="small muted">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
         <td><div class="row">
@@ -500,6 +503,7 @@ export function adminUserPage(data: UserDetailData): string {
       <div class="form-grid">
         <label class="field">${escapeHtml(t("users.keyName"))}<input type="text" name="name" placeholder="CI" required></label>
         <label class="field">${escapeHtml(t("keys.quota"))}<input type="number" name="dailyQuota" min="0" value="0"></label>
+        <label class="field">${escapeHtml(t("keys.totalQuota"))}<input type="number" name="totalQuota" min="0" value="0"></label>
         <label class="field wide">${escapeHtml(t("keys.cert"))}
           <select name="credentialId" required>${
             credentialOptions || `<option value="">${escapeHtml(t("users.noCredits"))}</option>`
@@ -540,6 +544,9 @@ export function adminUserPage(data: UserDetailData): string {
             </label>
             <label class="field">${escapeHtml(t("keys.quota"))}
               <input type="number" name="dailyQuota" min="0" value="${key.dailyQuota}">
+            </label>
+            <label class="field">${escapeHtml(t("keys.totalQuota"))}
+              <input type="number" name="totalQuota" min="0" value="${key.totalQuota ?? 0}">
             </label>
             <label class="field wide">${escapeHtml(t("keys.cert"))}
               <select name="credentialId" required>${
@@ -1017,7 +1024,10 @@ export function adminKeysPage(data: KeysPageData): string {
           key.credentialId ? credName.get(key.credentialId) ?? t("keys.deletedCred") : t("keys.defaultCred"),
         )}${revokedPill}</td>
         <td>${key.enabled ? pill(t("common.enabled"), "ok") : pill(t("common.disabled"), "bad")}</td>
-        <td class="small">${escapeHtml(quotaUsageText(data.keyUsage?.[key.id] ?? 0, key.dailyQuota, t))}</td>
+        <td class="small">${escapeHtml(quotaUsageText(data.keyUsage?.[key.id] ?? 0, key.dailyQuota, t))}
+          <div class="small muted">${escapeHtml(t("users.totalQuota"))}: ${escapeHtml(
+            quotaUsageText(key.totalSigns, key.totalQuota ?? 0, t),
+          )}</div></td>
         <td class="small hide-xs">${key.totalSigns}</td>
         <td class="small muted hide-xs">${key.lastUsedAt ? fmtTime(key.lastUsedAt) : escapeHtml(t("common.never"))}</td>
         <td><div class="row">
@@ -1059,6 +1069,7 @@ export function adminKeysPage(data: KeysPageData): string {
     body: `<div class="form-grid">
       <label class="field">${escapeHtml(t("keys.name"))}<input type="text" name="name" placeholder="release" required></label>
       <label class="field">${escapeHtml(t("keys.quota"))}<input type="number" name="dailyQuota" min="0" value="0"></label>
+      <label class="field">${escapeHtml(t("keys.totalQuota"))}<input type="number" name="totalQuota" min="0" value="0"></label>
       <label class="field">${escapeHtml(t("keys.ownerField"))}
         <select name="userId"><option value="">${escapeHtml(t("keys.platformKey"))}</option>${userOptions}</select>
       </label>
@@ -1107,6 +1118,9 @@ export function adminKeysPage(data: KeysPageData): string {
           </label>
           <label class="field">${escapeHtml(t("keys.quota"))}
             <input type="number" name="dailyQuota" min="0" value="${key.dailyQuota}">
+          </label>
+          <label class="field">${escapeHtml(t("keys.totalQuota"))}
+            <input type="number" name="totalQuota" min="0" value="${key.totalQuota ?? 0}">
           </label>
           <label class="field">${escapeHtml(t("keys.ownerField"))}
             <select name="userId">${ownerOptions}</select>

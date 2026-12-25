@@ -674,6 +674,7 @@ secure.post("/keys", async (c) => {
     const created = await createApiKey(c.env, {
       name: one(form, "name") || tr(c)("msg.myKeyDefault"),
       dailyQuota: 0,
+      totalQuota: 0,
       createdBy: account.id,
       userId: account.id,
       credentialId,

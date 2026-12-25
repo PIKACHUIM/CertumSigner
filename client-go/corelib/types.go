@@ -74,6 +74,7 @@ type KeyItem struct {
 	Usages             []string `json:"usages"`
 	Enabled            bool     `json:"enabled"`
 	Quota              int      `json:"quota"`
+	TotalQuota         int      `json:"total_quota"`
 	UsedToday          int      `json:"used_today"`
 	TotalSigns         int      `json:"total_signs"`
 	CreatedAt          int64    `json:"created_at"`

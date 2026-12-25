@@ -766,9 +766,11 @@ secure.post("/keys", async (c) => {
     }
 
     const quota = Number(one(form, "dailyQuota") || "0");
+    const totalQuota = Number(one(form, "totalQuota") || "0");
     const created = await createApiKey(c.env, {
       name: one(form, "name") || tr(c)("msg.untitled"),
       dailyQuota: Number.isFinite(quota) ? quota : 0,
+      totalQuota: Number.isFinite(totalQuota) ? totalQuota : 0,
       createdBy: c.get("adminSession").id,
       userId,
       credentialId,
@@ -817,11 +819,15 @@ secure.post("/keys/:id/update", async (c) => {
     }
 
     const quota = Number(one(form, "dailyQuota") || "0");
+    const totalQuota = Number(one(form, "totalQuota") || "0");
     // 换归属用户时旧明文必须立刻失效：否则上一个持有者还能继续签名、并把额度记到新账号头上
     const ownerChanged = userId !== (key.userId ?? null);
     const ok = await updateApiKey(c.env, id, {
       name: one(form, "name") || key.name,
       dailyQuota: Number.isFinite(quota) ? quota : 0,
+      // 旧页面没有这个字段时保持原值，避免保存一次就把总限额清零
+      totalQuota:
+        form["totalQuota"] !== undefined ? (Number.isFinite(totalQuota) ? totalQuota : 0) : undefined,
       userId,
       credentialId,
     });
@@ -1022,6 +1028,8 @@ secure.get("/api/stats", async (c) => {
       name: key.name,
       prefix: key.prefix,
       enabled: key.enabled,
+      dailyQuota: key.dailyQuota,
+      totalQuota: key.totalQuota ?? 0,
       totalSigns: key.totalSigns,
       lastUsedAt: key.lastUsedAt ?? null,
       userId: key.userId ?? null,

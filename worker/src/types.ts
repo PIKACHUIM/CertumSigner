@@ -158,6 +158,8 @@ export interface ApiKeyRecord {
   enabled: boolean;
   /** 0 = 不限 */
   dailyQuota: number;
+  /** 总共可签名次数；0 = 不限 */
+  totalQuota?: number;
   expiresAt?: number;
   lastUsedAt?: number;
   totalSigns: number;

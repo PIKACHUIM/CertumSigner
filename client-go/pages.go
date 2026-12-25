@@ -987,6 +987,9 @@ func (a *App) keyRow(item func() corelib.KeyItem, index func() int) core.Node {
 			line += "  ·  " + k.Prefix + "…"
 		}
 		line += "  ·  " + quotaText(lang, k.UsedToday, k.Quota)
+		if k.TotalQuota > 0 {
+			line += "  ·  " + trIn(lang, "keys.totalQuota") + "：" + quotaText(lang, k.TotalSigns, k.TotalQuota)
+		}
 		return line
 	}
 

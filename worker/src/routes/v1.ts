@@ -91,6 +91,13 @@ async function quotaError(
       return `已超出今日限额（${used}/${key.dailyQuota}）`;
     }
   }
+  const keyTotalQuota = key.totalQuota ?? 0;
+  if (keyTotalQuota > 0) {
+    const usedTotal = key.totalSigns ?? 0;
+    if (quotaReached(usedTotal, keyTotalQuota, count)) {
+      return `已超出 Key 总限额（${usedTotal}/${keyTotalQuota}），请联系管理员调整`;
+    }
+  }
   // 用户级额度：该用户名下所有 Key 共用当日额度与总限额，0 = 不限
   if (key.userId) {
     const owner = await getUser(env, key.userId);
@@ -718,6 +725,7 @@ v1.get("/whoami", async (c) => {
       name: key.name,
       prefix: key.prefix,
       dailyQuota: key.dailyQuota,
+      totalQuota: key.totalQuota ?? 0,
       usedToday: used,
       totalSigns: key.totalSigns,
       expiresAt: key.expiresAt ?? null,
@@ -761,7 +769,14 @@ v1.get("/stats", async (c) => {
   const credTotal = await getCredentialTotalUsage(c.env, credential.id);
   return c.json({
     ok: true,
-    key: { id: key.id, name: key.name, dailyQuota: key.dailyQuota, usedToday: used, totalSigns: key.totalSigns },
+    key: {
+      id: key.id,
+      name: key.name,
+      dailyQuota: key.dailyQuota,
+      totalQuota: key.totalQuota ?? 0,
+      usedToday: used,
+      totalSigns: key.totalSigns,
+    },
     user: owner
       ? {
           id: owner.id,

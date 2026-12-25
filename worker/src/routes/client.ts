@@ -59,6 +59,8 @@ interface KeyView {
   usages: string[];
   enabled: boolean;
   dailyQuota: number;
+  /** Key 总共可签名次数；0 = 不限 */
+  totalQuota: number;
   usedToday: number;
   totalSigns: number;
   createdAt: number;
@@ -109,6 +111,7 @@ function keyView(
     usages: list,
     enabled: record.enabled,
     dailyQuota: record.dailyQuota,
+    totalQuota: record.totalQuota ?? 0,
     usedToday,
     totalSigns: record.totalSigns ?? 0,
     createdAt: record.createdAt,
