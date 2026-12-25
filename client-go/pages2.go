@@ -440,8 +440,16 @@ func (a *App) signPage() core.Node {
 			if cert == "" {
 				cert = trIn(a.lang(), "keys.noCred")
 			}
-			label += " · " + cert + " · " + usageLabels(a.lang(), normalizeUsages(k.Usages, k.Usage))
-			out = append(out, ui.Option[string]{Value: k.ID, Label: label})
+			label += " · " + cert
+			// 签名类型只在展开的下拉列表中显示，收起时只显示证书
+			kindText := usageLabels(a.lang(), normalizeUsages(k.Usages, k.Usage))
+			trailing := core.Text{
+				ContentFunc: func() string { return kindText },
+				MaxLines:    1,
+				Style:       core.Style{FontSize: 11, FontWeight: core.FontWeightNormal, FlexShrink: core.NoShrink},
+				StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Muted} },
+			}
+			out = append(out, ui.Option[string]{Value: k.ID, Label: label, Trailing: trailing})
 		}
 		return out
 	}
@@ -460,8 +468,8 @@ func (a *App) signPage() core.Node {
 			return a.tr("sign.noCert")
 		},
 		LabelFunc:  func() string { return a.tr("sign.cert") },
-		Style:      core.Style{Width: core.Pt(390), Height: core.Pt(34), FontSize: 12},
-		PopupStyle: core.Style{MinWidth: core.Pt(560)},
+		Style:      core.Style{Width: core.Pt(200), Height: core.Pt(34), FontSize: 12},
+		PopupStyle: core.Style{MinWidth: core.Pt(520)},
 	}
 
 	fileButtons := core.View{Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, Children: []core.Node{
