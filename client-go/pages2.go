@@ -468,7 +468,7 @@ func (a *App) signPage() core.Node {
 			return a.tr("sign.noCert")
 		},
 		LabelFunc:  func() string { return a.tr("sign.cert") },
-		Style:      core.Style{Width: core.Pt(200), Height: core.Pt(34), FontSize: 12},
+		Style:      core.Style{Width: core.Pt(260), Height: core.Pt(34), FontSize: 12},
 		PopupStyle: core.Style{MinWidth: core.Pt(520)},
 	}
 
