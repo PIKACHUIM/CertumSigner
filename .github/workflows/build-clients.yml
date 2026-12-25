@@ -183,6 +183,8 @@ jobs:
         run: |
           set -euo pipefail
           target="linux_$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')"
+          arch="${{ matrix.arch }}"
+          if [ "$arch" = "arm64" ]; then arch="a64"; fi
           src="client-go/dist/CertumSigner-2.0.0-${target}"
           if [ ! -d "$src" ]; then
             echo "找不到 nsgo 构建产物：$src" >&2
@@ -195,20 +197,22 @@ jobs:
           cp -r "$src/." "$stage/"
           cp LICENSE "$stage/LICENSE"
           cp client/README.md "$stage/README-client.md"
-          tar -czf "certumsigner-2.0.0-${{ matrix.arch }}-nsgo.tar.gz" -C "$stage" .
+          tar -czf "certumsigner-linux-${arch}-gui.tar.gz" -C "$stage" .
 
       - name: Package (Linux)
         if: matrix.family == 'linux'
         run: |
           set -euo pipefail
-          for form in gui cli; do
+          arch="${{ matrix.arch }}"
+          if [ "$arch" = "arm64" ]; then arch="a64"; fi
+          for form in cli; do
             stage="stage-$form"
             mkdir -p "$stage"
             cp "build-$form/certumsigner" "$stage/certumsigner"
             strip "$stage/certumsigner" || true
             cp LICENSE "$stage/LICENSE"
             cp client/README.md "$stage/README-client.md"
-            tar -czf "certumsigner-linux-${{ matrix.arch }}-$form.tar.gz" -C "$stage" certumsigner LICENSE README-client.md
+            tar -czf "certumsigner-linux-${arch}-$form.tar.gz" -C "$stage" certumsigner LICENSE README-client.md
           done
 
       - name: Upload artifacts (Linux)
@@ -323,33 +327,41 @@ jobs:
       - name: Package (Windows)
         shell: pwsh
         run: |
+          # 统一命名：certumsigner-{winnt|linux|macos}-{x64|a64}-{gui|cli}
+          $archTokens = @{ 'x64' = 'x64'; 'arm64' = 'a64' }
           foreach ($arch in @('x64', 'arm64')) {
-            foreach ($form in @('gui', 'cli')) {
-              $stage = "stage-$arch-$form"
-              New-Item -ItemType Directory -Force -Path $stage | Out-Null
-              Copy-Item "raw/win-exe-$arch/certumsigner-$form.exe" "$stage/certumsigner.exe"
-              Copy-Item "LICENSE" "$stage/LICENSE.txt"
-              Copy-Item "client/README.md" "$stage/README-client.md"
-              Compress-Archive -Path "$stage/*" -DestinationPath "certumsigner-windows-$arch-$form.zip" -Force
-            }
+            $token = $archTokens[$arch]
+            $stage = "stage-$arch-cli"
+            New-Item -ItemType Directory -Force -Path $stage | Out-Null
+            Copy-Item "raw/win-exe-$arch/certumsigner-cli.exe" "$stage/certumsigner.exe"
+            Copy-Item "LICENSE" "$stage/LICENSE.txt"
+            Copy-Item "client/README.md" "$stage/README-client.md"
+            Compress-Archive -Path "$stage/*" -DestinationPath "certumsigner-winnt-$token-cli.zip" -Force
           }
+          # arm64 没有 nsgo 2.0 构建，GUI 仍打包 Win32 自绘版
+          $stageA64Gui = "stage-arm64-gui"
+          New-Item -ItemType Directory -Force -Path $stageA64Gui | Out-Null
+          Copy-Item "raw/win-exe-arm64/certumsigner-gui.exe" "$stageA64Gui/certumsigner.exe"
+          Copy-Item "LICENSE" "$stageA64Gui/LICENSE.txt"
+          Copy-Item "client/README.md" "$stageA64Gui/README-client.md"
+          Compress-Archive -Path "$stageA64Gui/*" -DestinationPath "certumsigner-winnt-a64-gui.zip" -Force
+          # x64 GUI 使用 nsgo 2.0 桌面客户端
           $nsgoExe = Get-ChildItem -Path nsgo -Recurse -Filter CertumSigner.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $nsgoExe) { throw "找不到 nsgo 客户端 CertumSigner.exe" }
-          Compress-Archive -Path (Join-Path $nsgoExe.DirectoryName '*') -DestinationPath "certumsigner-2.0.0-windows-x64.zip" -Force
+          Compress-Archive -Path (Join-Path $nsgoExe.DirectoryName '*') -DestinationPath "certumsigner-winnt-x64-gui.zip" -Force
 
       - name: Upload artifacts (Windows x64)
         uses: actions/upload-artifact@v4
         with:
           name: windows-x64
           path: |
-            certumsigner-windows-x64-*.zip
-            certumsigner-2.0.0-windows-x64.zip
+            certumsigner-winnt-x64-*.zip
           if-no-files-found: error
 
       - name: Upload artifacts (Windows arm64)
         uses: actions/upload-artifact@v4
         with:
           name: windows-arm64
-          path: certumsigner-windows-arm64-*.zip
+          path: certumsigner-winnt-a64-*.zip
           if-no-files-found: error
 

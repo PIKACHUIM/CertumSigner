@@ -89,10 +89,14 @@ jobs:
             CertumSigner ${{ steps.version.outputs.tag }} — 由 GitHub Actions 从
             `${{ github.sha }}` 构建。
 
-            | 平台 | 架构 | 形式 |
-            | --- | --- | --- |
-            | Windows | x64 / arm64 | GUI（Win32 自绘）、CLI |
-            | Linux | x64 / arm64 | GUI（GTK3）、CLI |
+            产物统一命名为 `certumsigner-{winnt|linux|macos}-{x64|a64}-{gui|cli}`。
+
+            | 平台 | 架构 | GUI | CLI |
+            | --- | --- | --- | --- |
+            | winnt | x64 | `certumsigner-winnt-x64-gui.zip`（nsgo 2.0） | `certumsigner-winnt-x64-cli.zip` |
+            | winnt | a64 | `certumsigner-winnt-a64-gui.zip`（Win32） | `certumsigner-winnt-a64-cli.zip` |
+            | linux | x64 | `certumsigner-linux-x64-gui.tar.gz`（nsgo 2.0） | `certumsigner-linux-x64-cli.tar.gz` |
+            | linux | a64 | `certumsigner-linux-a64-gui.tar.gz`（nsgo 2.0） | `certumsigner-linux-a64-cli.tar.gz` |
 
             - Windows 产物用 vcpkg 静态链接 OpenSSL，解压即用，无需额外运行库。
             - Windows 的 `certumsigner.exe` 由本项目自己调用 Certum 云签名，证书为 **Finnox Tech Ltd**（v1.3 起）；Linux 产物未签名。

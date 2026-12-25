@@ -69,12 +69,14 @@ jobs:
           body: |
             客户端 `main` 分支的最新构建（含 nsgo 2.0.0 桌面客户端），提交 `${{ github.sha }}`。
 
-            | 平台 | 架构 | 形式 |
-            | --- | --- | --- |
-            | Windows | x64 | GUI 2.0（nsgo，`certumsigner-2.0.0-windows-x64.zip`） |
-            | Windows | x64 / arm64 | GUI 1.x（Win32 自绘）、CLI |
-            | Linux | x64 / arm64 | GUI 2.0（nsgo，`certumsigner-2.0.0-*-nsgo.tar.gz`） |
-            | Linux | x64 / arm64 | GUI 1.x（GTK3）、CLI |
+            产物统一命名为 `certumsigner-{winnt|linux|macos}-{x64|a64}-{gui|cli}`。
+
+            | 平台 | 架构 | GUI | CLI |
+            | --- | --- | --- | --- |
+            | winnt | x64 | `certumsigner-winnt-x64-gui.zip`（nsgo 2.0） | `certumsigner-winnt-x64-cli.zip` |
+            | winnt | a64 | `certumsigner-winnt-a64-gui.zip`（Win32） | `certumsigner-winnt-a64-cli.zip` |
+            | linux | x64 | `certumsigner-linux-x64-gui.tar.gz`（nsgo 2.0） | `certumsigner-linux-x64-cli.tar.gz` |
+            | linux | a64 | `certumsigner-linux-a64-gui.tar.gz`（nsgo 2.0） | `certumsigner-linux-a64-cli.tar.gz` |
 
             - nsgo 2.0 客户端需要同目录下的 `certumcore.dll` / `libcertumcore.so`，压缩包内已包含。
             - 每次 `client/` 或 `client-go/` 有改动都会覆盖这里的产物，仅供试用，不稳定。
