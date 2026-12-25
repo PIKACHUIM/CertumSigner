@@ -9,7 +9,7 @@ C++17-Client für Windows und Linux mit CLI und GUI. Die gesamte Formatverarbeit
 | Windows (GUI / CLI) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-cli.zip) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-cli.zip) |
 | Linux (GTK3 / CLI) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-cli.tar.gz) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-cli.tar.gz) |
 
-Links zeigen auf die neueste stabile Version. Entwicklungsstände gibt es in der [`beta`-Vorabversion](https://github.com/PIKACHUIM/CertumSigner/releases/tag/beta). Windows-Builds linken OpenSSL statisch.
+Links zeigen auf die neueste stabile Version. Entwicklungsstände gibt es in der [`beta`-Vorabversion](https://github.com/PIKACHUIM/CertumSigner/releases). Windows-Builds linken OpenSSL statisch.
 
 ## GUI in drei Schritten
 

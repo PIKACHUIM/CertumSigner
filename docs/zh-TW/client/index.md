@@ -9,7 +9,7 @@ C++17 用戶端支援 Windows 與 Linux，提供 CLI 與圖形介面。所有格
 | Windows（GUI / CLI） | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-cli.zip) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-cli.zip) |
 | Linux（GTK3 / CLI） | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-cli.tar.gz) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-cli.tar.gz) |
 
-連結指向最新正式版；試用最新開發建置請見 [`beta` 預發布](https://github.com/PIKACHUIM/CertumSigner/releases/tag/beta)。Windows 版本靜態連結 OpenSSL。
+連結指向最新正式版；試用最新開發建置請見 [`beta` 預發布](https://github.com/PIKACHUIM/CertumSigner/releases)。Windows 版本靜態連結 OpenSSL。
 
 ## 圖形介面三步驟
 

@@ -11,7 +11,7 @@ Windows / Linux × x64 / a64 × GUI / CLI 共 8 个产物，全部由 GitHub Act
 | Windows（GUI / CLI） | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-cli.zip) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-cli.zip) |
 | Linux（GTK3 / CLI） | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-cli.tar.gz) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-cli.tar.gz) |
 
-链接指向最新正式版；最新构建见 [`beta` 预发布](https://github.com/PIKACHUIM/CertumSigner/releases/tag/beta)。Windows 产物静态链接 OpenSSL，解压即用；同一个可执行文件带 `--gui` 可打开图形界面，CLI 构建不含 Win32 / GTK 界面。
+链接指向最新正式版。Windows 产物静态链接 OpenSSL，解压即用；其中 Windows x64 GUI 另提供[单文件绿色版 `certumsigner-winnt-x64-gui.exe`](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.exe)，已内嵌核心库，单独拷贝即可运行。同一个可执行文件带 `--gui` 可打开图形界面，CLI 构建不含 Win32 / GTK 界面。
 
 ## 图形界面
 

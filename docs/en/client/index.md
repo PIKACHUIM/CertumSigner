@@ -11,7 +11,7 @@ Artifacts follow `certumsigner-{winnt|linux|macos}-{x64|a64}-{gui|cli}`.
 | Windows (GUI / CLI) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-cli.zip) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-cli.zip) |
 | Linux (GTK3 / CLI) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-cli.tar.gz) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-cli.tar.gz) |
 
-Links follow the latest stable release. Use the [`beta` prerelease](https://github.com/PIKACHUIM/CertumSigner/releases/tag/beta) for the latest client builds. Windows builds link OpenSSL statically.
+Links follow the latest stable release. Windows builds link OpenSSL statically. The Windows x64 GUI also has a [single-file portable `certumsigner-winnt-x64-gui.exe`](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.exe) with the core library embedded — copy that exe alone and run it.
 
 ## GUI in three steps
 

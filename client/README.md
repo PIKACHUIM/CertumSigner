@@ -7,8 +7,7 @@ C++17 写的 Certum 云签名客户端，Windows 和 Linux 都能用，CLI + GUI
 不想自己编译可以直接从 [Releases](https://github.com/PIKACHUIM/CertumSigner/releases)
 下载正式版（`/releases/latest` 指向最新稳定版）：Windows / Linux × x64 / arm64 × GUI / CLI 共 8 个产物
 （同一个可执行文件带 `--gui` 就是图形界面；CLI 构建不含 Win32 / GTK 界面）。
-`client/` 每次改动合进 `main` 后会刷新 [beta 预发布](https://github.com/PIKACHUIM/CertumSigner/releases/tag/beta)，
-想抢先试新功能可以用它，但不要拿去发版。
+`client/` 每次改动合进 `main` 后会构建客户端产物；正式版由 `v*` tag 发布。
 
 ## 依赖
 
