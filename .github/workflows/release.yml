@@ -79,6 +79,18 @@ jobs:
             echo "没有 latest release，跳过"
           fi
 
+      # 清理之前误发布的 v2.0.0（正式版标签统一用 v2.0 这种形式）
+      - name: Remove mistaken v2.0.0 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view v2.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete v2.0.0 --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            echo "已删除误发布的 v2.0.0"
+          else
+            echo "没有 v2.0.0 release，跳过"
+          fi
+
       - name: Publish ${{ steps.version.outputs.tag }}
         uses: softprops/action-gh-release@v2
         with:
