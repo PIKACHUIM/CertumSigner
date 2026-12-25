@@ -61,6 +61,10 @@ struct Settings {
     std::string lang;
     /** auto | dark | light */
     std::string theme = "auto";
+    /** 透明（毛玻璃）模式；开启后窗口与卡片半透明，可选自定义背景图片 */
+    bool transparent_mode = false;
+    /** 自定义背景图片绝对路径；空 = 不设置 */
+    std::string background_image;
     /** 上次登录的用户名（只用于显示） */
     std::string username;
     /** 上次使用的 Key 名称（只用于显示） */

@@ -358,7 +358,7 @@ func (a *App) signPage() core.Node {
 			Checked:  func() bool { return field(a.st()) },
 			OnChange: func(v bool) { a.cmd("settings.save", patch(v)) },
 			TextFunc: func() string { return a.tr(key) },
-			Style:    core.Style{FontSize: 13},
+			Style:    core.Style{FontSize: 12},
 		}
 	}
 
@@ -397,40 +397,23 @@ func (a *App) signPage() core.Node {
 			return a.tr("sign.noCert")
 		},
 		LabelFunc:  func() string { return a.tr("sign.cert") },
-		Style:      core.Style{Width: core.Pt(320), Height: core.Pt(34), FontSize: 13},
-		PopupStyle: core.Style{MinWidth: core.Pt(360)},
+		Style:      core.Style{Width: core.Pt(200), Height: core.Pt(34), FontSize: 12},
+		PopupStyle: core.Style{MinWidth: core.Pt(330)},
 	}
 
-	headerRow := core.View{
-		Style: core.Style{Height: core.Pt(36), FlexShrink: core.NoShrink, Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
-		Children: []core.Node{
-			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{
-				a.i18n("sign.queue", 14, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
-				a.badge(func() string { return itoa(len(a.st().Files)) },
-					func(p palette) core.Color { return p.Muted },
-					func(p palette) core.Color { return p.Hover },
-					core.Style{Padding: core.Symmetric(1, 7), MinHeight: core.Pt(20)}),
-			}},
-			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{
-				a.i18n("sign.cert", 12, core.FontWeightMedium, func(p palette) core.Color { return p.Muted }),
-				signCertSelect,
-			}},
-			a.growSpacer(),
-			core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: []core.Node{
-				withID(a.smallIconButton(lucide.FilePlus, func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 86, 28), "file-add"),
-				withID(a.smallIconButton(lucide.FolderOpen, func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 86, 28), "file-add-dir"),
-				withID(a.smallIconButton(lucide.X, func() string { return a.tr("sign.remove") }, func() {
-					idx := a.selectedFile.Get()
-					if idx >= 0 && idx < len(a.st().Files) {
-						a.cmd("files.remove", map[string]any{"index": idx})
-					}
-				}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 64, 28), "file-remove"),
-				withID(a.smallIconButton(lucide.Eraser, func() string { return a.tr("sign.clear") }, func() {
-					a.cmd("files.clear", nil)
-				}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 64, 28), "file-clear"),
-			}},
-		},
-	}
+	fileButtons := core.View{Style: core.Style{Direction: core.Row, Gap: 6, FlexShrink: core.NoShrink}, Children: []core.Node{
+		withID(a.smallIconButton(lucide.FilePlus, func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 78, 28), "file-add"),
+		withID(a.smallIconButton(lucide.FolderOpen, func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 78, 28), "file-add-dir"),
+		withID(a.smallIconButton(lucide.X, func() string { return a.tr("sign.remove") }, func() {
+			idx := a.selectedFile.Get()
+			if idx >= 0 && idx < len(a.st().Files) {
+				a.cmd("files.remove", map[string]any{"index": idx})
+			}
+		}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 60, 28), "file-remove"),
+		withID(a.smallIconButton(lucide.Eraser, func() string { return a.tr("sign.clear") }, func() {
+			a.cmd("files.clear", nil)
+		}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 60, 28), "file-clear"),
+	}}
 
 	driverCrossSupported := func() bool { return a.st().DriverCrossChecked && a.st().DriverCrossSupported }
 	driverCrossCheck := ui.Checkbox{
@@ -445,26 +428,26 @@ func (a *App) signPage() core.Node {
 			a.cmd("settings.save", map[string]any{"driver_cross": v})
 		},
 		TextFunc: func() string { return a.tr("sign.driverCross") },
-		Style:    core.Style{FontSize: 13},
+		Style:    core.Style{FontSize: 12},
 	}
-	driverHint := core.Show{
-		When: func() bool { return !driverCrossSupported() },
-		Then: func(cx *core.Scope) core.Node {
-			return a.text(func() string { return a.tr("sign.driverCrossHint") }, 11, core.FontWeightNormal,
-				func(p palette) core.Color { return p.Faint })
-		},
+	driverHint := core.View{
+		Tooltip:  core.Text{ContentFunc: func() string { return a.tr("sign.driverCrossHint") }, Style: core.Style{FontSize: 12}},
+		Children: []core.Node{driverCrossCheck},
 	}
-	optionsRow := core.View{
-		Style: core.Style{Height: core.Pt(32), FlexShrink: core.NoShrink, Direction: core.Row, AlignItems: core.AlignCenter, Gap: 16, Wrap: core.Wrap},
+	toolbarRow := core.View{
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink, Wrap: core.Wrap, RowGap: 6, ColumnGap: 8},
 		Children: []core.Node{
-			checkbox("sign.detached", "chk-detached", func(st *corelib.State) bool { return st.Settings.Detached },
-				func(v bool) map[string]any { return map[string]any{"detached": v} }),
-			checkbox("sign.skipSigned", "chk-skip", func(st *corelib.State) bool { return st.Settings.SkipSigned },
-				func(v bool) map[string]any { return map[string]any{"skip_signed": v} }),
-			checkbox("set.backup", "chk-sign-backup", func(st *corelib.State) bool { return st.Settings.Backup },
-				func(v bool) map[string]any { return map[string]any{"backup": v} }),
-			driverCrossCheck,
-			driverHint,
+			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, RowGap: 6, ColumnGap: 8}, Children: []core.Node{
+				signCertSelect,
+				checkbox("sign.detached", "chk-detached", func(st *corelib.State) bool { return st.Settings.Detached },
+					func(v bool) map[string]any { return map[string]any{"detached": v} }),
+				checkbox("sign.skipSigned", "chk-skip", func(st *corelib.State) bool { return st.Settings.SkipSigned },
+					func(v bool) map[string]any { return map[string]any{"skip_signed": v} }),
+				checkbox("set.backup", "chk-sign-backup", func(st *corelib.State) bool { return st.Settings.Backup },
+					func(v bool) map[string]any { return map[string]any{"backup": v} }),
+				driverHint,
+			}},
+			fileButtons,
 		},
 	}
 
@@ -565,8 +548,7 @@ func (a *App) signPage() core.Node {
 	return core.View{
 		Style: core.Style{Height: core.Pct(100), Gap: 8},
 		Children: []core.Node{
-			headerRow,
-			optionsRow,
+			toolbarRow,
 			filePanel,
 		},
 	}
@@ -673,6 +655,23 @@ func (a *App) savePasswordInput() {
 	a.savedNote.Set(true)
 }
 
+// chooseBackgroundImage 让用户选一张本地图片作为透明模式背景。
+func (a *App) chooseBackgroundImage() {
+	a.cx.PickFiles(core.PickFilesOptions{
+		Types:     []string{"image/*"},
+		TypesName: a.tr("set.bgImages"),
+		Title:     a.tr("set.bgPickTitle"),
+	}, func(files []core.File, err error) {
+		if err != nil || len(files) == 0 || files[0].Path == "" {
+			return
+		}
+		path := files[0].Path
+		a.cx.Post(func() {
+			a.cmd("settings.save", map[string]any{"background_image": path})
+		})
+	})
+}
+
 func (a *App) settingsPage() core.Node {
 	serverInput := a.input("set-server", a.setServer.Get, a.setServer.Set, func() string { return a.tr("set.server") }, false,
 		nil, a.saveSettingsInputs, nil, 0, 34)
@@ -768,12 +767,12 @@ func (a *App) settingsPage() core.Node {
 				}, 13, core.FontWeightMedium, func(p palette) core.Color { return p.Text }),
 			}},
 		}},
-		core.View{Style: core.Style{Gap: 8}, Children: []core.Node{
+		core.View{Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter}, Children: []core.Node{
 			label("set.userQuota"),
 			a.quotaProgress("quota.daily",
-				func() int { return a.st().Quota.DailyUsed }, func() int { return a.st().Quota.DailyQuota }, false),
+				func() int { return a.st().Quota.DailyUsed }, func() int { return a.st().Quota.DailyQuota }, true),
 			a.quotaProgress("quota.total",
-				func() int { return a.st().Quota.TotalUsed }, func() int { return a.st().Quota.TotalQuota }, false),
+				func() int { return a.st().Quota.TotalUsed }, func() int { return a.st().Quota.TotalQuota }, true),
 		}},
 	)
 
@@ -961,11 +960,61 @@ func (a *App) settingsPage() core.Node {
 			core.Style{Padding: core.Symmetric(2, 8), MinHeight: core.Pt(22)})
 	}}
 
+	transparentCheck := ui.Checkbox{
+		TestID:   "chk-transparent",
+		Checked:  func() bool { return a.st().Settings.TransparentMode },
+		OnChange: func(v bool) { a.cmd("settings.save", map[string]any{"transparent_mode": v}) },
+		TextFunc: func() string { return a.tr("set.transparent") },
+		Style:    core.Style{FontSize: 13},
+	}
+	bgName := func() string {
+		path := a.st().Settings.BackgroundImage
+		if path == "" {
+			return a.tr("set.bgNone")
+		}
+		if i := strings.LastIndexAny(path, `/\`); i >= 0 && i+1 < len(path) {
+			return path[i+1:]
+		}
+		return path
+	}
+	bgRow := core.View{Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter}, Children: []core.Node{
+		core.View{
+			Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Height: core.Pt(32), Padding: core.Symmetric(0, 10),
+				CornerRadius: 6, BorderWidth: 1, JustifyContent: core.JustifyCenter},
+			StyleFunc: func() core.Style {
+				p := a.pal()
+				return core.Style{Background: p.InputBg, BorderColor: p.BorderStrong}
+			},
+			Children: []core.Node{core.Text{
+				ContentFunc: bgName,
+				MaxLines:    1,
+				Style:       core.Style{FontSize: 12, FontFamily: core.FontMonospace},
+				StyleFunc: func() core.Style {
+					if a.st().Settings.BackgroundImage == "" {
+						return core.Style{Color: a.pal().Faint}
+					}
+					return core.Style{Color: a.pal().Text}
+				},
+			}},
+		},
+		withID(a.smallIconButton(lucide.Image, func() string { return a.tr("set.bgPick") }, a.chooseBackgroundImage,
+			func() bool { return !a.st().Settings.TransparentMode || a.st().Busy }, 100, 32), "btn-bg-image"),
+		withID(a.smallIconButton(lucide.X, func() string { return a.tr("set.bgClear") }, func() {
+			a.cmd("settings.save", map[string]any{"background_image": ""})
+		}, func() bool { return a.st().Settings.BackgroundImage == "" }, 68, 32), "btn-bg-clear"),
+	}}
+
 	uiCard := sectionCard(lucide.Languages, "set.ui", savedBadge,
 		core.View{Style: core.Style{Direction: core.Row, Gap: 14}, Children: []core.Node{
 			field("set.lang", langSelect),
 			field("set.theme", themeSelect),
 		}},
+		a.hairline(func(p palette) core.Color { return p.Border }),
+		core.View{Style: core.Style{Direction: core.Row, Gap: 10, AlignItems: core.AlignCenter, Wrap: core.Wrap}, Children: []core.Node{
+			transparentCheck,
+			a.i18n("set.transparentHint", 11, core.FontWeightNormal, func(p palette) core.Color { return p.Faint }),
+		}},
+		field("set.bgImage", bgRow),
 	)
 
 	// 软件信息

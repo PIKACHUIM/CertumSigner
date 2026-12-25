@@ -427,7 +427,6 @@ func TestUIWorkflow(t *testing.T) {
 	if !app.Find("id:chk-driver-cross").Props.Disabled {
 		t.Fatalf("非驱动交叉 CA 证书不应允许勾选驱动交叉签名")
 	}
-	app.Find("text:/仅支持驱动交叉 CA 签发的证书/")
 	// 备份原文件与设置页同步
 	app.Press("id:chk-sign-backup")
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Backup }, "签名页开启备份原文件")
@@ -748,6 +747,23 @@ func TestUIWorkflow(t *testing.T) {
 	app.WaitFor("id:set-theme-0", 2*time.Second)
 	app.Press("id:set-theme-0")
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Theme == "auto" }, "主题下拉选择跟随系统")
+
+	// 界面：透明模式开关与自定义背景图片入口
+	app.WaitFor("id:chk-transparent", 2*time.Second)
+	app.WaitFor("id:btn-bg-image", 2*time.Second)
+	app.WaitFor("id:btn-bg-clear", 2*time.Second)
+	app.Press("id:chk-transparent")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.TransparentMode }, "开启透明模式")
+	bgPath, _ := filepath.Abs(filepath.Join("assets", "Icon.png"))
+	if ok, msg, err := corelib.Command("settings.save", map[string]any{"background_image": bgPath}); err != nil || !ok {
+		t.Fatalf("设置背景图片失败：%v %s", err, msg)
+	}
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.BackgroundImage == bgPath }, "保存背景图片路径")
+	app.WaitFor("id:app-bg-image", 3*time.Second)
+	app.Press("id:btn-bg-clear")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.BackgroundImage == "" }, "清除背景图片")
+	app.Press("id:chk-transparent")
+	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.TransparentMode }, "关闭透明模式")
 
 	// 12 种语言：切到日本語，许可页文案也随之切换，再切回简体中文
 	app.Press("id:set-lang")

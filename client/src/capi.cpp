@@ -1675,6 +1675,12 @@ std::string cmd_settings_save(const Json &payload) {
     if (payload.find("detached")) s.settings.detached = get_bool(payload, "detached", s.settings.detached);
     if (const Json *value = payload.find("lang"); value && value->type == Json::Type::String) s.settings.lang = value->text;
     if (const Json *value = payload.find("theme"); value && value->type == Json::Type::String) s.settings.theme = value->text;
+    if (payload.find("transparent_mode")) {
+        s.settings.transparent_mode = get_bool(payload, "transparent_mode", s.settings.transparent_mode);
+    }
+    if (const Json *value = payload.find("background_image"); value && value->type == Json::Type::String) {
+        s.settings.background_image = value->text;
+    }
 
     std::string err;
     if (!save_settings(s.settings, err)) {
@@ -2182,6 +2188,8 @@ Json snapshot_settings_l() {
     jput(out, "saved_password", jstr(s.settings.remember_password ? s.settings.password : std::string()));
     jput(out, "lang", jstr(s.settings.lang));
     jput(out, "theme", jstr(s.settings.theme));
+    jput(out, "transparent_mode", jbool(s.settings.transparent_mode));
+    jput(out, "background_image", jstr(s.settings.background_image));
     jput(out, "username", jstr(s.settings.username));
     jput(out, "key_name", jstr(s.settings.key_name));
     jput(out, "session_token", jstr(s.settings.session_token));

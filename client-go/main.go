@@ -95,6 +95,10 @@ type App struct {
 	polling         bool
 	captchaSVG      string
 	captchaParsed   *core.SVG
+	bgPath          string
+	bgMod           time.Time
+	bgData          []byte
+	lastGlass       int
 }
 
 var gApp *App
@@ -105,6 +109,8 @@ func main() {
 	nsgo.Run(Root,
 		nsgo.WindowSize(1060, 740),
 		nsgo.WindowConstraints(core.WindowConstraints{MinWidth: 1060, MinHeight: 740}),
+		// 先以系统材质开窗，设置里的透明模式开启时才能实时切到毛玻璃
+		nsgo.WindowMaterial(core.WindowMaterialAcrylic),
 	)
 }
 
@@ -150,6 +156,7 @@ func Root(cx *core.Scope) core.Node {
 	a.sidebarOpen = core.NewSignal(cx, false)
 	a.keyDialogOpen = core.NewSignal(cx, false)
 	a.lastDark = -1
+	a.lastGlass = 0
 
 	desktop.SetTitle(cx, "CertumSigner")
 	desktop.OnOpenFiles(cx, func(paths []string) {
@@ -179,6 +186,14 @@ func Root(cx *core.Scope) core.Node {
 		a.cx.AfterFunc(120*time.Millisecond, func() {
 			a.refreshNow()
 			a.schedulePoll(120 * time.Millisecond)
+		})
+		// 窗口挂载后再同步一次毛玻璃材质，避免启动时在窗口创建前调用被忽略
+		a.cx.AfterFunc(350*time.Millisecond, func() {
+			if a.transparentMode() {
+				desktop.SetWindowMaterial(a.cx, core.WindowMaterialAcrylic)
+			} else {
+				desktop.SetWindowMaterial(a.cx, core.WindowMaterialNone)
+			}
 		})
 		var tick func()
 		tick = func() {
@@ -310,6 +325,20 @@ func (a *App) applySnapshot(st corelib.State, events []corelib.Event) {
 			if !st.Settings.RememberPassword {
 				a.setPassword.Set("")
 			}
+		}
+	}
+
+	// 透明模式切换：开=毛玻璃材质，关=系统默认不透明窗口
+	glass := 0
+	if st.Settings.TransparentMode {
+		glass = 1
+	}
+	if glass != a.lastGlass {
+		a.lastGlass = glass
+		if glass == 1 {
+			desktop.SetWindowMaterial(a.cx, core.WindowMaterialAcrylic)
+		} else {
+			desktop.SetWindowMaterial(a.cx, core.WindowMaterialNone)
 		}
 	}
 
@@ -507,10 +536,44 @@ func (a *App) dark() bool {
 }
 
 func (a *App) pal() palette {
+	base, dark := lightPalette, false
 	if a.dark() {
-		return darkPalette
+		base, dark = darkPalette, true
 	}
-	return lightPalette
+	st := a.st()
+	if st != nil && st.Settings.TransparentMode {
+		return translucent(base, dark)
+	}
+	return base
+}
+
+func (a *App) transparentMode() bool {
+	st := a.st()
+	return st != nil && st.Settings.TransparentMode
+}
+
+// backgroundImageData 读取自定义背景图片并按路径/修改时间缓存，避免每帧重读磁盘。
+func (a *App) backgroundImageData() []byte {
+	st := a.st()
+	if st == nil || st.Settings.BackgroundImage == "" {
+		a.bgPath, a.bgData = "", nil
+		return nil
+	}
+	path := st.Settings.BackgroundImage
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() {
+		a.bgPath, a.bgData = "", nil
+		return nil
+	}
+	if a.bgPath != path || !info.ModTime().Equal(a.bgMod) {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			a.bgPath, a.bgData = "", nil
+			return nil
+		}
+		a.bgPath, a.bgData, a.bgMod = path, data, info.ModTime()
+	}
+	return a.bgData
 }
 
 func (a *App) tr(key string) string { return trIn(a.lang(), key) }

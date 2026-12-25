@@ -6,7 +6,7 @@ libraries:
   windows_x64:
     - name: certumcore.dll
       path: lib/windows-x64/certumcore.dll
-      sha256: "844abc84e441caa1108c61e4dd94702e24e7b38ccc74699d3332f917a061cb93"
+      sha256: "21b8ad849bba07e0bf58ca9959f917206fb9fb57a7f81bdb6f732c2336b2547e"
       licenses: [licenses/LICENSE]
   linux_arm64: []
   linux_x64: []

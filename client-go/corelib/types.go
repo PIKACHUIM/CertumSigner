@@ -21,6 +21,8 @@ type Settings struct {
 	SavedPassword    string   `json:"saved_password"`
 	Lang             string   `json:"lang"`
 	Theme            string   `json:"theme"`
+	TransparentMode  bool     `json:"transparent_mode"`
+	BackgroundImage  string   `json:"background_image"`
 	Username         string   `json:"username"`
 	KeyName          string   `json:"key_name"`
 	SessionToken     string   `json:"session_token"`

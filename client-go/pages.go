@@ -15,11 +15,51 @@ func (a *App) rootView() core.Node {
 		return a.bootErrorView()
 	}
 	return core.View{
-		Style: core.Style{Width: core.Pct(100), Height: core.Pct(100)},
+		Style: core.Style{Width: core.Pct(100), Height: core.Pct(100), Position: core.Relative},
 		StyleFunc: func() core.Style {
 			return core.Style{Background: a.pal().Bg}
 		},
 		Children: []core.Node{
+			core.Show{
+				When: func() bool {
+					st := a.st()
+					return st != nil && st.Settings.TransparentMode && st.Settings.BackgroundImage != ""
+				},
+				Then: func(cx *core.Scope) core.Node {
+					return core.Image{
+						SourceFunc: func() core.ImageSource {
+							data := a.backgroundImageData()
+							if len(data) == 0 {
+								return core.ImageSource{}
+							}
+							return core.ImageSource{Data: data}
+						},
+						ResizeMode: core.Cover,
+						Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(0),
+							Width: core.Pct(100), Height: core.Pct(100)},
+						TestID: "app-bg-image",
+					}
+				},
+			},
+			// 背景图片上叠一层轻色遮罩，避免半透明卡片和文字看不清
+			core.Show{
+				When: func() bool {
+					st := a.st()
+					return st != nil && st.Settings.TransparentMode && st.Settings.BackgroundImage != ""
+				},
+				Then: func(cx *core.Scope) core.Node {
+					return core.View{
+						Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(0),
+							Width: core.Pct(100), Height: core.Pct(100)},
+						StyleFunc: func() core.Style {
+							if a.dark() {
+								return core.Style{Background: core.RGBA(0x0F1115, 0.42)}
+							}
+							return core.Style{Background: core.RGBA(0xFFFFFF, 0.32)}
+						},
+					}
+				},
+			},
 			core.Show{
 				When: func() bool { return a.st().Page == "login" },
 				Then: func(cx *core.Scope) core.Node { return a.loginScreen() },
@@ -771,6 +811,12 @@ func (a *App) topBar() core.Node {
 					title, _ := pageMeta(a.st().Page)
 					return a.tr(title)
 				}, 18, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
+				core.Show{When: func() bool { return a.st().Page == "sign" }, Then: func(cx *core.Scope) core.Node {
+					return a.badge(func() string { return itoa(len(a.st().Files)) },
+						func(p palette) core.Color { return p.Muted },
+						func(p palette) core.Color { return p.Hover },
+						core.Style{Padding: core.Symmetric(1, 7), MinHeight: core.Pt(20)})
+				}},
 			}},
 			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4, FlexShrink: core.NoShrink}, Children: []core.Node{
 				actions,
@@ -1435,18 +1481,6 @@ func (a *App) keysPage() core.Node {
 			}},
 		}
 	}
-	quotaPanel := func(labelKey string, dailyUsed, dailyQuota, totalUsed, totalQuota func() int) core.Node {
-		return core.View{
-			Style:     core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 6, Padding: core.Symmetric(9, 12), CornerRadius: 6},
-			StyleFunc: func() core.Style { return core.Style{Background: a.pal().CardAlt} },
-			Children: []core.Node{
-				infoLabel(labelKey),
-				a.quotaProgress("quota.daily", dailyUsed, dailyQuota, true),
-				a.quotaProgress("quota.total", totalUsed, totalQuota, true),
-			},
-		}
-	}
-
 	accountBlock := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(220), Gap: 6}, Children: []core.Node{
 		infoLabel("set.account"),
 		core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, Wrap: core.Wrap}, Children: []core.Node{
@@ -1516,39 +1550,13 @@ func (a *App) keysPage() core.Node {
 			),
 		}},
 	}}
-	credDailyUsed := func() int {
-		if c := a.displayCredential(); c != nil {
-			return c.UsedToday
-		}
-		return 0
-	}
-	credDailyQuota := func() int {
-		if c := a.displayCredential(); c != nil {
-			return c.DailyQuota
-		}
-		return 0
-	}
-	credTotalUsed := func() int {
-		if c := a.displayCredential(); c != nil {
-			return c.UsedTotal
-		}
-		return 0
-	}
-	credTotalQuota := func() int {
-		if c := a.displayCredential(); c != nil {
-			return c.TotalQuota
-		}
-		return 0
-	}
-	quotaRow := core.View{Style: core.Style{Direction: core.Row, Gap: 10, AlignItems: core.AlignStretch}, Children: []core.Node{
-		quotaPanel("set.userQuota",
-			func() int { return a.st().Quota.DailyUsed }, func() int { return a.st().Quota.DailyQuota },
-			func() int { return a.st().Quota.TotalUsed }, func() int { return a.st().Quota.TotalQuota }),
-		core.Show{When: func() bool { return a.displayCredential() != nil }, Then: func(cx *core.Scope) core.Node {
-			return quotaPanel("set.credQuota", credDailyUsed, credDailyQuota, credTotalUsed, credTotalQuota)
-		}},
+	quotaRow := core.View{Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter}, Children: []core.Node{
+		infoLabel("set.userQuota"),
+		a.quotaProgress("quota.daily",
+			func() int { return a.st().Quota.DailyUsed }, func() int { return a.st().Quota.DailyQuota }, true),
+		a.quotaProgress("quota.total",
+			func() int { return a.st().Quota.TotalUsed }, func() int { return a.st().Quota.TotalQuota }, true),
 	}}
-
 	header := core.View{
 		Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignStart,
 			Padding: core.Symmetric(14, 16), FlexShrink: core.NoShrink, Gap: 14},

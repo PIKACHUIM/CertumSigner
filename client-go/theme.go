@@ -44,3 +44,38 @@ var darkPalette = palette{
 	Bad: rgb(0xF97066), BadSoft: rgb(0x3A1715),
 	LogBg: rgb(0x0B0E13), LogText: rgb(0xE2E8F0), LogMuted: rgb(0x94A3B8),
 }
+
+// translucent 返回透明模式使用的半透明配色：窗口底色交给毛玻璃/背景图片，
+// 卡片、侧栏与输入框用不同透明度叠加，保证文字清晰又能透出背景。
+func translucent(base palette, dark bool) palette {
+	p := base
+	p.Bg = core.Transparent
+	if dark {
+		p.Rail = core.RGBA(0x12151B, 0.58)
+		p.Card = core.RGBA(0x161A20, 0.72)
+		p.CardAlt = core.RGBA(0x1B2028, 0.52)
+		p.InputBg = core.RGBA(0x12151B, 0.62)
+		p.Hover = core.RGBA(0xFFFFFF, 0.08)
+		p.Border = core.RGBA(0xFFFFFF, 0.14)
+		p.BorderStrong = core.RGBA(0xFFFFFF, 0.24)
+		p.AccentSoft = core.RGBA(0x172554, 0.78)
+		p.OkSoft = core.RGBA(0x0E2A1E, 0.78)
+		p.WarnSoft = core.RGBA(0x3A2A0F, 0.78)
+		p.BadSoft = core.RGBA(0x3A1715, 0.78)
+		p.LogBg = core.RGBA(0x0B0E13, 0.78)
+	} else {
+		p.Rail = core.RGBA(0xFFFFFF, 0.60)
+		p.Card = core.RGBA(0xFFFFFF, 0.74)
+		p.CardAlt = core.RGBA(0xF9FAFB, 0.55)
+		p.InputBg = core.RGBA(0xFFFFFF, 0.66)
+		p.Hover = core.RGBA(0x101828, 0.06)
+		p.Border = core.RGBA(0x101828, 0.12)
+		p.BorderStrong = core.RGBA(0x101828, 0.20)
+		p.AccentSoft = core.RGBA(0xEFF4FF, 0.84)
+		p.OkSoft = core.RGBA(0xECFDF3, 0.84)
+		p.WarnSoft = core.RGBA(0xFFFAEB, 0.84)
+		p.BadSoft = core.RGBA(0xFEF3F2, 0.84)
+		p.LogBg = core.RGBA(0xF9FAFB, 0.76)
+	}
+	return p
+}

@@ -135,6 +135,9 @@ bool load_settings(Settings &out, std::string &err) {
                 }
             }
             if (theme == "auto" || theme == "dark" || theme == "light") out.theme = theme;
+            out.transparent_mode = root.get_bool("transparent_mode", out.transparent_mode);
+            const std::string background_image = root.get_string("background_image");
+            if (!background_image.empty()) out.background_image = background_image;
             if (!username.empty()) out.username = username;
             if (!key_name.empty()) out.key_name = key_name;
             out.timestamp = root.get_bool("timestamp", out.timestamp);
@@ -212,6 +215,8 @@ bool save_settings(const Settings &settings, std::string &err) {
     root.members.emplace_back("password", json_string(settings.remember_password ? settings.password : std::string()));
     root.members.emplace_back("lang", json_string(settings.lang));
     root.members.emplace_back("theme", json_string(settings.theme));
+    root.members.emplace_back("transparent_mode", json_bool(settings.transparent_mode));
+    root.members.emplace_back("background_image", json_string(settings.background_image));
     root.members.emplace_back("username", json_string(settings.username));
     root.members.emplace_back("key_name", json_string(settings.key_name));
     root.members.emplace_back("session_token", json_string(settings.session_token));
