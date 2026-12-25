@@ -1836,7 +1836,7 @@ std::string cmd_settings_save(const Json &payload) {
         }
     }
     if (const Json *value = payload.find("font_family"); value && value->type == Json::Type::String) {
-        if (value->text == "sarasa" || value->text == "maple") s.settings.font_family = value->text;
+        if (value->text == "sarasa" || value->text == "maple" || value->text == "system") s.settings.font_family = value->text;
     }
     if (payload.find("transparent_mode")) {
         s.settings.transparent_mode = get_bool(payload, "transparent_mode", s.settings.transparent_mode);

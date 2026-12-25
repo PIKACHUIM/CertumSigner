@@ -464,7 +464,7 @@ func (a *App) signPage() core.Node {
 		PopupStyle: core.Style{MinWidth: core.Pt(420)},
 	}
 
-	fileButtons := core.View{Style: core.Style{Direction: core.Row, Gap: 6, FlexShrink: core.NoShrink}, Children: []core.Node{
+	fileButtons := core.View{Style: core.Style{Direction: core.Row, Gap: 6, RowGap: 6, ColumnGap: 6, Wrap: core.Wrap, AlignItems: core.AlignCenter}, Children: []core.Node{
 		withID(a.smallIconButton(lucide.FilePlus, func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 78, 28), "file-add"),
 		withID(a.smallIconButton(lucide.FolderOpen, func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 78, 28), "file-add-dir"),
 		withID(a.smallIconButton(lucide.FileArchive, func() string { return a.tr("sign.genCat") }, a.pickCatalogFiles, func() bool { return a.st().Busy }, 80, 28), "file-cat"),
@@ -538,9 +538,10 @@ func (a *App) signPage() core.Node {
 		},
 	}
 	toolbarRow := core.View{
-		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink, Wrap: core.Wrap, RowGap: 6, ColumnGap: 8},
+		Style: core.Style{Gap: 8, FlexShrink: core.NoShrink},
 		Children: []core.Node{
-			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, RowGap: 6, ColumnGap: 8}, Children: []core.Node{
+			// 证书与签名选项占满整行，不再被右侧文件按钮挤到换行
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, RowGap: 6, ColumnGap: 10}, Children: []core.Node{
 				signCertSelect,
 				checkWithInfo("sign.detached", "chk-detached", "sign.detachedHint",
 					func(st *corelib.State) bool { return st.Settings.Detached },
@@ -1173,13 +1174,18 @@ func (a *App) settingsPage() core.Node {
 			return []ui.Option[string]{
 				{Value: "sarasa", Label: a.tr("font.sarasa")},
 				{Value: "maple", Label: a.tr("font.maple")},
+				{Value: "system", Label: a.tr("font.system")},
 			}
 		},
 		Value: func() string {
-			if a.st().Settings.FontFamily == "maple" {
+			switch a.st().Settings.FontFamily {
+			case "maple":
 				return "maple"
+			case "system":
+				return "system"
+			default:
+				return "sarasa"
 			}
-			return "sarasa"
 		},
 		OnChange: func(v string) {
 			a.cmd("settings.save", map[string]any{"font_family": v})
@@ -1257,14 +1263,19 @@ func (a *App) settingsPage() core.Node {
 	)
 
 	// 软件信息
-	aboutCard := sectionCard(lucide.Info, "set.about", nil,
-		core.View{Style: core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter}, Children: []core.Node{
-			a.appLogo(44, 24),
-			core.View{Style: core.Style{Gap: 2}, Children: []core.Node{
-				a.rawText("CertumSigner", 16, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
-				a.i18n("set.version", 12, core.FontWeightNormal, func(p palette) core.Color { return p.Faint }),
-			}},
+	aboutHeader := core.View{Style: core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter}, Children: []core.Node{
+		a.appLogo(44, 24),
+		core.View{TestID: "set-about-version", Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+			a.rawText("CertumSigner", 16, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
+			core.Text{
+				ContentFunc: func() string { return a.tr("set.version") },
+				Style:       core.Style{FontSize: 12, LineHeight: 17},
+				StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Faint} },
+			},
 		}},
+	}}
+	aboutCard := sectionCard(lucide.Info, "set.about", nil,
+		aboutHeader,
 		core.Text{
 			ContentFunc: func() string { return a.tr("set.aboutDesc") },
 			Style:       core.Style{FontSize: 12, LineHeight: 19},

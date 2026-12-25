@@ -487,6 +487,30 @@ func TestUIWorkflow(t *testing.T) {
 	if !app.Find("id:chk-driver-cross").Props.Disabled {
 		t.Fatalf("非驱动交叉 CA 证书不应允许勾选驱动交叉签名")
 	}
+	// 证书与签名选项应排在同一行，文件按钮另起一行且互不重叠
+	centerY := func(f core.Bounds) core.Points { return f.Origin.Y + f.Size.Height/2 }
+	certFrame := app.WaitFor("id:sign-cert", 2*time.Second).WindowFrame()
+	for _, id := range []string{"chk-detached", "chk-skip", "chk-sign-backup", "chk-driver-cross"} {
+		frame := app.WaitFor("id:"+id, 2*time.Second).WindowFrame()
+		diff := centerY(frame) - centerY(certFrame)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 2.5 {
+			t.Fatalf("签名选项 %s 不应换行：选项中心 %.1f，证书中心 %.1f", id, centerY(frame), centerY(certFrame))
+		}
+	}
+	prevRight := core.Points(-1)
+	for _, id := range []string{"file-add", "file-add-dir", "file-cat", "file-remove", "file-clear"} {
+		frame := app.WaitFor("id:"+id, 2*time.Second).WindowFrame()
+		if centerY(frame) <= centerY(certFrame)+2 {
+			t.Fatalf("文件按钮 %s 应位于选项行下方", id)
+		}
+		if prevRight >= 0 && frame.Origin.X < prevRight-1 {
+			t.Fatalf("文件按钮 %s 与上一个按钮重叠", id)
+		}
+		prevRight = frame.Origin.X + frame.Size.Width
+	}
 	// 备份原文件与设置页同步
 	app.Press("id:chk-sign-backup")
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Backup }, "签名页开启备份原文件")
@@ -620,6 +644,15 @@ func TestUIWorkflow(t *testing.T) {
 	}
 	if uf.Origin.Y+uf.Size.Height < cf.Origin.Y+cf.Size.Height {
 		t.Fatalf("左列卡片重叠")
+	}
+	versionFrame := app.WaitFor("id:set-about-version", 2*time.Second).WindowFrame()
+	if versionFrame.Origin.X+versionFrame.Size.Width > af.Origin.X+af.Size.Width+1 {
+		t.Fatalf("关于卡片的版本说明超出卡片右边界：%.1f > %.1f", versionFrame.Origin.X+versionFrame.Size.Width, af.Origin.X+af.Size.Width)
+	}
+	signingFrame := app.WaitFor("id:set-card-signing", 2*time.Second).WindowFrame()
+	tsaBtnFrame := app.WaitFor("id:set-tsa-test", 2*time.Second).WindowFrame()
+	if tsaBtnFrame.Origin.X+tsaBtnFrame.Size.Width > signingFrame.Origin.X+signingFrame.Size.Width+1 {
+		t.Fatalf("时间戳测速按钮超出卡片右边界：%.1f > %.1f", tsaBtnFrame.Origin.X+tsaBtnFrame.Size.Width, signingFrame.Origin.X+signingFrame.Size.Width)
 	}
 	app.Press("id:chk-ignore-usage")
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.IgnoreUsage }, "开启无视证书签名类型限制")
@@ -766,6 +799,10 @@ func TestUIWorkflow(t *testing.T) {
 	app.Press("id:set-font-1")
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.FontFamily == "maple" }, "切换 Maple Mono CN 字体")
 	app.Press("id:set-font")
+	app.WaitFor("id:set-font-2", 2*time.Second)
+	app.Press("id:set-font-2")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.FontFamily == "system" }, "切换到系统默认字体")
+	app.Press("id:set-font")
 	app.WaitFor("id:set-font-0", 2*time.Second)
 	app.Press("id:set-font-0")
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.FontFamily == "sarasa" }, "切回更纱黑体")
@@ -884,6 +921,49 @@ func TestUIWorkflow(t *testing.T) {
 	app.WaitFor("text:/ライセンス全文/", 2*time.Second)
 	app.Press("id:lic-back")
 	app.WaitFor("id:algo-sha1", 2*time.Second)
+	// 俄语长文案：设置页卡片内容不越界，签名页选项不换行、按钮不重叠
+	app.Press("id:set-lang")
+	app.WaitFor("id:set-lang-10", 2*time.Second)
+	app.Press("id:set-lang-10")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Lang == "ru" }, "语言下拉选择俄语")
+	ruAbout := app.WaitFor("id:set-card-about", 2*time.Second).WindowFrame()
+	ruVersion := app.WaitFor("id:set-about-version", 2*time.Second).WindowFrame()
+	if ruVersion.Origin.X+ruVersion.Size.Width > ruAbout.Origin.X+ruAbout.Size.Width+1 {
+		t.Fatalf("俄语关于说明超出卡片右边界")
+	}
+	ruSigning := app.WaitFor("id:set-card-signing", 2*time.Second).WindowFrame()
+	ruTsa := app.WaitFor("id:set-tsa-test", 2*time.Second).WindowFrame()
+	if ruTsa.Origin.X+ruTsa.Size.Width > ruSigning.Origin.X+ruSigning.Size.Width+1 {
+		t.Fatalf("俄语时间戳按钮超出卡片右边界")
+	}
+	app.Press("id:nav-sign")
+	ruCert := app.WaitFor("id:sign-cert", 2*time.Second).WindowFrame()
+	for _, id := range []string{"chk-detached", "chk-skip", "chk-sign-backup", "chk-driver-cross"} {
+		frame := app.WaitFor("id:"+id, 2*time.Second).WindowFrame()
+		diff := centerY(frame) - centerY(ruCert)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 2.5 {
+			t.Fatalf("俄语签名选项 %s 换行了", id)
+		}
+	}
+	ruPrevRight := core.Points(-1)
+	var ruLastRight core.Points
+	for _, id := range []string{"file-add", "file-add-dir", "file-cat", "file-remove", "file-clear"} {
+		frame := app.WaitFor("id:"+id, 2*time.Second).WindowFrame()
+		if ruPrevRight >= 0 && frame.Origin.X < ruPrevRight-1 {
+			t.Fatalf("俄语文件按钮 %s 与上一个按钮重叠", id)
+		}
+		ruPrevRight = frame.Origin.X + frame.Size.Width
+		ruLastRight = ruPrevRight
+	}
+	ruDrop := app.WaitFor("id:drop-zone", 2*time.Second).WindowFrame()
+	if ruLastRight > ruDrop.Origin.X+ruDrop.Size.Width+1 {
+		t.Fatalf("俄语文件按钮超出内容区右边界")
+	}
+	app.Press("id:nav-settings")
+	app.WaitFor("id:set-lang", 2*time.Second)
 	app.Press("id:set-lang")
 	app.WaitFor("id:set-lang-0", 2*time.Second)
 	app.Press("id:set-lang-0")

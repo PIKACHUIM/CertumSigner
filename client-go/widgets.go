@@ -190,7 +190,7 @@ func (a *App) smallIconButton(svg func() *core.SVG, label func() string, onPress
 		},
 		OnMouseEnter: func(core.MouseEvent) { hovered.Set(true) },
 		OnMouseLeave: func(core.MouseEvent) { hovered.Set(false) },
-		Style:        core.Style{Width: core.Pt(width), Height: core.Pt(height), FlexShrink: core.NoShrink},
+		Style:        core.Style{MinWidth: core.Pt(width), Height: core.Pt(height), Padding: core.Symmetric(0, 8), FlexShrink: core.NoShrink},
 		StyleFunc: func() core.Style {
 			p := a.pal()
 			out := core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,

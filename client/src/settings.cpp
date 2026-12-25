@@ -141,7 +141,7 @@ bool load_settings(Settings &out, std::string &err) {
                 out.theme_preset = preset;
             }
             const std::string font_family = root.get_string("font_family");
-            if (font_family == "sarasa" || font_family == "maple") out.font_family = font_family;
+            if (font_family == "sarasa" || font_family == "maple" || font_family == "system") out.font_family = font_family;
             out.transparent_mode = root.get_bool("transparent_mode", out.transparent_mode);
             const std::string background_image = root.get_string("background_image");
             if (!background_image.empty()) out.background_image = background_image;

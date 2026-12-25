@@ -202,6 +202,7 @@ var texts = []textRow{
 	{"set.font", "字体", "Font"},
 	{"font.sarasa", "更纱黑体", "Sarasa Gothic"},
 	{"font.maple", "Maple Mono CN", "Maple Mono CN"},
+	{"font.system", "系统默认", "System default"},
 	{"theme.minimal", "简约", "Minimal"},
 	{"theme.executive", "商务", "Executive"},
 	{"theme.tech", "科技", "Tech"},

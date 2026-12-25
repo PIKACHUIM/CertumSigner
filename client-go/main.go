@@ -566,10 +566,17 @@ func (a *App) pal() palette {
 
 func (a *App) fontFamily() string {
 	st := a.st()
-	if st != nil && st.Settings.FontFamily == "maple" {
-		return a.mapleFont
+	if st == nil {
+		return a.sarasaFont
 	}
-	return a.sarasaFont
+	switch st.Settings.FontFamily {
+	case "system":
+		return ""
+	case "maple":
+		return a.mapleFont
+	default:
+		return a.sarasaFont
+	}
 }
 
 func (a *App) transparentMode() bool {
