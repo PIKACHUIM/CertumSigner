@@ -88,7 +88,7 @@ var texts = []textRow{
 	{"keys.revealedBody", "已保存到本机；旧值立即失效，请在其他设备上重新换发。",
 		"Saved on this machine. The old secret no longer works — rotate again on your other devices."},
 
-	{"sign.title", "签名", "Sign"},
+	{"sign.title", "文件签名", "Sign files"},
 	{"sign.sub", "拖入文件或点击上传，批量签名后写回原文件", "Drop files or click to upload, then sign the whole batch"},
 	{"sign.drop", "拖拽文件到这里，或点击上传", "Drop files here, or click to upload"},
 	{"sign.dropHint", "支持 PE / Office / PDF / JAR / APK / .ko / .cat / RPM / DEB / AppImage 等，可一次添加多个",
@@ -130,7 +130,7 @@ var texts = []textRow{
 	{"sign.noFile", "请先在列表里选择文件", "Select a file in the list first"},
 	{"sign.cross", "交叉签名", "Cross-signed"},
 
-	{"log.title", "日志", "Log"},
+	{"log.title", "签名日志", "Signing log"},
 	{"log.sub", "签名、校验与时间戳的完整输出都记在这里", "Everything the signer and verifier print"},
 	{"log.empty", "还没有日志", "Nothing logged yet"},
 
@@ -162,7 +162,7 @@ var texts = []textRow{
 	{"details.hint", "双击文件可打开系统「属性 - 数字签名」", "Double-click a file to open Properties - Digital Signatures"},
 	{"details.scroll", "滚轮或 ↑↓ 查看更多", "Scroll or press ↑↓ for more"},
 
-	{"set.title", "设置", "Settings"},
+	{"set.title", "系统设置", "Settings"},
 	{"set.sub", "连接、签名选项与界面偏好都保存在本机", "Connection, signing options and appearance are stored locally"},
 	{"set.conn", "连接", "Connection"},
 	{"set.server", "平台地址", "Server URL"},
@@ -255,6 +255,9 @@ var texts = []textRow{
 	{"keys.switchCancel", "取消", "Cancel"},
 	{"quota.used", "已用 %d / 总计 %d / 可用 %d", "Used %d / %d total / %d left"},
 	{"quota.unlimited", "已用 %d / 不限", "Used %d / unlimited"},
+	{"quota.daily", "每日", "Daily"},
+	{"quota.total", "累计", "Total"},
+	{"quota.compact", "已用 %d/%d · 可用 %d", "Used %d/%d · %d left"},
 	{"usage.code", "代码签名", "Code signing"},
 	{"usage.document", "文档签名", "Document signing"},
 	{"usage.digest", "摘要 / 分离签名 / 安装包", "Digest / detached / packages"},

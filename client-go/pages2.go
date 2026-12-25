@@ -417,17 +417,17 @@ func (a *App) signPage() core.Node {
 			}},
 			a.growSpacer(),
 			core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: []core.Node{
-				withID(a.smallButton(func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 72, 28), "file-add"),
-				withID(a.smallButton(func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 72, 28), "file-add-dir"),
-				withID(a.smallButton(func() string { return a.tr("sign.remove") }, func() {
+				withID(a.smallIconButton(lucide.FilePlus, func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 86, 28), "file-add"),
+				withID(a.smallIconButton(lucide.FolderOpen, func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 86, 28), "file-add-dir"),
+				withID(a.smallIconButton(lucide.X, func() string { return a.tr("sign.remove") }, func() {
 					idx := a.selectedFile.Get()
 					if idx >= 0 && idx < len(a.st().Files) {
 						a.cmd("files.remove", map[string]any{"index": idx})
 					}
-				}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 54, 28), "file-remove"),
-				withID(a.smallButton(func() string { return a.tr("sign.clear") }, func() {
+				}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 64, 28), "file-remove"),
+				withID(a.smallIconButton(lucide.Eraser, func() string { return a.tr("sign.clear") }, func() {
 					a.cmd("files.clear", nil)
-				}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 54, 28), "file-clear"),
+				}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 64, 28), "file-clear"),
 			}},
 		},
 	}
@@ -686,12 +686,12 @@ func (a *App) settingsPage() core.Node {
 		Children: []core.Node{
 			core.Show{When: func() bool { return !a.showKey.Get() }, Then: func(cx *core.Scope) core.Node { return keyInputPlain(true) }},
 			core.Show{When: func() bool { return a.showKey.Get() }, Then: func(cx *core.Scope) core.Node { return keyInputPlain(false) }},
-			withID(a.smallButton(func() string {
+			withID(a.smallIconButton(lucide.Eye, func() string {
 				if a.showKey.Get() {
 					return a.tr("common.hide")
 				}
 				return a.tr("common.show")
-			}, func() { a.showKey.Set(!a.showKey.Get()) }, nil, 58, 34), "set-show-key"),
+			}, func() { a.showKey.Set(!a.showKey.Get()) }, nil, 74, 34), "set-show-key"),
 		},
 	}
 
@@ -715,7 +715,9 @@ func (a *App) settingsPage() core.Node {
 			head = append(head, right)
 		}
 		body := append([]core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: head}}, children...)
-		return a.card(core.Style{Padding: core.All(18), Gap: 12}, body...)
+		card := a.card(core.Style{Padding: core.All(18), Gap: 12}, body...)
+		card.TestID = "set-card-" + strings.TrimPrefix(titleKey, "set.")
+		return card
 	}
 
 	// 连接
@@ -766,14 +768,12 @@ func (a *App) settingsPage() core.Node {
 				}, 13, core.FontWeightMedium, func(p palette) core.Color { return p.Text }),
 			}},
 		}},
-		core.View{Style: core.Style{Gap: 3}, Children: []core.Node{
+		core.View{Style: core.Style{Gap: 8}, Children: []core.Node{
 			label("set.userQuota"),
-			a.text(func() string {
-				st := a.st()
-				lang := a.lang()
-				return quotaText(lang, st.Quota.DailyUsed, st.Quota.DailyQuota) + "  ·  " +
-					quotaText(lang, st.Quota.TotalUsed, st.Quota.TotalQuota)
-			}, 12, core.FontWeightNormal, func(p palette) core.Color { return p.Muted }),
+			a.quotaProgress("quota.daily",
+				func() int { return a.st().Quota.DailyUsed }, func() int { return a.st().Quota.DailyQuota }, false),
+			a.quotaProgress("quota.total",
+				func() int { return a.st().Quota.TotalUsed }, func() int { return a.st().Quota.TotalQuota }, false),
 		}},
 	)
 
@@ -848,7 +848,7 @@ func (a *App) settingsPage() core.Node {
 		LabelFunc: func() string { return a.tr("set.ts") },
 		Style:     core.Style{Width: core.Pt(170), Height: core.Pt(34), FontSize: 13},
 	}
-	tsaTestBtn := withID(a.smallButton(func() string {
+	tsaTestBtn := withID(a.smallIconButton(lucide.Play, func() string {
 		if a.st().TSAProbe.Active {
 			return a.tr("set.tsTesting")
 		}
@@ -858,7 +858,7 @@ func (a *App) settingsPage() core.Node {
 	}, func() bool {
 		st := a.st()
 		return !st.Settings.Timestamp || st.TSAProbe.Active
-	}, 78, 34), "set-tsa-test")
+	}, 88, 34), "set-tsa-test")
 	tsaProbeText := core.Show{
 		When: func() bool {
 			return !a.st().TSAProbe.Active && (a.st().TSAProbe.URL != "" || a.st().TSAProbe.Error != "")
@@ -996,24 +996,39 @@ func (a *App) settingsPage() core.Node {
 		},
 		a.hairline(func(p palette) core.Color { return p.Border }),
 		core.View{Style: core.Style{Direction: core.Row, Gap: 8, Wrap: core.Wrap, AlignItems: core.AlignCenter}, Children: []core.Node{
-			withID(a.btn(func() string { return a.tr("set.license") }, func() {
+			withID(a.btnWithIcon(lucide.ScrollText, func() string { return a.tr("set.license") }, func() {
 				a.cmd("page.set", map[string]any{"page": "license"})
 			}, "outline", nil, 12, core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12)}), "btn-license"),
-			withID(a.btn(func() string { return a.tr("set.project") }, func() {
+			withID(a.btnWithIcon(lucide.ExternalLink, func() string { return a.tr("set.project") }, func() {
 				a.cx.OpenURL("https://github.com/PIKACHUIM/CertumSigner", nil)
 			}, "outline", nil, 12, core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12)}), "btn-project"),
-			withID(a.btn(func() string { return a.tr("set.relogin") }, a.confirmRelogin, "ghost", nil, 12,
+			withID(a.btnWithIcon(lucide.LogOut, func() string { return a.tr("set.relogin") }, a.confirmRelogin, "ghost", nil, 12,
 				core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12)}), "btn-relogin"),
 		}},
 	)
 
-	leftCol := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 12}, Children: []core.Node{connCard, uiCard}}
-	rightCol := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 12}, Children: []core.Node{signingCard, aboutCard}}
+	// 左右两列各自撑满页面：顶部卡片保持自然高度，底部卡片吃掉剩余空间，
+	// 这样两列最终高度一致且占满整页，又不强迫同一行的卡片等高。
+	growCard := func(node core.Node) core.Node {
+		if view, ok := node.(core.View); ok {
+			view.Style.FlexGrow = 1
+			view.Style.MinHeight = core.Pt(0)
+			return view
+		}
+		return node
+	}
+	leftCol := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Height: core.Pct(100), MinHeight: core.Pt(0), Gap: 12},
+		Children: []core.Node{connCard, growCard(uiCard)}}
+	rightCol := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Height: core.Pct(100), MinHeight: core.Pt(0), Gap: 12},
+		Children: []core.Node{signingCard, growCard(aboutCard)}}
 
 	return core.View{
 		Style: core.Style{Height: core.Pct(100)},
 		Children: []core.Node{
-			core.View{Style: core.Style{Direction: core.Row, Gap: 16, AlignItems: core.AlignStart}, Children: []core.Node{leftCol, rightCol}},
+			core.View{
+				Style:    core.Style{Direction: core.Row, Gap: 16, FlexGrow: 1, MinHeight: core.Pt(0), Height: core.Pct(100), AlignItems: core.AlignStretch},
+				Children: []core.Node{leftCol, rightCol},
+			},
 		},
 	}
 }

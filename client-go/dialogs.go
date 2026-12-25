@@ -6,6 +6,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/PIKACHUIM/CertumSigner/client-go/corelib"
@@ -79,6 +80,7 @@ func (a *App) infoDialog() core.Node {
 		Footer: []core.Node{
 			ui.Button{
 				TextFunc: func() string { return a.tr("dialog.ok") },
+				Icon:     lucide.Check,
 				Variant:  ui.ButtonPrimary,
 				OnPress:  func() { a.infoOpen.Set(false) },
 				TestID:   "info-ok",
@@ -245,6 +247,7 @@ func (a *App) detailsDialog() core.Node {
 		Footer: []core.Node{
 			ui.Button{
 				TextFunc: func() string { return a.tr("details.close") },
+				Icon:     lucide.X,
 				Variant:  ui.ButtonSecondary,
 				OnPress:  a.closeDetails,
 				TestID:   "details-close",
@@ -287,9 +290,9 @@ func (a *App) keyDialog() core.Node {
 					a.text(a.credLabelText(), 12, core.FontWeightMedium, func(p palette) core.Color { return p.Muted }),
 					core.View{Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter}, Children: []core.Node{
 						credSelect,
-						withID(a.smallButton(func() string { return a.tr("keys.refreshCreds") }, func() {
+						withID(a.smallIconButton(lucide.RefreshCw, func() string { return a.tr("keys.refreshCreds") }, func() {
 							a.cmd("keys.refresh_credentials", nil)
-						}, func() bool { return a.st().Busy }, 72, 34), "key-refresh-creds"),
+						}, func() bool { return a.st().Busy }, 94, 34), "key-refresh-creds"),
 					}},
 				}},
 				core.View{Style: core.Style{Gap: 5}, Children: []core.Node{
@@ -303,12 +306,14 @@ func (a *App) keyDialog() core.Node {
 		Footer: []core.Node{
 			ui.Button{
 				TextFunc: func() string { return a.tr("dialog.cancel") },
+				Icon:     lucide.X,
 				Variant:  ui.ButtonSecondary,
 				OnPress:  func() { a.keyDialogOpen.Set(false) },
 				TestID:   "key-cancel",
 			},
 			ui.Button{
 				TextFunc: func() string { return a.tr("keys.create") },
+				Icon:     lucide.Plus,
 				Variant:  ui.ButtonPrimary,
 				OnPress: func() {
 					if a.keyPassword.Get() == "" {
@@ -366,12 +371,14 @@ func (a *App) passwordDialog() core.Node {
 		Footer: []core.Node{
 			ui.Button{
 				TextFunc: func() string { return a.tr("dialog.cancel") },
+				Icon:     lucide.X,
 				Variant:  ui.ButtonSecondary,
 				OnPress:  close,
 				TestID:   "pass-cancel",
 			},
 			ui.Button{
 				TextFunc: func() string { return a.tr("dialog.ok") },
+				Icon:     lucide.Check,
 				Variant:  ui.ButtonPrimary,
 				OnPress:  a.confirmPassword,
 				TestID:   "pass-ok",
@@ -418,12 +425,14 @@ func (a *App) switchDialog() core.Node {
 		Footer: []core.Node{
 			ui.Button{
 				TextFunc: func() string { return a.tr("keys.switchCancel") },
+				Icon:     lucide.X,
 				Variant:  ui.ButtonSecondary,
 				OnPress:  close,
 				TestID:   "switch-cancel",
 			},
 			ui.Button{
 				TextFunc: func() string { return a.tr("keys.switchKeep") },
+				Icon:     lucide.CircleCheck,
 				Variant:  ui.ButtonOutline,
 				OnPress: func() {
 					target := a.switchTarget.Get()
@@ -434,6 +443,7 @@ func (a *App) switchDialog() core.Node {
 			},
 			ui.Button{
 				TextFunc: func() string { return a.tr("keys.switchForget") },
+				Icon:     lucide.Eraser,
 				Variant:  ui.ButtonDanger,
 				OnPress: func() {
 					target := a.switchTarget.Get()

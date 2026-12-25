@@ -54,9 +54,43 @@ func withID(node core.Node, id string) core.Node {
 
 // btn 标准按钮：primary 蓝底白字，outline 白底描边，danger 红字描边，ghost 无描边。
 func (a *App) btn(label func() string, onPress func(), variant string, disabled func() bool, labelSize core.Points, style core.Style) core.Node {
+	return a.btnWithIcon(nil, label, onPress, variant, disabled, labelSize, style)
+}
+
+// btnWithIcon 带前置图标的按钮，其余外观与 btn 一致。
+func (a *App) btnWithIcon(svg func() *core.SVG, label func() string, onPress func(), variant string, disabled func() bool,
+	labelSize core.Points, style core.Style) core.Node {
 	hovered := core.NewSignal(a.cx, false)
 	pressed := core.NewSignal(a.cx, false)
 	isDisabled := func() bool { return disabled != nil && disabled() }
+	textStyle := func() core.Style {
+		p := a.pal()
+		switch variant {
+		case "primary":
+			return core.Style{Color: p.OnAccent}
+		case "danger":
+			if hovered.Get() && !isDisabled() {
+				return core.Style{Color: p.Bad}
+			}
+			return core.Style{Color: p.Muted}
+		default:
+			return core.Style{Color: p.Text}
+		}
+	}
+	content := make([]core.Node, 0, 2)
+	if svg != nil {
+		content = append(content, core.Icon{
+			SVG:       svg(),
+			Style:     core.Style{Width: core.Pt(labelSize), Height: core.Pt(labelSize), FlexShrink: core.NoShrink},
+			StyleFunc: func() core.Style { return textStyle() },
+		})
+	}
+	content = append(content, core.Text{
+		ContentFunc: label,
+		MaxLines:    1,
+		Style:       core.Style{FontSize: labelSize, FontWeight: core.FontWeightMedium},
+		StyleFunc:   func() core.Style { return textStyle() },
+	})
 	return core.View{
 		Role: core.RoleButton,
 		OnPress: func(core.PressEvent) {
@@ -119,32 +153,34 @@ func (a *App) btn(label func() string, onPress func(), variant string, disabled 
 			}
 			return out
 		},
-		Children: []core.Node{core.Text{
-			ContentFunc: label,
-			MaxLines:    1,
-			Style:       core.Style{FontSize: labelSize, FontWeight: core.FontWeightMedium},
-			StyleFunc: func() core.Style {
-				p := a.pal()
-				switch variant {
-				case "primary":
-					return core.Style{Color: p.OnAccent}
-				case "danger":
-					if hovered.Get() && !isDisabled() {
-						return core.Style{Color: p.Bad}
-					}
-					return core.Style{Color: p.Muted}
-				default:
-					return core.Style{Color: p.Text}
-				}
-			},
-		}},
+		Children: []core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6}, Children: content}},
 	}
 }
 
 // smallButton 工具条上的小按钮（添加 / 移除 / 清空 / 显示密码等）。
 func (a *App) smallButton(label func() string, onPress func(), disabled func() bool, width, height core.Points) core.Node {
+	return a.smallIconButton(nil, label, onPress, disabled, width, height)
+}
+
+// smallIconButton 带前置图标的小按钮。
+func (a *App) smallIconButton(svg func() *core.SVG, label func() string, onPress func(), disabled func() bool,
+	width, height core.Points) core.Node {
 	hovered := core.NewSignal(a.cx, false)
 	isDisabled := func() bool { return disabled != nil && disabled() }
+	content := make([]core.Node, 0, 2)
+	if svg != nil {
+		content = append(content, core.Icon{
+			SVG:       svg(),
+			Style:     core.Style{Width: core.Pt(13), Height: core.Pt(13), FlexShrink: core.NoShrink},
+			StyleFunc: func() core.Style { return core.Style{Color: a.pal().Text} },
+		})
+	}
+	content = append(content, core.Text{
+		ContentFunc: label,
+		MaxLines:    1,
+		Style:       core.Style{FontSize: 12, FontWeight: core.FontWeightMedium},
+		StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Text} },
+	})
 	return core.View{
 		Role: core.RoleButton,
 		OnPress: func(core.PressEvent) {
@@ -167,12 +203,7 @@ func (a *App) smallButton(label func() string, onPress func(), disabled func() b
 			}
 			return out
 		},
-		Children: []core.Node{core.Text{
-			ContentFunc: label,
-			MaxLines:    1,
-			Style:       core.Style{FontSize: 12, FontWeight: core.FontWeightMedium},
-			StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Text} },
-		}},
+		Children: []core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5}, Children: content}},
 	}
 }
 
@@ -260,6 +291,56 @@ func (a *App) spacer(height core.Points) core.Node {
 
 func (a *App) growSpacer() core.Node {
 	return core.View{Style: core.Style{FlexGrow: 1}}
+}
+
+// quotaProgress 配额进度条行：标签 + 进度轨道 + 已用/总计/可用文案。
+// compact 用于凭据列表（10px 字、4px 轨道），否则用于设置页。
+func (a *App) quotaProgress(labelKey string, used func() int, quota func() int, compact bool) core.Node {
+	labelSize := core.Points(12)
+	valueSize := core.Points(11)
+	labelWidth := core.Pt(36)
+	barHeight := core.Points(6)
+	gap := core.Points(8)
+	if compact {
+		labelSize = 10
+		valueSize = 10
+		labelWidth = core.Pt(28)
+		barHeight = 5
+		gap = 6
+	}
+	return core.View{
+		Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Gap: gap},
+		Children: []core.Node{
+			core.Text{
+				ContentFunc: func() string { return a.tr(labelKey) },
+				MaxLines:    1,
+				Style:       core.Style{FontSize: labelSize, FontWeight: core.FontWeightMedium, Width: labelWidth, FlexShrink: core.NoShrink},
+				StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Muted} },
+			},
+			core.View{
+				Style:     core.Style{FlexGrow: 1, MinWidth: core.Pt(16), Height: core.Pt(barHeight), CornerRadius: barHeight / 2, Overflow: core.Hidden},
+				StyleFunc: func() core.Style { return core.Style{Background: a.pal().Border} },
+				Children: []core.Node{core.View{
+					Style: core.Style{Height: core.Pct(100), CornerRadius: barHeight / 2},
+					StyleFunc: func() core.Style {
+						u, q := used(), quota()
+						return core.Style{Width: core.Pct(quotaPercent(u, q)), Background: quotaFillColor(a.pal(), u, q)}
+					},
+				}},
+			},
+			core.Text{
+				ContentFunc: func() string {
+					if compact {
+						return quotaCompactText(a.lang(), used(), quota())
+					}
+					return quotaText(a.lang(), used(), quota())
+				},
+				MaxLines:  1,
+				Style:     core.Style{FontSize: valueSize, FontWeight: core.FontWeightNormal, FlexShrink: core.NoShrink},
+				StyleFunc: func() core.Style { return core.Style{Color: a.pal().Muted} },
+			},
+		},
+	}
 }
 
 func (a *App) hairline(color colorFn) core.View {

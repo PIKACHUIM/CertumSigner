@@ -53,8 +53,10 @@ app.use("*", async (c, next) => {
   if (new URL(c.req.url).protocol === "https:") {
     headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
   }
-  if ((headers.get("content-type") ?? "").includes("text/html") && !headers.has("content-security-policy")) {
-    headers.set("content-security-policy", CSP);
+  if ((headers.get("content-type") ?? "").includes("text/html")) {
+    if (!headers.has("content-security-policy")) headers.set("content-security-policy", CSP);
+    // 页面靠服务端渲染并随部署更新，禁止浏览器/边缘缓存旧页面
+    if (!headers.has("cache-control")) headers.set("cache-control", "no-store");
   }
 
   c.res = new Response(c.res.body, {

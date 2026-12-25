@@ -345,10 +345,12 @@ func TestUIWorkflow(t *testing.T) {
 			len(st.Credentials) == 2 && st.Credentials[1].Usage == "document" && st.Credentials[1].TotalQuota == 300 &&
 			len(st.Credentials[0].Usages) == 2 && st.Credentials[0].Usages[1] == "kernel"
 	}, "登录后同步配额、证书多选用途与用量")
-	app.Find("text:/已用 5 \\/ 总计 100 \\/ 可用 95/")
-	app.Find("text:/总限额：已用 40 \\/ 总计 500 \\/ 可用 460/")
+	app.Find("text:/已用 5\\/100 · 可用 95/")
+	app.Find("text:/已用 40\\/500 · 可用 460/")
 	// 凭据类型支持多选用途，界面展示全部类型
-	app.WaitFor("text:/代码签名 \\/ 内核模块/ >> nth=0", 2*time.Second)
+	app.WaitFor("id:keys-cert-usage >> text:代码签名", 2*time.Second)
+	app.WaitFor("id:keys-cert-usage >> text:内核模块", 2*time.Second)
+	app.WaitFor("id:keys-format-chips >> text:.exe", 2*time.Second)
 
 	// 3. 新建 Key（列表右上角按钮打开弹窗，在证书下拉里选第二张证书 Docs；需要输入密码并勾选记住密码）
 	app.Press("id:key-new")
@@ -537,6 +539,29 @@ func TestUIWorkflow(t *testing.T) {
 	// 勾选「无视证书签名类型限制」后可以添加 PDF
 	app.Press("id:nav-settings")
 	app.WaitFor("id:chk-ignore-usage", 2*time.Second)
+	// 设置页左右两列最终高度一致并撑满页面，不强制同一行卡片等高
+	conn := app.WaitFor("id:set-card-conn", 2*time.Second)
+	uiCard := app.WaitFor("id:set-card-ui", 2*time.Second)
+	about := app.WaitFor("id:set-card-about", 2*time.Second)
+	cf, uf, af := conn.WindowFrame(), uiCard.WindowFrame(), about.WindowFrame()
+	near := func(a, b core.Points) bool {
+		d := a - b
+		if d < 0 {
+			d = -d
+		}
+		return d <= 1.5
+	}
+	leftBottom := uf.Origin.Y + uf.Size.Height
+	rightBottom := af.Origin.Y + af.Size.Height
+	if !near(leftBottom, rightBottom) {
+		t.Fatalf("左右两列底部未对齐：左 %.1f / 右 %.1f", leftBottom, rightBottom)
+	}
+	if leftBottom < 660 {
+		t.Fatalf("卡片未占满页面：底部 %.1f", leftBottom)
+	}
+	if uf.Origin.Y+uf.Size.Height < cf.Origin.Y+cf.Size.Height {
+		t.Fatalf("左列卡片重叠")
+	}
 	app.Press("id:chk-ignore-usage")
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.IgnoreUsage }, "开启无视证书签名类型限制")
 	app.Press("id:nav-sign")
@@ -729,7 +754,7 @@ func TestUIWorkflow(t *testing.T) {
 	app.WaitFor("id:set-lang-3", 2*time.Second)
 	app.Press("id:set-lang-3")
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.Lang == "ja" }, "语言下拉选择日本語")
-	app.WaitFor("id:nav-sign >> text:署名", 2*time.Second)
+	app.WaitFor("text:システム設定", 2*time.Second)
 	app.Press("id:btn-license")
 	app.WaitFor("text:/ライセンス全文/", 2*time.Second)
 	app.Press("id:lic-back")
@@ -769,6 +794,9 @@ func TestUIWorkflow(t *testing.T) {
 	app.Press("id:btn-sidebar-toggle")
 	waitSnapshot(t, func(st corelib.State) bool { return !st.Settings.SidebarCollapsed }, "展开侧边栏并持久化")
 	app.WaitFor("id:nav-sign", 2*time.Second)
+	// 展开后的侧边栏与页面标题都使用四字名称
+	app.WaitFor("id:nav-sign >> text:文件签名", 2*time.Second)
+	app.WaitFor("id:nav-settings >> text:系统设置", 2*time.Second)
 	app.Press("id:btn-sidebar-toggle")
 	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.SidebarCollapsed }, "收起侧边栏并持久化")
 	app.WaitFor("id:nav-settings", 2*time.Second)
