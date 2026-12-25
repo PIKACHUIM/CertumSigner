@@ -411,7 +411,7 @@ func (a *App) signPage() core.Node {
 		return core.View{
 			TestID:  testID,
 			Style:   core.Style{Width: core.Pt(14), Height: core.Pt(14), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
-			Tooltip: core.Text{ContentFunc: func() string { return a.tr(tipKey) }, Style: core.Style{FontSize: 12}},
+			Tooltip: a.tooltipBox(func() string { return a.tr(tipKey) }),
 			Children: []core.Node{
 				a.icon(lucide.Info, 12, func(p palette) core.Color { return p.Muted }),
 			},

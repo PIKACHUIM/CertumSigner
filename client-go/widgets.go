@@ -293,6 +293,21 @@ func (a *App) growSpacer() core.Node {
 	return core.View{Style: core.Style{FlexGrow: 1}}
 }
 
+// tooltipBox 统一的悬浮提示外观：限制最大宽度并自动换行，避免长说明撑满整行。
+func (a *App) tooltipBox(text func() string) core.Node {
+	return core.View{
+		Style: core.Style{MaxWidth: core.Pt(300), Padding: core.Symmetric(7, 11), CornerRadius: 6},
+		StyleFunc: func() core.Style {
+			return core.Style{Background: a.pal().Text}
+		},
+		Children: []core.Node{core.Text{
+			ContentFunc: text,
+			Style:       core.Style{FontSize: 12, LineHeight: 18, MaxWidth: core.Pt(278)},
+			StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Bg} },
+		}},
+	}
+}
+
 // quotaProgress 配额进度条行：标签 + 进度轨道 + 已用/总计/可用文案。
 // compact 用于凭据列表（10px 字、4px 轨道），否则用于设置页。
 func (a *App) quotaProgress(labelKey string, used func() int, quota func() int, compact bool) core.Node {

@@ -147,7 +147,7 @@ func (a *App) ghostIconButton(testID, tooltipKey string, svg func() *core.SVG, l
 		OnPress:      func(core.PressEvent) { onPress() },
 		OnMouseEnter: func(core.MouseEvent) { hovered.Set(true) },
 		OnMouseLeave: func(core.MouseEvent) { hovered.Set(false) },
-		Tooltip:      core.Text{ContentFunc: func() string { return a.tr(tooltipKey) }, Style: core.Style{FontSize: 12}},
+		Tooltip:      a.tooltipBox(func() string { return a.tr(tooltipKey) }),
 		Style:        core.Style{Width: core.Pt(30), Height: core.Pt(30), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, CornerRadius: 6},
 		StyleFunc: func() core.Style {
 			p := a.pal()
@@ -513,17 +513,7 @@ func (a *App) rail() core.Node {
 	}
 
 	tooltipFor := func(key string) core.Node {
-		return core.View{
-			Style: core.Style{Padding: core.Symmetric(4, 8), CornerRadius: 6},
-			StyleFunc: func() core.Style {
-				return core.Style{Background: a.pal().Text}
-			},
-			Children: []core.Node{core.Text{
-				ContentFunc: func() string { return a.tr(key) },
-				Style:       core.Style{FontSize: 12},
-				StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Bg} },
-			}},
-		}
+		return a.tooltipBox(func() string { return a.tr(key) })
 	}
 
 	// 展开态：图标 + 完整名称。
@@ -643,7 +633,7 @@ func (a *App) rail() core.Node {
 						},
 						OnMouseEnter: func(core.MouseEvent) { hovered.Set(true) },
 						OnMouseLeave: func(core.MouseEvent) { hovered.Set(false) },
-						Tooltip:      core.Text{ContentFunc: func() string { return a.tr("common.collapse") }, Style: core.Style{FontSize: 12}},
+						Tooltip:      a.tooltipBox(func() string { return a.tr("common.collapse") }),
 						Style: core.Style{Width: core.Pct(100), Height: core.Pt(36), Direction: core.Row, AlignItems: core.AlignCenter,
 							Gap: 8, Padding: core.Symmetric(0, 10), CornerRadius: 6},
 						StyleFunc: func() core.Style {
@@ -688,7 +678,7 @@ func (a *App) rail() core.Node {
 						},
 						OnMouseEnter: func(core.MouseEvent) { hovered.Set(true) },
 						OnMouseLeave: func(core.MouseEvent) { hovered.Set(false) },
-						Tooltip:      core.Text{ContentFunc: func() string { return a.tr("common.expand") }, Style: core.Style{FontSize: 12}},
+						Tooltip:      a.tooltipBox(func() string { return a.tr("common.expand") }),
 						Style:        core.Style{Width: core.Pt(40), Height: core.Pt(36), CornerRadius: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 						StyleFunc: func() core.Style {
 							p := a.pal()
