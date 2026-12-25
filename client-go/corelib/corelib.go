@@ -56,7 +56,8 @@ func findLibrary() string {
 			return candidate
 		}
 	}
-	return ""
+	// 没有外部 DLL 时使用嵌入在可执行文件里的版本（单文件绿色版）
+	return embeddedLibrary()
 }
 
 func ensureLoaded() (*rawLib, error) {

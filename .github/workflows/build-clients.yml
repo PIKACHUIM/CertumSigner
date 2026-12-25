@@ -349,6 +349,8 @@ jobs:
           $nsgoExe = Get-ChildItem -Path nsgo -Recurse -Filter CertumSigner.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $nsgoExe) { throw "找不到 nsgo 客户端 CertumSigner.exe" }
           Compress-Archive -Path (Join-Path $nsgoExe.DirectoryName '*') -DestinationPath "certumsigner-winnt-x64-gui.zip" -Force
+          # 单文件绿色版：exe 内嵌 certumcore.dll，可单独拷走运行
+          Copy-Item $nsgoExe.FullName "certumsigner-winnt-x64-gui.exe" -Force
 
       - name: Upload artifacts (Windows x64)
         uses: actions/upload-artifact@v4
@@ -356,6 +358,7 @@ jobs:
           name: windows-x64
           path: |
             certumsigner-winnt-x64-*.zip
+            certumsigner-winnt-x64-gui.exe
           if-no-files-found: error
 
       - name: Upload artifacts (Windows arm64)

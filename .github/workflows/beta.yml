@@ -1,85 +1,26 @@
-name: Client beta
+name: Cleanup beta
 
-# 客户端改动一合进 main 就自动构建，并把结果刷新到 tag 为 beta 的预发布。
-# beta 是 prerelease，不会被 /releases/latest 选中，正式版仍以 v* tag 为准。
-# Windows 产物由 sign-windows 用 Certum 云签名（Finnox Tech Ltd 证书）；缺 Secret 时 beta 只告警，正式版直接失败。
-
+# 2.0 正式版已发布，不再维护 beta 预发布：合并到 main 时删除旧的 beta Release/Tag。
 on:
   push:
     branches:
       - main
-    paths:
-      - "client/src/**"
-      - "client/CMakeLists.txt"
-      - "client-go/**"
-      - "LICENSE"
-      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
   contents: write
 
-concurrency:
-  group: client-beta
-  cancel-in-progress: true
-
 jobs:
-  build:
-    uses: ./.github/workflows/build-clients.yml
-    # Windows 产物要用 Certum/Finnox 证书签名，把签名相关 Secret 传下去
-    secrets: inherit
-
-  publish:
-    name: Publish beta
-    needs: build
+  cleanup:
     runs-on: ubuntu-latest
     steps:
-      # 只取最终打包产物：win-exe-* 是签名前的裸 exe 中间件，不能进 Release
-      - name: Collect Windows artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: windows-*
-          path: dist
-          merge-multiple: true
-
-      - name: Collect Linux artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: linux-*
-          path: dist
-          merge-multiple: true
-
-      - name: List assets
-        run: ls -lh dist
-
-      # 让 beta tag 始终跟着最新一次构建走（先删旧的 release + tag）
-      - name: Reset beta release
+      - name: Delete beta release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete beta --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
-
-      - name: Publish beta
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: beta
-          name: CertumSigner 2.0 beta
-          prerelease: true
-          make_latest: false
-          body: |
-            客户端 `main` 分支的最新构建（含 nsgo 2.0.0 桌面客户端），提交 `${{ github.sha }}`。
-
-            产物统一命名为 `certumsigner-{winnt|linux|macos}-{x64|a64}-{gui|cli}`。
-
-            | 平台 | 架构 | GUI | CLI |
-            | --- | --- | --- | --- |
-            | winnt | x64 | `certumsigner-winnt-x64-gui.zip`（nsgo 2.0） | `certumsigner-winnt-x64-cli.zip` |
-            | winnt | a64 | `certumsigner-winnt-a64-gui.zip`（Win32） | `certumsigner-winnt-a64-cli.zip` |
-            | linux | x64 | `certumsigner-linux-x64-gui.tar.gz`（nsgo 2.0） | `certumsigner-linux-x64-cli.tar.gz` |
-            | linux | a64 | `certumsigner-linux-a64-gui.tar.gz`（nsgo 2.0） | `certumsigner-linux-a64-cli.tar.gz` |
-
-            - nsgo 2.0 客户端需要同目录下的 `certumcore.dll` / `libcertumcore.so`，压缩包内已包含。
-            - 每次 `client/` 或 `client-go/` 有改动都会覆盖这里的产物，仅供试用，不稳定。
-            - 需要正式版请到 [Releases](https://github.com/${{ github.repository }}/releases)。
-          files: dist/*
-          fail_on_unmatched_files: true
+          if gh release view beta --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release delete beta --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
+            echo "已删除 beta 预发布"
+          else
+            echo "没有 beta 预发布，跳过"
+          fi

@@ -111,6 +111,7 @@ jobs:
             | linux | a64 | `certumsigner-linux-a64-gui.tar.gz`（nsgo 2.0） | `certumsigner-linux-a64-cli.tar.gz` |
 
             - Windows 产物用 vcpkg 静态链接 OpenSSL，解压即用，无需额外运行库。
+            - Windows x64 GUI 另提供单文件绿色版 `certumsigner-winnt-x64-gui.exe`，已内嵌核心库，单独拷贝即可运行，无需同目录 DLL。
             - Windows 的 `certumsigner.exe` 由本项目自己调用 Certum 云签名，证书为 **Finnox Tech Ltd**（v1.3 起）；Linux 产物未签名。
             - CLI 版不含 Win32 / GTK 界面；同一个可执行文件加 `--gui` 也能开界面（GUI 版）。
             - 客户端用法见包内 `README-client.md` 或仓库 [client/README.md](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/client/README.md)。
