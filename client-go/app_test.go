@@ -377,7 +377,7 @@ func TestUIWorkflow(t *testing.T) {
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
-	app := nsgotest.Start(t, Root, nsgotest.Size(1060, 740), nsgotest.Idiom(core.IdiomDesktop))
+	app := nsgotest.Start(t, Root, nsgotest.Size(1600, 740), nsgotest.Idiom(core.IdiomDesktop))
 	app.WaitFor("id:login-submit", 2*time.Second)
 	app.Find("text:云端代码签名")
 
@@ -1207,7 +1207,7 @@ func TestToolbarSingleRowAllLanguages(t *testing.T) {
 			"detached": false, "skip_signed": true, "sidebar_collapsed": false,
 		})
 		_, _, _ = corelib.Command("page.set", map[string]any{"page": "sign"})
-		app := nsgotest.Start(t, Root, nsgotest.Size(1060, 740), nsgotest.Idiom(core.IdiomDesktop))
+		app := nsgotest.Start(t, Root, nsgotest.Size(1600, 740), nsgotest.Idiom(core.IdiomDesktop))
 		cert := app.WaitFor("id:sign-cert", 3*time.Second).WindowFrame()
 		ids := []string{"chk-detached", "chk-skip", "chk-sign-backup", "chk-driver-cross", "file-add", "file-add-dir", "file-cat", "file-remove", "file-clear"}
 		lastRight := cert.Origin.X + cert.Size.Width

@@ -112,8 +112,8 @@ var bootErr error
 func main() {
 	bootErr = corelib.Start()
 	nsgo.Run(Root,
-		nsgo.WindowSize(1060, 740),
-		nsgo.WindowConstraints(core.WindowConstraints{MinWidth: 1060, MinHeight: 740}),
+		nsgo.WindowSize(1600, 740),
+		nsgo.WindowConstraints(core.WindowConstraints{MinWidth: 1600, MinHeight: 740}),
 		// 先以系统材质开窗，设置里的透明模式开启时才能实时切到毛玻璃
 		nsgo.WindowMaterial(core.WindowMaterialAcrylic),
 	)

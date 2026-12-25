@@ -401,7 +401,7 @@ func (a *App) signPage() core.Node {
 			Checked:  func() bool { return field(a.st()) },
 			OnChange: func(v bool) { a.cmd("settings.save", patch(v)) },
 			TextFunc: label,
-			Style:    core.Style{FontSize: 10.5},
+			Style:    core.Style{FontSize: 12},
 		}
 	}
 	checkbox := func(key, testID string, field func(st *corelib.State) bool, patch func(bool) map[string]any) core.Node {
@@ -410,17 +410,17 @@ func (a *App) signPage() core.Node {
 	infoIcon := func(testID, tipKey string) core.Node {
 		return core.View{
 			TestID:  testID,
-			Style:   core.Style{Width: core.Pt(12), Height: core.Pt(12), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
+			Style:   core.Style{Width: core.Pt(16), Height: core.Pt(16), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
 			Tooltip: a.tooltipBox(func() string { return a.tr(tipKey) }),
 			Children: []core.Node{
-				a.icon(lucide.Info, 11, func(p palette) core.Color { return p.Muted }),
+				a.icon(lucide.Info, 13, func(p palette) core.Color { return p.Muted }),
 			},
 		}
 	}
 	checkWithInfo := func(key, testID, tipKey string, field func(st *corelib.State) bool,
 		patch func(bool) map[string]any) core.Node {
 		return core.View{
-			Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 1},
+			Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2},
 			Children: []core.Node{checkbox(key, testID, field, patch), infoIcon(testID+"-info", tipKey)},
 		}
 	}
@@ -436,6 +436,11 @@ func (a *App) signPage() core.Node {
 			if label == "" {
 				label = k.ID
 			}
+			cert := k.CredentialLabel
+			if cert == "" {
+				cert = trIn(a.lang(), "keys.noCred")
+			}
+			label += " · " + cert + " · " + usageLabels(a.lang(), normalizeUsages(k.Usages, k.Usage))
 			out = append(out, ui.Option[string]{Value: k.ID, Label: label})
 		}
 		return out
@@ -455,23 +460,23 @@ func (a *App) signPage() core.Node {
 			return a.tr("sign.noCert")
 		},
 		LabelFunc:  func() string { return a.tr("sign.cert") },
-		Style:      core.Style{Width: core.Pt(108), Height: core.Pt(34), FontSize: 11},
-		PopupStyle: core.Style{MinWidth: core.Pt(420)},
+		Style:      core.Style{Width: core.Pt(390), Height: core.Pt(34), FontSize: 12},
+		PopupStyle: core.Style{MinWidth: core.Pt(560)},
 	}
 
-	fileButtons := core.View{Style: core.Style{Direction: core.Row, Gap: 3, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, Children: []core.Node{
-		withID(a.smallIconButton(lucide.FilePlus, func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 0, 28), "file-add"),
-		withID(a.smallIconButton(lucide.FolderOpen, func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 0, 28), "file-add-dir"),
-		withID(a.smallIconButton(lucide.FileArchive, func() string { return a.tr("sign.genCat") }, a.pickCatalogFiles, func() bool { return a.st().Busy }, 0, 28), "file-cat"),
+	fileButtons := core.View{Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, Children: []core.Node{
+		withID(a.smallIconButton(lucide.FilePlus, func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 78, 28), "file-add"),
+		withID(a.smallIconButton(lucide.FolderOpen, func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 78, 28), "file-add-dir"),
+		withID(a.smallIconButton(lucide.FileArchive, func() string { return a.tr("sign.genCat") }, a.pickCatalogFiles, func() bool { return a.st().Busy }, 80, 28), "file-cat"),
 		withID(a.smallIconButton(lucide.X, func() string { return a.tr("sign.remove") }, func() {
 			idx := a.selectedFile.Get()
 			if idx >= 0 && idx < len(a.st().Files) {
 				a.cmd("files.remove", map[string]any{"index": idx})
 			}
-		}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 0, 28), "file-remove"),
+		}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 60, 28), "file-remove"),
 		withID(a.smallIconButton(lucide.Eraser, func() string { return a.tr("sign.clear") }, func() {
 			a.cmd("files.clear", nil)
-		}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 0, 28), "file-clear"),
+		}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 60, 28), "file-clear"),
 	}}
 
 	driverCrossSupported := func() bool { return a.st().DriverCrossChecked && a.st().DriverCrossSupported }
@@ -487,7 +492,7 @@ func (a *App) signPage() core.Node {
 			a.cmd("settings.save", map[string]any{"driver_cross": v})
 		},
 		TextFunc: func() string { return a.tr("sign.driverCross") },
-		Style:    core.Style{FontSize: 10.5},
+		Style:    core.Style{FontSize: 12},
 	}
 	driverHint := core.View{
 		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2},
@@ -500,7 +505,7 @@ func (a *App) signPage() core.Node {
 		When: func() bool { return !a.st().Settings.Detached },
 		Then: func(cx *core.Scope) core.Node {
 			return core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 				Children: []core.Node{
 					checkWithInfo("sign.skipSigned", "chk-skip", "sign.skipSignedHint",
 						func(st *corelib.State) bool { return st.Settings.SkipSigned },
@@ -517,7 +522,7 @@ func (a *App) signPage() core.Node {
 		When: func() bool { return a.st().Settings.Detached },
 		Then: func(cx *core.Scope) core.Node {
 			return core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 				Children: []core.Node{
 					checkWithInfo("sign.fmtP7s", "chk-detach-p7s", "sign.detachP7sHint",
 						func(st *corelib.State) bool { return st.Settings.DetachP7s },
@@ -533,7 +538,7 @@ func (a *App) signPage() core.Node {
 		},
 	}
 	toolbarRow := core.View{
-		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, RowGap: 6, ColumnGap: 1, FlexShrink: core.NoShrink},
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, RowGap: 6, ColumnGap: 8, FlexShrink: core.NoShrink},
 		Children: []core.Node{
 			signCertSelect,
 			checkWithInfo("sign.detached", "chk-detached", "sign.detachedHint",

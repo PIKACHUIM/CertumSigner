@@ -171,14 +171,14 @@ func (a *App) smallIconButton(svg func() *core.SVG, label func() string, onPress
 	if svg != nil {
 		content = append(content, core.Icon{
 			SVG:       svg(),
-			Style:     core.Style{Width: core.Pt(11), Height: core.Pt(11), FlexShrink: core.NoShrink},
+			Style:     core.Style{Width: core.Pt(13), Height: core.Pt(13), FlexShrink: core.NoShrink},
 			StyleFunc: func() core.Style { return core.Style{Color: a.pal().Text} },
 		})
 	}
 	content = append(content, core.Text{
 		ContentFunc: label,
 		MaxLines:    1,
-		Style:       core.Style{FontSize: 11, FontWeight: core.FontWeightMedium},
+		Style:       core.Style{FontSize: 12, FontWeight: core.FontWeightMedium},
 		StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Text} },
 	})
 	return core.View{
@@ -190,7 +190,7 @@ func (a *App) smallIconButton(svg func() *core.SVG, label func() string, onPress
 		},
 		OnMouseEnter: func(core.MouseEvent) { hovered.Set(true) },
 		OnMouseLeave: func(core.MouseEvent) { hovered.Set(false) },
-		Style:        core.Style{MinWidth: core.Pt(width), Height: core.Pt(height), Padding: core.Symmetric(0, 3), FlexShrink: core.NoShrink},
+		Style:        core.Style{MinWidth: core.Pt(width), Height: core.Pt(height), Padding: core.Symmetric(0, 6), FlexShrink: core.NoShrink},
 		StyleFunc: func() core.Style {
 			p := a.pal()
 			out := core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
@@ -203,7 +203,7 @@ func (a *App) smallIconButton(svg func() *core.SVG, label func() string, onPress
 			}
 			return out
 		},
-		Children: []core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 2}, Children: content}},
+		Children: []core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5}, Children: content}},
 	}
 }
 
