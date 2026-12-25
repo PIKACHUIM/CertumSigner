@@ -436,11 +436,6 @@ func (a *App) signPage() core.Node {
 			if label == "" {
 				label = k.ID
 			}
-			cert := k.CredentialLabel
-			if cert == "" {
-				cert = trIn(a.lang(), "keys.noCred")
-			}
-			label += " · " + cert
 			out = append(out, ui.Option[string]{Value: k.ID, Label: label})
 		}
 		return out
@@ -460,23 +455,23 @@ func (a *App) signPage() core.Node {
 			return a.tr("sign.noCert")
 		},
 		LabelFunc:  func() string { return a.tr("sign.cert") },
-		Style:      core.Style{Width: core.Pt(176), Height: core.Pt(34), FontSize: 11},
+		Style:      core.Style{Width: core.Pt(108), Height: core.Pt(34), FontSize: 11},
 		PopupStyle: core.Style{MinWidth: core.Pt(420)},
 	}
 
 	fileButtons := core.View{Style: core.Style{Direction: core.Row, Gap: 3, AlignItems: core.AlignCenter, FlexShrink: core.NoShrink}, Children: []core.Node{
-		withID(a.iconActionButton(lucide.FilePlus, func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 28), "file-add"),
-		withID(a.iconActionButton(lucide.FolderOpen, func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 28), "file-add-dir"),
-		withID(a.iconActionButton(lucide.FileArchive, func() string { return a.tr("sign.genCat") }, a.pickCatalogFiles, func() bool { return a.st().Busy }, 28), "file-cat"),
-		withID(a.iconActionButton(lucide.X, func() string { return a.tr("sign.remove") }, func() {
+		withID(a.smallIconButton(lucide.FilePlus, func() string { return a.tr("sign.addFile") }, a.pickFiles, func() bool { return a.st().Busy }, 0, 28), "file-add"),
+		withID(a.smallIconButton(lucide.FolderOpen, func() string { return a.tr("sign.addDir") }, a.pickDirectory, func() bool { return a.st().Busy }, 0, 28), "file-add-dir"),
+		withID(a.smallIconButton(lucide.FileArchive, func() string { return a.tr("sign.genCat") }, a.pickCatalogFiles, func() bool { return a.st().Busy }, 0, 28), "file-cat"),
+		withID(a.smallIconButton(lucide.X, func() string { return a.tr("sign.remove") }, func() {
 			idx := a.selectedFile.Get()
 			if idx >= 0 && idx < len(a.st().Files) {
 				a.cmd("files.remove", map[string]any{"index": idx})
 			}
-		}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 28), "file-remove"),
-		withID(a.iconActionButton(lucide.Eraser, func() string { return a.tr("sign.clear") }, func() {
+		}, func() bool { return a.st().Busy || a.selectedFile.Get() < 0 }, 0, 28), "file-remove"),
+		withID(a.smallIconButton(lucide.Eraser, func() string { return a.tr("sign.clear") }, func() {
 			a.cmd("files.clear", nil)
-		}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 28), "file-clear"),
+		}, func() bool { return a.st().Busy || len(a.st().Files) == 0 }, 0, 28), "file-clear"),
 	}}
 
 	driverCrossSupported := func() bool { return a.st().DriverCrossChecked && a.st().DriverCrossSupported }
