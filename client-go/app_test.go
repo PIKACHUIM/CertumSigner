@@ -1225,8 +1225,12 @@ func TestToolbarSingleRowAllLanguages(t *testing.T) {
 			}
 		}
 		drop := app.WaitFor("id:drop-zone", 2*time.Second).WindowFrame()
-		if lastRight > drop.Origin.X+drop.Size.Width+1 {
-			t.Fatalf("语言 %s：工具栏超出内容区（%.1f > %.1f）", l.code, lastRight, drop.Origin.X+drop.Size.Width)
+		dropRight := drop.Origin.X + drop.Size.Width
+		if lastRight > dropRight+1 {
+			t.Fatalf("语言 %s：工具栏超出内容区（%.1f > %.1f）", l.code, lastRight, dropRight)
+		}
+		if dropRight-lastRight > 1.5 {
+			t.Fatalf("语言 %s：工具栏右侧未对齐（按钮右边缘 %.1f，面板右边缘 %.1f）", l.code, lastRight, dropRight)
 		}
 	}
 	_, _, _ = corelib.Command("settings.save", map[string]any{"lang": "zh", "sidebar_collapsed": true})

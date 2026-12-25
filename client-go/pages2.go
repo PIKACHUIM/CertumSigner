@@ -554,6 +554,7 @@ func (a *App) signPage() core.Node {
 				func(v bool) map[string]any { return map[string]any{"detached": v} }),
 			normalOptions,
 			detachedOptions,
+			a.growSpacer(),
 			fileButtons,
 		},
 	}
