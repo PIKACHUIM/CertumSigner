@@ -44,11 +44,20 @@ function requireEnabled(cred: CredentialRecord): void {
   }
 }
 
+/** 缓存写入是尽力而为：KV 写入失败（如当日配额耗尽）不应让签名请求失败 */
+async function kvWriteBestEffort(action: () => Promise<void>): Promise<void> {
+  try {
+    await action();
+  } catch {
+    // 忽略缓存写入错误，内存缓存仍然有效
+  }
+}
+
 async function saveSession(env: Env, cred: CredentialRecord, session: CertumSession): Promise<void> {
   memorySessions.set(cred.id, session);
   const accessTtl = Math.max(60, Math.floor((session.expiresAt - Date.now()) / 1000));
   const ttl = session.refreshToken ? Math.max(accessTtl, REFRESH_SESSION_TTL_SECONDS) : accessTtl;
-  await env.CERTUM_KV.put(sessionKey(cred), JSON.stringify(session), { expirationTtl: ttl });
+  await kvWriteBestEffort(() => env.CERTUM_KV.put(sessionKey(cred), JSON.stringify(session), { expirationTtl: ttl }));
 }
 
 async function loginFresh(env: Env, cred: CredentialRecord): Promise<CertumSession> {
@@ -118,7 +127,7 @@ export async function getSessionFor(
 
 export async function invalidateSessionFor(env: Env, cred: CredentialRecord): Promise<void> {
   memorySessions.delete(cred.id);
-  await env.CERTUM_KV.delete(sessionKey(cred));
+  await kvWriteBestEffort(() => env.CERTUM_KV.delete(sessionKey(cred)));
 }
 
 /** 只读缓存，不发网络请求（后台页面用） */
@@ -185,10 +194,12 @@ export async function refreshCardFor(env: Env, cred: CredentialRecord): Promise<
     fingerprint256: await sha256Hex(der),
     fetchedAt: Date.now(),
   };
-  await env.CERTUM_KV.put(cardKey(cred), JSON.stringify(cache), { expirationTtl: 24 * 60 * 60 });
+  await kvWriteBestEffort(() =>
+    env.CERTUM_KV.put(cardKey(cred), JSON.stringify(cache), { expirationTtl: 24 * 60 * 60 }),
+  );
   cred.lastUsedAt = Date.now();
   cred.lastError = undefined;
-  await env.CERTUM_KV.put(`cred:${cred.id}`, JSON.stringify(cred));
+  await kvWriteBestEffort(() => env.CERTUM_KV.put(`cred:${cred.id}`, JSON.stringify(cred)));
   return cache;
 }
 
