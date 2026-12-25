@@ -119,26 +119,6 @@ const char *kMemberInfoOid = "1.3.6.1.4.1.311.12.2.2";
 const char *kGenericFileTypeOid = "1.3.6.1.4.1.311.2.1.25";
 const char *kPeImageTypeOid = "1.3.6.1.4.1.311.2.1.15";
 
-std::string upper_ascii(std::string value) {
-    for (char &ch : value) {
-        if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
-    }
-    return value;
-}
-
-/** makecat 把文件哈希写成 UTF-16LE 的十六进制字符串，末尾带 NUL */
-std::string utf16le_hex(const std::string &hex) {
-    std::string out;
-    out.reserve(hex.size() * 2 + 2);
-    for (char ch : hex) {
-        out.push_back(ch);
-        out.push_back('\0');
-    }
-    out.push_back('\0');
-    out.push_back('\0');
-    return out;
-}
-
 std::string decode_utf16le_hex(const std::string &data) {
     std::string out;
     for (size_t i = 0; i + 1 < data.size(); i += 2) {
@@ -485,7 +465,10 @@ std::string build_unsigned(const std::vector<CatalogEntry> &entries, const std::
             err = "文件摘要格式无效：" + entry.digest_hex;
             return {};
         }
-        const std::string hash_octet = der::octet_string(utf16le_hex(upper_ascii(hex)));
+        const std::vector<uint8_t> digest_bytes = from_hex(hex);
+        const std::string digest_raw(reinterpret_cast<const char *>(digest_bytes.data()), digest_bytes.size());
+        // 目录 v2（CATALOG_LIST_MEMBER2）直接存原始摘要字节，Windows 10/11 系统目录即为此格式
+        const std::string hash_octet = der::octet_string(digest_raw);
 
         // SpcAttributeTypeAndOptionalValue：通用文件带 [2]{[0]空}，PE 镜像带 BIT STRING 0x05A0 与同样的空值
         const char *type_oid = entry.pe_image ? kPeImageTypeOid : kGenericFileTypeOid;
@@ -497,8 +480,6 @@ std::string build_unsigned(const std::vector<CatalogEntry> &entries, const std::
             optional = der::context(2, der::context_primitive(0, std::string()));
         }
         const std::string spc_value = der::sequence(der::oid(type_oid) + optional);
-        const std::vector<uint8_t> digest_bytes = from_hex(hex);
-        const std::string digest_raw(reinterpret_cast<const char *>(digest_bytes.data()), digest_bytes.size());
         const std::string digest_info =
             der::sequence(der::algorithm_identifier(digest_oid) + der::octet_string(digest_raw));
         const std::string spc_attribute =
@@ -517,7 +498,7 @@ std::string build_unsigned(const std::vector<CatalogEntry> &entries, const std::
 
     const std::string ctl = der::sequence(
         der::sequence(der::oid("1.3.6.1.4.1.311.12.1.1")) + der::octet_string(random_guid_bytes()) +
-        utc_time_now() + der::sequence(der::oid("1.3.6.1.4.1.311.12.1.2") + der::null_value()) +
+        utc_time_now() + der::sequence(der::oid("1.3.6.1.4.1.311.12.1.3") + der::null_value()) +
         der::sequence(entry_list));
     const std::string content_info =
         der::sequence(der::oid(kCatalogList) + der::context(0, ctl));

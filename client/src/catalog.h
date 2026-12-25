@@ -56,7 +56,7 @@ struct MemberDigest {
 
 /**
  * 生成未签名的 .cat 目录文件（PKCS#7 ContentInfo，eContent 直接是 CTL），
- * 与 makecat 的编码一致：成员摘要写在 OCTET STRING 的 UTF-16LE 十六进制字符串里，
+ * 采用 Windows 10/11 系统目录的 v2 成员格式（CATALOG_LIST_MEMBER2，原始摘要字节），
  * 并附带 SpcAttributeTypeAndOptionalValue（通用文件 / PE 镜像）与目录成员信息。
  */
 std::string build_unsigned(const std::vector<CatalogEntry> &entries, const std::string &algorithm, std::string &err);
