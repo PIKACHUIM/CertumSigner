@@ -84,6 +84,9 @@ type App struct {
 	// 新建 Key 弹窗
 	keyDialogOpen *core.Signal[bool]
 
+	// 签名历史展开的条目 ID
+	expandedHistory *core.Signal[string]
+
 	lastServer      string
 	lastKey         string
 	lastDark        int
@@ -99,6 +102,8 @@ type App struct {
 	bgMod           time.Time
 	bgData          []byte
 	lastGlass       int
+	sarasaFont      string
+	mapleFont       string
 }
 
 var gApp *App
@@ -118,6 +123,14 @@ func main() {
 func Root(cx *core.Scope) core.Node {
 	a := &App{cx: cx}
 	gApp = a
+	a.sarasaFont = "Sarasa Gothic SC"
+	a.mapleFont = "Maple Mono NF CN"
+	if names, err := cx.RegisterFont(sarasaFontData); err == nil && len(names) > 0 {
+		a.sarasaFont = names[0]
+	}
+	if names, err := cx.RegisterFont(mapleFontData); err == nil && len(names) > 0 {
+		a.mapleFont = names[0]
+	}
 	empty := &corelib.State{}
 	a.state = core.NewSignal(cx, empty)
 	a.loginServer = core.NewSignal(cx, "")
@@ -155,6 +168,7 @@ func Root(cx *core.Scope) core.Node {
 	a.busyPhase = core.NewSignal(cx, 0)
 	a.sidebarOpen = core.NewSignal(cx, false)
 	a.keyDialogOpen = core.NewSignal(cx, false)
+	a.expandedHistory = core.NewSignal(cx, "")
 	a.lastDark = -1
 	a.lastGlass = 0
 
@@ -536,15 +550,24 @@ func (a *App) dark() bool {
 }
 
 func (a *App) pal() palette {
-	base, dark := lightPalette, false
-	if a.dark() {
-		base, dark = darkPalette, true
-	}
+	preset := "minimal"
 	st := a.st()
+	if st != nil && st.Settings.ThemePreset != "" {
+		preset = st.Settings.ThemePreset
+	}
+	base := paletteForPreset(preset, a.dark())
 	if st != nil && st.Settings.TransparentMode {
-		return translucent(base, dark)
+		return translucent(base, a.dark())
 	}
 	return base
+}
+
+func (a *App) fontFamily() string {
+	st := a.st()
+	if st != nil && st.Settings.FontFamily == "maple" {
+		return a.mapleFont
+	}
+	return a.sarasaFont
 }
 
 func (a *App) transparentMode() bool {

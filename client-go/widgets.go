@@ -335,8 +335,14 @@ func (a *App) quotaProgress(labelKey string, used func() int, quota func() int, 
 					}
 					return quotaText(a.lang(), used(), quota())
 				},
-				MaxLines:  1,
-				Style:     core.Style{FontSize: valueSize, FontWeight: core.FontWeightNormal, FlexShrink: core.NoShrink},
+				MaxLines: 1,
+				Style: func() core.Style {
+					st := core.Style{FontSize: valueSize, FontWeight: core.FontWeightNormal, FlexShrink: core.NoShrink}
+					if compact {
+						st.Width = core.Pt(104)
+					}
+					return st
+				}(),
 				StyleFunc: func() core.Style { return core.Style{Color: a.pal().Muted} },
 			},
 		},

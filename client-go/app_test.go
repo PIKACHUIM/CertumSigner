@@ -641,12 +641,29 @@ func TestUIWorkflow(t *testing.T) {
 	app.Press("id:details-close")
 	app.WaitForGone("id:details-close", 2*time.Second)
 
+	// 签名历史：一个签名请求一个条目，可点击展开详情，并持久化到 history.json
+	var historyID string
+	waitSnapshot(t, func(st corelib.State) bool {
+		return len(st.History) > 0 && len(st.History[0].Lines) > 0 && !st.History[0].Running
+	}, "签名完成后生成一条签名历史")
+	{
+		st, _, _ := corelib.Poll()
+		historyID = st.History[0].ID
+		data, err := os.ReadFile(filepath.Join(os.Getenv("CERTUM_SIGNER_CONFIG_DIR"), "history.json"))
+		if err != nil || !strings.Contains(string(data), historyID) {
+			t.Fatalf("签名历史未持久化：err=%v id=%s", err, historyID)
+		}
+	}
 	// 日志页与清空
 	app.Press("id:nav-log")
 	app.WaitFor("id:log-clear", 2*time.Second)
+	app.WaitFor("id:history-row-"+historyID, 2*time.Second)
+	app.Press("id:history-row-" + historyID)
+	app.WaitFor("id:history-lines-"+historyID, 2*time.Second)
 	app.Find("text:/签名完成/")
 	app.Press("id:log-clear")
 	app.WaitFor("text:还没有日志", 2*time.Second)
+	waitSnapshot(t, func(st corelib.State) bool { return len(st.History) == 0 }, "清空签名历史")
 
 	// 回到签名页清空队列
 	app.Press("id:nav-sign")
@@ -659,7 +676,26 @@ func TestUIWorkflow(t *testing.T) {
 	app.WaitFor("id:algo-sha1", 2*time.Second)
 	// 软件信息卡片：logo、版本、介绍与项目地址
 	app.WaitFor("text:/云端代码签名客户端/", 2*time.Second)
+	app.WaitFor("text:/驱动交叉签名/", 2*time.Second)
 	app.WaitFor("text:/v2\\.0\\.0/", 2*time.Second)
+
+	// 六套主题预设与字体切换
+	app.Press("id:set-theme-preset")
+	app.WaitFor("id:set-theme-preset-5", 2*time.Second)
+	app.Press("id:set-theme-preset-5")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.ThemePreset == "glass" }, "切换玻璃主题")
+	app.Press("id:set-theme-preset")
+	app.WaitFor("id:set-theme-preset-1", 2*time.Second)
+	app.Press("id:set-theme-preset-1")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.ThemePreset == "executive" }, "切换商务主题")
+	app.Press("id:set-font")
+	app.WaitFor("id:set-font-1", 2*time.Second)
+	app.Press("id:set-font-1")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.FontFamily == "maple" }, "切换 Maple Mono CN 字体")
+	app.Press("id:set-font")
+	app.WaitFor("id:set-font-0", 2*time.Second)
+	app.Press("id:set-font-0")
+	waitSnapshot(t, func(st corelib.State) bool { return st.Settings.FontFamily == "sarasa" }, "切回更纱黑体")
 	app.WaitFor("text:/github\\.com\\/PIKACHUIM\\/CertumSigner/", 2*time.Second)
 
 	app.Press("id:algo-sha1")

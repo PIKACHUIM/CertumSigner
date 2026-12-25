@@ -21,6 +21,8 @@ type Settings struct {
 	SavedPassword    string   `json:"saved_password"`
 	Lang             string   `json:"lang"`
 	Theme            string   `json:"theme"`
+	ThemePreset      string   `json:"theme_preset"`
+	FontFamily       string   `json:"font_family"`
 	TransparentMode  bool     `json:"transparent_mode"`
 	BackgroundImage  string   `json:"background_image"`
 	Username         string   `json:"username"`
@@ -140,6 +142,17 @@ type State struct {
 	LocalCount           int              `json:"local_count"`
 	Files                []FileItem       `json:"files"`
 	Logs                 []string         `json:"logs"`
+	History              []HistoryItem    `json:"history"`
+}
+
+type HistoryItem struct {
+	ID      string   `json:"id"`
+	At      int64    `json:"at"`
+	Title   string   `json:"title"`
+	OK      int      `json:"ok"`
+	Fail    int      `json:"fail"`
+	Running bool     `json:"running"`
+	Lines   []string `json:"lines"`
 }
 
 type Event struct {
@@ -183,6 +196,9 @@ func Poll() (State, []Event, error) {
 	}
 	if env.State.Settings.Algorithms == nil {
 		env.State.Settings.Algorithms = []string{}
+	}
+	if env.State.History == nil {
+		env.State.History = []HistoryItem{}
 	}
 	return env.State, env.Events, nil
 }

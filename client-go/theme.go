@@ -2,15 +2,15 @@ package main
 
 import "github.com/nsgo-dev/nsgo/core"
 
-// 中性桌面工具配色：系统级浅灰底 + 白色卡片 + 蓝色主操作，亮暗两套语义一致。
+// 主题配色参考 XiaoheiFS 的六套预设，并保留亮/暗两套色板。
 type palette struct {
 	Bg, Rail, Card, CardAlt       core.Color // 窗口底 / 侧栏轨道 / 卡片 / 次级卡片
 	Border, BorderStrong, InputBg core.Color // 分隔线 / 控件描边 / 输入背景
 	Hover                         core.Color // 悬停底
 	Text, Muted, Faint            core.Color // 正文 / 次要文字 / 占位
-	Accent, AccentHover           core.Color // 品牌蓝 / 悬停
-	AccentActive, AccentSoft      core.Color // 按下 / 浅蓝底
-	OnAccent                      core.Color // 蓝底上的反白
+	Accent, AccentHover           core.Color // 品牌主色 / 悬停
+	AccentActive, AccentSoft      core.Color // 按下 / 浅色底
+	OnAccent                      core.Color // 主色上的反白
 	Ok, OkSoft                    core.Color // 成功
 	Warn, WarnSoft                core.Color // 告警
 	Bad, BadSoft                  core.Color // 错误
@@ -19,30 +19,97 @@ type palette struct {
 
 func rgb(hex uint32) core.Color { return core.RGB(hex) }
 
-var lightPalette = palette{
-	Bg: rgb(0xF5F6F8), Rail: rgb(0xFFFFFF), Card: rgb(0xFFFFFF), CardAlt: rgb(0xF9FAFB),
-	Border: rgb(0xE4E7EC), BorderStrong: rgb(0xD0D5DD), InputBg: rgb(0xFFFFFF),
-	Hover: rgb(0xF2F4F7),
-	Text:  rgb(0x101828), Muted: rgb(0x667085), Faint: rgb(0x98A2B3),
-	Accent: rgb(0x2563EB), AccentHover: rgb(0x1D4ED8), AccentActive: rgb(0x1E40AF), AccentSoft: rgb(0xEFF4FF),
-	OnAccent: rgb(0xFFFFFF),
-	Ok:       rgb(0x067647), OkSoft: rgb(0xECFDF3),
-	Warn: rgb(0xB54708), WarnSoft: rgb(0xFFFAEB),
-	Bad: rgb(0xB42318), BadSoft: rgb(0xFEF3F2),
-	LogBg: rgb(0xF9FAFB), LogText: rgb(0x1F2937), LogMuted: rgb(0x667085),
+type themeSpec struct {
+	primary, bg, surface, muted, border, text, secondary uint32
 }
 
-var darkPalette = palette{
-	Bg: rgb(0x0F1115), Rail: rgb(0x12151B), Card: rgb(0x161A20), CardAlt: rgb(0x1B2028),
-	Border: rgb(0x262C36), BorderStrong: rgb(0x333B48), InputBg: rgb(0x12151B),
-	Hover: rgb(0x1D232C),
-	Text:  rgb(0xE6EAF0), Muted: rgb(0x9AA4B2), Faint: rgb(0x6B7480),
-	Accent: rgb(0x3B82F6), AccentHover: rgb(0x60A5FA), AccentActive: rgb(0x2563EB), AccentSoft: rgb(0x172554),
-	OnAccent: rgb(0xFFFFFF),
-	Ok:       rgb(0x32D583), OkSoft: rgb(0x0E2A1E),
-	Warn: rgb(0xFDB022), WarnSoft: rgb(0x3A2A0F),
-	Bad: rgb(0xF97066), BadSoft: rgb(0x3A1715),
-	LogBg: rgb(0x0B0E13), LogText: rgb(0xE2E8F0), LogMuted: rgb(0x94A3B8),
+type themeSpecPair struct {
+	light themeSpec
+	dark  themeSpec
+}
+
+var themeSpecs = map[string]themeSpecPair{
+	"minimal": {
+		light: themeSpec{0x1677ff, 0xf5f7fa, 0xffffff, 0xf0f2f5, 0xd9dfe8, 0x1f2937, 0x667085},
+		dark:  themeSpec{0x69a9ff, 0x141a22, 0x1d2632, 0x263240, 0x394757, 0xedf2f7, 0xa4b1c1},
+	},
+	"executive": {
+		light: themeSpec{0x147caf, 0xf0f5fa, 0xffffff, 0xeaf1f7, 0xd8e2ec, 0x10243a, 0x4c647b},
+		dark:  themeSpec{0x42c5ec, 0x081422, 0x0f2031, 0x11263a, 0x21405a, 0xedf6fc, 0x8eabc5},
+	},
+	"tech": {
+		light: themeSpec{0x0862d4, 0xedf5ff, 0xffffff, 0xe5f0ff, 0xb5cde9, 0x122b48, 0x526b87},
+		dark:  themeSpec{0x54bcff, 0x081423, 0x102338, 0x163049, 0x285071, 0xe7f4ff, 0x9db9d0},
+	},
+	"gold": {
+		light: themeSpec{0xe8a020, 0xf7f8fa, 0xffffff, 0xeef1f6, 0xe2e8f0, 0x172033, 0x5b6a82},
+		dark:  themeSpec{0xffb020, 0x0b1220, 0x121a29, 0x182335, 0x24314a, 0xe8eef7, 0x93a3b8},
+	},
+	"cute": {
+		light: themeSpec{0x187863, 0xedf9f3, 0xffffff, 0xddf4e9, 0xadd8c5, 0x20483c, 0x52756a},
+		dark:  themeSpec{0x7bdfbc, 0x10231e, 0x1a352c, 0x24463b, 0x3f6b5a, 0xe5f7ed, 0xa1c9b8},
+	},
+	"glass": {
+		light: themeSpec{0x435ac7, 0xeaf0fb, 0xf9fbff, 0xe3eafa, 0xb8c7e6, 0x243450, 0x586b8b},
+		dark:  themeSpec{0xa5b7ff, 0x10182d, 0x202d47, 0x2a3855, 0x516384, 0xeef3ff, 0xb2c0da},
+	},
+}
+
+func mixHex(a, b uint32, t float32) uint32 {
+	ar, ag, ab := int32((a>>16)&0xff), int32((a>>8)&0xff), int32(a&0xff)
+	br, bg, bb := int32((b>>16)&0xff), int32((b>>8)&0xff), int32(b&0xff)
+	r := ar + int32(float32(br-ar)*t)
+	g := ag + int32(float32(bg-ag)*t)
+	bl := ab + int32(float32(bb-ab)*t)
+	return (uint32(r) << 16) | (uint32(g) << 8) | uint32(bl)
+}
+
+func paletteForPreset(preset string, dark bool) palette {
+	pair, ok := themeSpecs[preset]
+	if !ok {
+		pair = themeSpecs["minimal"]
+	}
+	c := pair.light
+	if dark {
+		c = pair.dark
+	}
+	primary := rgb(c.primary)
+	bg := rgb(c.bg)
+	surface := rgb(c.surface)
+	muted := rgb(c.muted)
+	border := rgb(c.border)
+	text := rgb(c.text)
+	secondary := rgb(c.secondary)
+
+	hover := rgb(mixHex(c.bg, c.muted, 0.72))
+	if dark {
+		hover = rgb(mixHex(c.surface, 0xffffff, 0.08))
+	}
+	rail := rgb(mixHex(c.bg, c.muted, 0.45))
+	accentSoftT := float32(0.88)
+	onAccentHex := uint32(0xffffff)
+	mixTarget := uint32(0x000000)
+	okHex, warnHex, badHex := uint32(0x067647), uint32(0xb54708), uint32(0xb42318)
+	if dark {
+		accentSoftT = 0.78
+		onAccentHex = 0x0b1220
+		mixTarget = 0xffffff
+		okHex, warnHex, badHex = 0x4ade80, 0xfbbf24, 0xf87171
+	}
+	return palette{
+		Bg: bg, Rail: rail, Card: surface, CardAlt: muted,
+		Border: border, BorderStrong: rgb(mixHex(c.border, c.text, 0.18)), InputBg: surface,
+		Hover: hover,
+		Text:  text, Muted: secondary, Faint: rgb(mixHex(c.secondary, c.bg, 0.35)),
+		Accent: primary, AccentHover: rgb(mixHex(c.primary, mixTarget, 0.12)),
+		AccentActive: rgb(mixHex(c.primary, mixTarget, 0.22)),
+		AccentSoft:   rgb(mixHex(c.primary, c.surface, accentSoftT)),
+		OnAccent:     rgb(onAccentHex),
+		Ok:           rgb(okHex), OkSoft: rgb(mixHex(okHex, c.surface, 0.82)),
+		Warn: rgb(warnHex), WarnSoft: rgb(mixHex(warnHex, c.surface, 0.84)),
+		Bad: rgb(badHex), BadSoft: rgb(mixHex(badHex, c.surface, 0.84)),
+		LogBg: rgb(mixHex(c.bg, c.muted, 0.6)), LogText: text, LogMuted: secondary,
+	}
 }
 
 // translucent 返回透明模式使用的半透明配色：窗口底色交给毛玻璃/背景图片，

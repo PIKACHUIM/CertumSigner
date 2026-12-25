@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
@@ -593,48 +594,139 @@ func (a *App) toastOverlay() core.Node {
 
 /* --------------------------------- 日志 --------------------------------- */
 
-func (a *App) logPage() core.Node {
-	lines := func() string { return strings.Join(a.st().Logs, "\n") }
-
-	panel := core.View{
-		Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), CornerRadius: 8, BorderWidth: 1, Overflow: core.Hidden},
-		StyleFunc: func() core.Style {
-			p := a.pal()
-			return core.Style{Background: p.LogBg, BorderColor: p.Border}
-		},
-		Children: []core.Node{core.Scroll{
-			Style: core.Style{Width: core.Pct(100), FlexGrow: 1, MinHeight: core.Pt(0), Padding: core.All(16)},
-			Children: []core.Node{
-				core.Show{
-					When: func() bool { return len(a.st().Logs) == 0 },
-					Then: func(cx *core.Scope) core.Node {
-						return core.View{Style: core.Style{Height: core.Pt(460), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 8}, Children: []core.Node{
-							core.Icon{
-								SVG:       lucide.ScrollText(),
-								Style:     core.Style{Width: core.Pt(28), Height: core.Pt(28)},
-								StyleFunc: func() core.Style { return core.Style{Color: a.pal().LogMuted} },
-							},
-							core.Text{
-								ContentFunc: func() string { return a.tr("log.empty") },
-								Style:       core.Style{FontSize: 13},
-								StyleFunc:   func() core.Style { return core.Style{Color: a.pal().LogMuted} },
-							},
-						}}
-					},
-				},
-				core.Text{
-					ContentFunc: lines,
-					Selectable:  core.SelectableOn,
-					Style:       core.Style{FontFamily: core.FontMonospace, FontSize: 12, LineHeight: 21},
-					StyleFunc:   func() core.Style { return core.Style{Color: a.pal().LogText} },
-				},
-			},
-		}},
+// historyRow 一条签名历史：标题、时间、结果，点击展开完整日志。
+func (a *App) historyRow(item func() corelib.HistoryItem, index func() int) core.Node {
+	expanded := func() bool { return a.expandedHistory.Get() == item().ID }
+	toggle := func() {
+		id := item().ID
+		if a.expandedHistory.Get() == id {
+			a.expandedHistory.Set("")
+		} else {
+			a.expandedHistory.Set(id)
+		}
 	}
+	resultText := func() string {
+		e := item()
+		if e.Running {
+			return a.tr("sign.busy")
+		}
+		return a.trf("sign.done", e.OK, e.Fail)
+	}
+	resultColor := func() core.Color {
+		p := a.pal()
+		e := item()
+		if e.Running {
+			return p.Accent
+		}
+		if e.Fail > 0 {
+			return p.Bad
+		}
+		return p.Ok
+	}
+	chevron := core.Show{
+		When: expanded,
+		Then: func(cx *core.Scope) core.Node {
+			return a.icon(lucide.ChevronDown, 15, func(p palette) core.Color { return p.Muted })
+		},
+		Else: func(cx *core.Scope) core.Node {
+			return a.icon(lucide.ChevronRight, 15, func(p palette) core.Color { return p.Muted })
+		},
+	}
+	return a.card(core.Style{Padding: core.All(0), Overflow: core.Hidden},
+		core.View{
+			TestID: "history-row-" + item().ID,
+			Role:   core.RoleButton,
+			OnPress: func(core.PressEvent) {
+				toggle()
+			},
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10, Padding: core.Symmetric(10, 14)},
+			Children: []core.Node{
+				a.icon(lucide.Clock, 15, func(p palette) core.Color { return p.Muted }),
+				core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
+					core.Text{
+						ContentFunc: func() string {
+							e := item()
+							if e.Title != "" {
+								return e.Title
+							}
+							return e.ID
+						},
+						MaxLines:  1,
+						Style:     core.Style{FontSize: 13, FontWeight: core.FontWeightMedium},
+						StyleFunc: func() core.Style { return core.Style{Color: a.pal().Text} },
+					},
+					core.View{Style: core.Style{Direction: core.Row, Gap: 10, AlignItems: core.AlignCenter}, Children: []core.Node{
+						core.Text{
+							ContentFunc: func() string { return time.UnixMilli(item().At).Format("2006-01-02 15:04:05") },
+							MaxLines:    1,
+							Style:       core.Style{FontFamily: core.FontMonospace, FontSize: 11},
+							StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Muted} },
+						},
+						core.Text{
+							ContentFunc: resultText,
+							MaxLines:    1,
+							Style:       core.Style{FontSize: 11, FontWeight: core.FontWeightMedium},
+							StyleFunc:   func() core.Style { return core.Style{Color: resultColor()} },
+						},
+					}},
+				}},
+				chevron,
+			},
+		},
+		core.Show{When: expanded, Then: func(cx *core.Scope) core.Node {
+			panel := core.View{
+				TestID: "history-lines-" + item().ID,
+				Style:  core.Style{Width: core.Pct(100), Padding: core.Symmetric(12, 14)},
+				StyleFunc: func() core.Style {
+					return core.Style{Background: a.pal().LogBg}
+				},
+				Children: []core.Node{core.Text{
+					ContentFunc: func() string { return strings.Join(item().Lines, "\n") },
+					Selectable:  core.SelectableOn,
+					Style:       core.Style{FontFamily: core.FontMonospace, FontSize: 12, LineHeight: 20},
+					StyleFunc:   func() core.Style { return core.Style{Color: a.pal().LogText} },
+				}},
+			}
+			return core.View{Style: core.Style{Width: core.Pct(100)}, Children: []core.Node{
+				a.hairline(func(p palette) core.Color { return p.Border }),
+				panel,
+			}}
+		}},
+	)
+}
 
+func (a *App) logPage() core.Node {
+	empty := core.View{Style: core.Style{Height: core.Pt(460), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 8}, Children: []core.Node{
+		core.Icon{
+			SVG:       lucide.ScrollText(),
+			Style:     core.Style{Width: core.Pt(28), Height: core.Pt(28)},
+			StyleFunc: func() core.Style { return core.Style{Color: a.pal().Faint} },
+		},
+		core.Text{
+			ContentFunc: func() string { return a.tr("log.empty") },
+			Style:       core.Style{FontSize: 13},
+			StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Muted} },
+		},
+	}}
+	list := core.Scroll{
+		TestID: "history-list",
+		Style:  core.Style{Width: core.Pct(100), Height: core.Pct(100), FlexGrow: 1, MinHeight: core.Pt(0)},
+		Children: []core.Node{
+			core.Show{When: func() bool { return len(a.st().History) == 0 }, Then: func(cx *core.Scope) core.Node { return empty }},
+			core.View{Style: core.Style{Gap: 8, Padding: core.All(0)}, Children: []core.Node{
+				core.Each(
+					func() []corelib.HistoryItem { return a.st().History },
+					func(e corelib.HistoryItem) string { return e.ID },
+					func(cx *core.Scope, item func() corelib.HistoryItem, index func() int) core.Node {
+						return a.historyRow(item, index)
+					},
+				),
+			}},
+		},
+	}
 	return core.View{
 		Style:    core.Style{Height: core.Pct(100)},
-		Children: []core.Node{panel},
+		Children: []core.Node{list},
 	}
 }
 
@@ -714,7 +806,7 @@ func (a *App) settingsPage() core.Node {
 			head = append(head, right)
 		}
 		body := append([]core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: head}}, children...)
-		card := a.card(core.Style{Padding: core.All(18), Gap: 12}, body...)
+		card := a.card(core.Style{Padding: core.All(14), Gap: 10}, body...)
 		card.TestID = "set-card-" + strings.TrimPrefix(titleKey, "set.")
 		return card
 	}
@@ -917,7 +1009,6 @@ func (a *App) settingsPage() core.Node {
 			}, TextFunc: func() string { return a.tr("set.backup") }, Style: core.Style{FontSize: 13}},
 		}},
 		ignoreUsageCheck,
-		a.i18n("set.tsHint", 12, core.FontWeightNormal, func(p palette) core.Color { return p.Faint }),
 	)
 
 	// 界面
@@ -949,7 +1040,51 @@ func (a *App) settingsPage() core.Node {
 		OnChange: func(v string) {
 			a.cmd("settings.save", map[string]any{"theme": v})
 		},
-		LabelFunc: func() string { return a.tr("set.theme") },
+		LabelFunc: func() string { return a.tr("set.mode") },
+		Style:     core.Style{Width: core.Pt(150), Height: core.Pt(34), FontSize: 13},
+	}
+	themePresetSelect := ui.Select[string]{
+		TestID: "set-theme-preset",
+		OptionsFunc: func() []ui.Option[string] {
+			presets := []string{"minimal", "executive", "tech", "gold", "cute", "glass"}
+			out := make([]ui.Option[string], 0, len(presets))
+			for _, preset := range presets {
+				out = append(out, ui.Option[string]{Value: preset, Label: a.tr("theme." + preset)})
+			}
+			return out
+		},
+		Value: func() string {
+			v := a.st().Settings.ThemePreset
+			if v == "" {
+				return "minimal"
+			}
+			return v
+		},
+		OnChange: func(v string) {
+			a.cmd("settings.save", map[string]any{"theme_preset": v})
+		},
+		LabelFunc:  func() string { return a.tr("set.theme") },
+		Style:      core.Style{Width: core.Pt(150), Height: core.Pt(34), FontSize: 13},
+		PopupStyle: core.Style{MinWidth: core.Pt(180)},
+	}
+	fontSelect := ui.Select[string]{
+		TestID: "set-font",
+		OptionsFunc: func() []ui.Option[string] {
+			return []ui.Option[string]{
+				{Value: "sarasa", Label: a.tr("font.sarasa")},
+				{Value: "maple", Label: a.tr("font.maple")},
+			}
+		},
+		Value: func() string {
+			if a.st().Settings.FontFamily == "maple" {
+				return "maple"
+			}
+			return "sarasa"
+		},
+		OnChange: func(v string) {
+			a.cmd("settings.save", map[string]any{"font_family": v})
+		},
+		LabelFunc: func() string { return a.tr("set.font") },
 		Style:     core.Style{Width: core.Pt(150), Height: core.Pt(34), FontSize: 13},
 	}
 
@@ -1007,7 +1142,11 @@ func (a *App) settingsPage() core.Node {
 	uiCard := sectionCard(lucide.Languages, "set.ui", savedBadge,
 		core.View{Style: core.Style{Direction: core.Row, Gap: 14}, Children: []core.Node{
 			field("set.lang", langSelect),
-			field("set.theme", themeSelect),
+			field("set.theme", themePresetSelect),
+		}},
+		core.View{Style: core.Style{Direction: core.Row, Gap: 14}, Children: []core.Node{
+			field("set.mode", themeSelect),
+			field("set.font", fontSelect),
 		}},
 		a.hairline(func(p palette) core.Color { return p.Border }),
 		core.View{Style: core.Style{Direction: core.Row, Gap: 10, AlignItems: core.AlignCenter, Wrap: core.Wrap}, Children: []core.Node{
@@ -1031,6 +1170,11 @@ func (a *App) settingsPage() core.Node {
 			Style:       core.Style{FontSize: 12, LineHeight: 19},
 			StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Muted} },
 		},
+		core.Text{
+			ContentFunc: func() string { return a.tr("set.aboutFeatures") },
+			Style:       core.Style{FontSize: 12, LineHeight: 19},
+			StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Muted} },
+		},
 		core.View{
 			Role: core.RoleButton,
 			OnPress: func(core.PressEvent) {
@@ -1043,6 +1187,7 @@ func (a *App) settingsPage() core.Node {
 					func(p palette) core.Color { return p.Accent }),
 			},
 		},
+		a.growSpacer(),
 		a.hairline(func(p palette) core.Color { return p.Border }),
 		core.View{Style: core.Style{Direction: core.Row, Gap: 8, Wrap: core.Wrap, AlignItems: core.AlignCenter}, Children: []core.Node{
 			withID(a.btnWithIcon(lucide.ScrollText, func() string { return a.tr("set.license") }, func() {

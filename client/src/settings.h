@@ -61,6 +61,10 @@ struct Settings {
     std::string lang;
     /** auto | dark | light */
     std::string theme = "auto";
+    /** 主题预设：minimal | executive | tech | gold | cute | glass */
+    std::string theme_preset = "minimal";
+    /** 界面字体：sarasa（更纱黑体，默认）| maple（Maple Mono CN） */
+    std::string font_family = "sarasa";
     /** 透明（毛玻璃）模式；开启后窗口与卡片半透明，可选自定义背景图片 */
     bool transparent_mode = false;
     /** 自定义背景图片绝对路径；空 = 不设置 */

@@ -135,6 +135,13 @@ bool load_settings(Settings &out, std::string &err) {
                 }
             }
             if (theme == "auto" || theme == "dark" || theme == "light") out.theme = theme;
+            const std::string preset = root.get_string("theme_preset");
+            if (preset == "minimal" || preset == "executive" || preset == "tech" || preset == "gold" ||
+                preset == "cute" || preset == "glass") {
+                out.theme_preset = preset;
+            }
+            const std::string font_family = root.get_string("font_family");
+            if (font_family == "sarasa" || font_family == "maple") out.font_family = font_family;
             out.transparent_mode = root.get_bool("transparent_mode", out.transparent_mode);
             const std::string background_image = root.get_string("background_image");
             if (!background_image.empty()) out.background_image = background_image;
@@ -215,6 +222,8 @@ bool save_settings(const Settings &settings, std::string &err) {
     root.members.emplace_back("password", json_string(settings.remember_password ? settings.password : std::string()));
     root.members.emplace_back("lang", json_string(settings.lang));
     root.members.emplace_back("theme", json_string(settings.theme));
+    root.members.emplace_back("theme_preset", json_string(settings.theme_preset));
+    root.members.emplace_back("font_family", json_string(settings.font_family));
     root.members.emplace_back("transparent_mode", json_bool(settings.transparent_mode));
     root.members.emplace_back("background_image", json_string(settings.background_image));
     root.members.emplace_back("username", json_string(settings.username));

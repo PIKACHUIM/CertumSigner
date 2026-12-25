@@ -287,6 +287,16 @@ struct ErrorInfo {
     std::string message;
 };
 
+struct HistoryItem {
+    std::string id;
+    long long at = 0;
+    std::string title;
+    int ok = 0;
+    int fail = 0;
+    bool running = false;
+    std::vector<std::string> lines;
+};
+
 struct State {
     Settings settings;
     std::string page = "login";
@@ -313,6 +323,7 @@ struct State {
     std::vector<KeyItem> keys;
     std::vector<CredentialItem> credentials;
     std::vector<std::string> logs;
+    std::vector<HistoryItem> history;
     std::vector<Json> events;
 };
 
@@ -383,6 +394,104 @@ void update_system_fields_l() {
 }
 
 void append_log_l(const std::string &message) { state().logs.push_back(message); }
+
+/* ------------------------------ 签名历史持久化 ----------------------------- */
+
+constexpr size_t kHistoryLimit = 100;
+
+std::string history_file_l() { return join_path(config_dir(), "history.json"); }
+
+long long now_ms_cpp() {
+    return static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+            .count());
+}
+
+void save_history_l() {
+    State &s = state();
+    Json arr = jarr();
+    for (const auto &item : s.history) {
+        Json node = jobj();
+        jput(node, "id", jstr(item.id));
+        jput(node, "at", jnum(static_cast<double>(item.at)));
+        jput(node, "title", jstr(item.title));
+        jput(node, "ok", jnum(item.ok));
+        jput(node, "fail", jnum(item.fail));
+        jput(node, "running", jbool(item.running));
+        Json lines = jarr();
+        for (const auto &line : item.lines) lines.items.push_back(jstr(line));
+        jput(node, "lines", lines);
+        arr.items.push_back(node);
+    }
+    std::string err;
+    make_dirs(config_dir());
+    write_file(history_file_l(), arr.dump(), err);
+}
+
+void load_history_l() {
+    State &s = state();
+    s.history.clear();
+    std::string text, err;
+    if (!read_file(history_file_l(), text, err)) return;
+    if (trim(text).empty()) return;
+    Json root;
+    std::string parse_error;
+    if (!Json::parse(text, root, parse_error) || root.type != Json::Type::Array) return;
+    for (const auto &node : root.items) {
+        if (node.type != Json::Type::Object) continue;
+        HistoryItem item;
+        item.id = node.get_string("id");
+        item.at = static_cast<long long>(node.get_number("at", 0));
+        item.title = node.get_string("title");
+        item.ok = static_cast<int>(node.get_number("ok", 0));
+        item.fail = static_cast<int>(node.get_number("fail", 0));
+        item.running = false; // 上次未完成的条目在重新打开后不再视为进行中
+        item.lines = node.get_strings("lines");
+        if (!item.id.empty()) s.history.push_back(std::move(item));
+        if (s.history.size() >= kHistoryLimit) break;
+    }
+}
+
+std::string create_history_l(const std::string &title) {
+    State &s = state();
+    HistoryItem item;
+    item.at = now_ms_cpp();
+    item.id = std::to_string(item.at) + "-" + std::to_string(s.history.size() + 1);
+    item.title = title;
+    item.running = true;
+    s.history.insert(s.history.begin(), item);
+    if (s.history.size() > kHistoryLimit) s.history.resize(kHistoryLimit);
+    return item.id;
+}
+
+void append_history_l(const std::string &id, const std::string &line) {
+    if (id.empty()) return;
+    State &s = state();
+    for (auto &item : s.history) {
+        if (item.id == id) {
+            item.lines.push_back(line);
+            return;
+        }
+    }
+}
+
+void append_job_log_l(const std::string &id, const std::string &line) {
+    append_log_l(line);
+    append_history_l(id, line);
+}
+
+void finish_history_l(const std::string &id, int ok, int fail) {
+    State &s = state();
+    for (auto &item : s.history) {
+        if (item.id == id) {
+            item.ok = ok;
+            item.fail = fail;
+            item.running = false;
+            break;
+        }
+    }
+    save_history_l();
+}
 
 void set_status_l(const std::string &code, const std::string &text = std::string(), int ok = 0, int fail = 0) {
     State &s = state();
@@ -886,6 +995,7 @@ std::string cmd_init(const Json &) {
     s.files.clear();
     s.logs.clear();
     s.events.clear();
+    load_history_l();
     s.has_error = false;
     s.keys_note = NoteInfo();
     s.status = StatusInfo();
@@ -1675,6 +1785,16 @@ std::string cmd_settings_save(const Json &payload) {
     if (payload.find("detached")) s.settings.detached = get_bool(payload, "detached", s.settings.detached);
     if (const Json *value = payload.find("lang"); value && value->type == Json::Type::String) s.settings.lang = value->text;
     if (const Json *value = payload.find("theme"); value && value->type == Json::Type::String) s.settings.theme = value->text;
+    if (const Json *value = payload.find("theme_preset"); value && value->type == Json::Type::String) {
+        const std::string preset = value->text;
+        if (preset == "minimal" || preset == "executive" || preset == "tech" || preset == "gold" ||
+            preset == "cute" || preset == "glass") {
+            s.settings.theme_preset = preset;
+        }
+    }
+    if (const Json *value = payload.find("font_family"); value && value->type == Json::Type::String) {
+        if (value->text == "sarasa" || value->text == "maple") s.settings.font_family = value->text;
+    }
     if (payload.find("transparent_mode")) {
         s.settings.transparent_mode = get_bool(payload, "transparent_mode", s.settings.transparent_mode);
     }
@@ -1713,7 +1833,10 @@ std::string cmd_files_clear(const Json &) {
 }
 
 std::string cmd_logs_clear(const Json &) {
-    state().logs.clear();
+    State &s = state();
+    s.logs.clear();
+    s.history.clear();
+    save_history_l();
     return "{\"ok\":true}";
 }
 
@@ -1936,6 +2059,7 @@ std::string cmd_sign_start(const Json &) {
         bool detached = false;
         bool ignore_usage = false;
         bool driver_cross = false;
+        std::string history_id;
         std::vector<std::string> paths;
         std::vector<size_t> indices;
     };
@@ -1954,15 +2078,25 @@ std::string cmd_sign_start(const Json &) {
         job->paths.push_back(s.files[index].path);
         job->indices.push_back(index);
     }
+    {
+        std::string title = job->paths.empty() ? std::string("—") : file_name(job->paths.front());
+        if (job->paths.size() > 1) {
+            title += (current_en() ? " and " : " 等 ") + std::to_string(job->paths.size()) +
+                     (current_en() ? " files" : " 个文件");
+        }
+        job->history_id = create_history_l(title);
+        save_history_l();
+    }
 
     s.busy = true;
     set_status_l("sign_busy");
     {
         const std::string start_label = current_en() ? "Sign all" : "开始签名";
-        append_log_l(start_label + " · " + std::to_string(job->paths.size()) + " 个文件");
+        append_job_log_l(job->history_id, start_label + " · " + std::to_string(job->paths.size()) + " 个文件");
     }
 
     std::thread([job]() {
+        const std::string history_id = job->history_id;
         Signer signer;
         signer.options.server = job->server;
         signer.options.api_key = job->key;
@@ -1974,9 +2108,9 @@ std::string cmd_sign_start(const Json &) {
         signer.options.ignore_usage = job->ignore_usage;
         signer.options.driver_cross = job->driver_cross;
         if (!job->tsa.empty()) signer.options.tsa_url = job->tsa;
-        signer.log = [](const std::string &message) {
+        signer.log = [history_id](const std::string &message) {
             Guard lock(mutex_ref());
-            append_log_l(message);
+            append_job_log_l(history_id, message);
         };
 
         std::string error;
@@ -2013,7 +2147,7 @@ std::string cmd_sign_start(const Json &) {
                 signer.stage = nullptr;
                 if (!ok) {
                     Guard lock(mutex_ref());
-                    append_log_l("错误：" + file_error);
+                    append_job_log_l(history_id, "错误：" + file_error);
                     State &s = state();
                     if (index < s.files.size()) s.files[index].error = file_error;
                 }
@@ -2051,7 +2185,7 @@ std::string cmd_sign_start(const Json &) {
 
         {
             Guard lock(mutex_ref());
-            if (skip_count > 0) append_log_l("已跳过 " + std::to_string(skip_count) + " 个已有签名的文件");
+            if (skip_count > 0) append_job_log_l(history_id, "已跳过 " + std::to_string(skip_count) + " 个已有签名的文件");
             State &s = state();
             s.busy = false;
             set_status_l("batch_done", "", ok_count, fail_count);
@@ -2061,7 +2195,8 @@ std::string cmd_sign_start(const Json &) {
             } else {
                 done = "完成：" + std::to_string(ok_count) + " 成功，" + std::to_string(fail_count) + " 失败";
             }
-            append_log_l(done);
+            append_job_log_l(history_id, done);
+            finish_history_l(history_id, ok_count, fail_count);
             emit_toast_l("batch_done", done, fail_count == 0, ok_count, fail_count);
         }
     }).detach();
@@ -2188,6 +2323,8 @@ Json snapshot_settings_l() {
     jput(out, "saved_password", jstr(s.settings.remember_password ? s.settings.password : std::string()));
     jput(out, "lang", jstr(s.settings.lang));
     jput(out, "theme", jstr(s.settings.theme));
+    jput(out, "theme_preset", jstr(s.settings.theme_preset));
+    jput(out, "font_family", jstr(s.settings.font_family));
     jput(out, "transparent_mode", jbool(s.settings.transparent_mode));
     jput(out, "background_image", jstr(s.settings.background_image));
     jput(out, "username", jstr(s.settings.username));
@@ -2345,6 +2482,21 @@ Json snapshot_state_l() {
     Json logs = jarr();
     for (const auto &line : s.logs) logs.items.push_back(jstr(line));
     jput(out, "logs", logs);
+    Json history = jarr();
+    for (const auto &item : s.history) {
+        Json node = jobj();
+        jput(node, "id", jstr(item.id));
+        jput(node, "at", jnum(static_cast<double>(item.at)));
+        jput(node, "title", jstr(item.title));
+        jput(node, "ok", jnum(item.ok));
+        jput(node, "fail", jnum(item.fail));
+        jput(node, "running", jbool(item.running));
+        Json lines = jarr();
+        for (const auto &line : item.lines) lines.items.push_back(jstr(line));
+        jput(node, "lines", lines);
+        history.items.push_back(node);
+    }
+    jput(out, "history", history);
     return out;
 }
 

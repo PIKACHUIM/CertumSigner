@@ -17,7 +17,7 @@ func (a *App) rootView() core.Node {
 	return core.View{
 		Style: core.Style{Width: core.Pct(100), Height: core.Pct(100), Position: core.Relative},
 		StyleFunc: func() core.Style {
-			return core.Style{Background: a.pal().Bg}
+			return core.Style{Background: a.pal().Bg, FontFamily: a.fontFamily()}
 		},
 		Children: []core.Node{
 			core.Show{
@@ -1179,7 +1179,7 @@ func (a *App) keyRow(item func() corelib.KeyItem, index func() int) core.Node {
 						func() int { return item().TotalSigns }, func() int { return item().TotalQuota }, true),
 				}},
 			}},
-			core.View{Style: core.Style{Direction: core.Row, Gap: 6, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter}, Children: []core.Node{revokedTag, currentTag, statusTag}},
+			core.View{Style: core.Style{Direction: core.Row, Gap: 6, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyEnd, Width: core.Pt(190)}, Children: []core.Node{revokedTag, currentTag, statusTag}},
 		},
 	}
 }
@@ -1471,12 +1471,12 @@ func (a *App) keysPage() core.Node {
 	}
 	formatChip := func(suffix func() string) core.Node {
 		return core.View{
-			Style:     core.Style{Padding: core.Symmetric(2, 6), CornerRadius: 4, MinHeight: core.Pt(20), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+			Style:     core.Style{Padding: core.Symmetric(2, 4), CornerRadius: 4, MinHeight: core.Pt(18), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 			StyleFunc: func() core.Style { return core.Style{Background: a.pal().Hover} },
 			Children: []core.Node{core.Text{
 				ContentFunc: suffix,
 				MaxLines:    1,
-				Style:       core.Style{FontFamily: core.FontMonospace, FontSize: 10, FontWeight: core.FontWeightNormal},
+				Style:       core.Style{FontFamily: core.FontMonospace, FontSize: 9, FontWeight: core.FontWeightNormal},
 				StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Muted} },
 			}},
 		}
@@ -1538,7 +1538,7 @@ func (a *App) keysPage() core.Node {
 	}}
 	formatsRow := core.View{Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter}, Children: []core.Node{
 		infoLabel("keys.supported"),
-		core.View{TestID: "keys-format-chips", Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Direction: core.Row, Gap: 4, Wrap: core.Wrap, AlignItems: core.AlignCenter}, Children: []core.Node{
+		core.View{TestID: "keys-format-chips", Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Direction: core.Row, Gap: 3, Wrap: core.Wrap, AlignItems: core.AlignCenter}, Children: []core.Node{
 			core.Each(
 				func() []string {
 					return suffixesForUsages(a.displayUsages(), a.st().Settings.IgnoreUsage)
@@ -1558,18 +1558,17 @@ func (a *App) keysPage() core.Node {
 			func() int { return a.st().Quota.TotalUsed }, func() int { return a.st().Quota.TotalQuota }, true),
 	}}
 	header := core.View{
-		Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignStart,
-			Padding: core.Symmetric(14, 16), FlexShrink: core.NoShrink, Gap: 14},
+		Style: core.Style{Padding: core.Symmetric(12, 16), FlexShrink: core.NoShrink, Gap: 10},
 		Children: []core.Node{
-			core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 10}, Children: []core.Node{
-				core.View{Style: core.Style{Direction: core.Row, Gap: 20, Wrap: core.Wrap, AlignItems: core.AlignStart}, Children: []core.Node{
+			core.View{Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignStart, Gap: 14}, Children: []core.Node{
+				core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Direction: core.Row, Gap: 20, Wrap: core.Wrap, AlignItems: core.AlignStart}, Children: []core.Node{
 					accountBlock, certBlock,
 				}},
-				formatsRow,
-				quotaRow,
+				withID(a.btnWithIcon(lucide.Plus, func() string { return a.tr("keys.newTitle") }, a.openKeyDialog, "primary", nil, 13,
+					core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 14)}), "key-new"),
 			}},
-			withID(a.btnWithIcon(lucide.Plus, func() string { return a.tr("keys.newTitle") }, a.openKeyDialog, "primary", nil, 13,
-				core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 14)}), "key-new"),
+			formatsRow,
+			quotaRow,
 		},
 	}
 
