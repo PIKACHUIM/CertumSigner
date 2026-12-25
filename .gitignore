@@ -24,6 +24,7 @@ client/NUL
 # nsgo 客户端构建产物
 build-*/
 client-go/dist/
+client-go/dist-*/
 client-go/.nsgo/
 
 # nsgo 原生核心库需要随仓库提供（本地未安装 C++ 工具链时也能直接构建）
