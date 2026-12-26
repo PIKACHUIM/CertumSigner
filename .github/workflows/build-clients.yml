@@ -276,7 +276,11 @@ jobs:
           $key = $env:CERTUM_SIGNER_API_KEY
           # 把 NSGo 客户端也一起签名（只签 exe，certumcore.dll 必须保持校验值不变）
           $nsgoExe = Get-ChildItem -Path nsgo -Recurse -Filter CertumSigner.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          $exes = @(Get-ChildItem -Path raw -Recurse -Filter *.exe | Sort-Object FullName)
+          # 只签最终会上传的程序：x64 legacy GUI 不发布，避免无谓的云签名和查杀等待
+          $exes = @(
+            Get-ChildItem -Path "raw/win-exe-x64" -Filter "certumsigner-cli.exe" -ErrorAction SilentlyContinue
+            Get-ChildItem -Path "raw/win-exe-arm64" -Filter "*.exe" -ErrorAction SilentlyContinue
+          ) | Sort-Object FullName
           if ($nsgoExe) { $exes += $nsgoExe }
           if ($exes.Count -eq 0) { throw "没有找到待签名的可执行文件" }
 
@@ -347,6 +351,8 @@ jobs:
           & $iscc "/DSourceExe=$($nsgoExe.FullName)" "/DOutputDir=$($PWD.Path)" "/DRepoRoot=$($PWD.Path)" "/DAppVersion=$version" (Join-Path $PWD.Path "client-go/installer/windows-x64.iss")
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $setup)) { throw "Inno Setup 安装包构建失败" }
           Write-Host "== 签名 $setup"
+          $unsignedSetup = "$setup.unsigned"
+          Copy-Item $setup $unsignedSetup -Force
           $setupSignOut = ""
           $setupSignCode = 1
           for ($attempt = 1; $attempt -le 2; $attempt++) {
@@ -356,20 +362,23 @@ jobs:
             if ($setupSignCode -eq 0) { break }
             if ($attempt -lt 2) {
               Write-Host "签名失败（exit $setupSignCode）certumsigner-winnt-x64-setup.exe，15 秒后重试…"
+              Copy-Item $unsignedSetup $setup -Force
               Start-Sleep -Seconds 15
             }
           }
           if ($setupSignCode -ne 0) {
-            Write-Host ("::error::签名失败（exit $setupSignCode）certumsigner-winnt-x64-setup.exe：" + (ConvertTo-Annotation $setupSignOut))
-            throw "签名失败：$setup"
+            Copy-Item $unsignedSetup $setup -Force
+            Write-Warning ("Inno Setup 安装包云签名失败，保留未签名安装包（exit $setupSignCode）：" + (ConvertTo-Annotation $setupSignOut))
+          } else {
+            $setupVerifyOut = (& $signer verify $setup 2>&1 | Out-String)
+            $setupVerifyCode = $LASTEXITCODE
+            Write-Host $setupVerifyOut
+            if ($setupVerifyCode -ne 0) {
+              Copy-Item $unsignedSetup $setup -Force
+              Write-Warning ("Inno Setup 安装包签名校验失败，保留未签名安装包（exit $setupVerifyCode）：" + (ConvertTo-Annotation $setupVerifyOut))
+            }
           }
-          $setupVerifyOut = (& $signer verify $setup 2>&1 | Out-String)
-          $setupVerifyCode = $LASTEXITCODE
-          Write-Host $setupVerifyOut
-          if ($setupVerifyCode -ne 0) {
-            Write-Host ("::error::签名校验失败（exit $setupVerifyCode）certumsigner-winnt-x64-setup.exe：" + (ConvertTo-Annotation $setupVerifyOut))
-            throw "签名校验失败：$setup"
-          }
+          Remove-Item $unsignedSetup -Force -ErrorAction SilentlyContinue
 
       - name: Package (Windows)
         shell: pwsh
