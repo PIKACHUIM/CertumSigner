@@ -50,6 +50,8 @@ struct Settings {
     std::string tsa_url;
     /** 勾选后通过 Worker /v1/timestamp 代理获取时间戳（等价于旧版 tsa_url=worker） */
     bool tsa_proxy = false;
+    /** 测试时间戳的指定时间（YYYY-MM-DD HH:mm:ss） */
+    std::string tsa_custom_time;
     /** 多选摘要算法：sha1 / sha256 / sha384 / sha512，默认只用 sha256 */
     std::vector<std::string> algorithms{"sha256"};
     bool timestamp = true;

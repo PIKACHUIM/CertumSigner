@@ -72,7 +72,7 @@ type App struct {
 	tsaEdit                     *core.Signal[string]
 	tsaName                     *core.Signal[string]
 	tsaURL                      *core.Signal[string]
-	tsaTime                     *core.Signal[string]
+	tsaPicked                   *core.Signal[time.Time]
 	tsaError                    *core.Signal[string]
 	tsaOpen, tsaAllow, timeOpen *core.Signal[bool]
 
@@ -195,7 +195,7 @@ func appRoot(cx *core.Scope, args []string) core.Node {
 	a.tsaEdit = core.NewSignal(cx, "")
 	a.tsaName = core.NewSignal(cx, "")
 	a.tsaURL = core.NewSignal(cx, "")
-	a.tsaTime = core.NewSignal(cx, "")
+	a.tsaPicked = core.NewSignal(cx, pickerNow())
 	a.tsaError = core.NewSignal(cx, "")
 	a.tsaOpen = core.NewSignal(cx, false)
 	a.tsaAllow = core.NewSignal(cx, false)
@@ -307,6 +307,9 @@ func (a *App) applySnapshot(st corelib.State, events []corelib.Event) {
 	if changed {
 		copyState := st
 		a.state.Set(&copyState)
+		if a.tsaPicked != nil {
+			a.syncPickedTime(st.Settings.TSACustomTime)
+		}
 		if prev == nil || prev.Page != st.Page {
 			if st.Page != "local" {
 				a.selectedCert.Set("")

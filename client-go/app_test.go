@@ -1215,7 +1215,7 @@ func TestPikaTestSelection(t *testing.T) {
 	corelib.Command("files.clear", nil)
 	corelib.Command("page.set", map[string]any{"page": "sign"})
 	defer corelib.Command("files.clear", nil)
-	defer corelib.Command("settings.save", map[string]any{"tsa_name": "DigiCert"})
+	defer corelib.Command("settings.save", map[string]any{"tsa_name": "DigiCert", "tsa_custom_time": ""})
 	app := nsgotest.Start(t, Root, nsgotest.Size(1280, 740), nsgotest.Idiom(core.IdiomDesktop))
 	app.WaitFor("id:sign-tsa", 2*time.Second)
 	choose := func(id string) {
@@ -1228,11 +1228,18 @@ func TestPikaTestSelection(t *testing.T) {
 	}
 	choose("sign-tsa")
 	app.Screenshot("pikatest-warning")
+	settle := func() {
+		if nsgotest.Target() != "" {
+			app.Advance(220 * time.Millisecond)
+		}
+	}
 	app.Press("id:tsa-warning-cancel")
 	app.WaitForGone("id:tsa-warning-accept", time.Second)
+	settle()
 	app.WaitFor("text:DigiCert", time.Second)
 	choose("sign-tsa")
 	app.Press("id:tsa-warning-accept")
+	settle()
 	app.WaitFor("text:PikaTest", time.Second)
 	app.Screenshot("toolbar-v21")
 	path := filepath.Join(t.TempDir(), "test.exe")
@@ -1242,19 +1249,58 @@ func TestPikaTestSelection(t *testing.T) {
 	app.Post(func() { gApp.cmd("files.add", map[string]any{"paths": []string{path}}) })
 	app.WaitFor("text:test.exe", 3*time.Second)
 	app.Press("id:sign-start")
+	app.WaitFor("id:tsa-time-dialog", time.Second)
 	app.WaitFor("id:tsa-time", time.Second)
-	typeDialogField(app, "id:tsa-time", "2025-02-29 08:00:00")
-	app.Press("id:tsa-time-sign")
-	app.WaitFor("text:"+trIn("zh", "tsa.invalid"), time.Second)
+	if picker := app.Find("id:tsa-time"); picker.Kind == nsgotest.KindInput || picker.Props.Role != core.RoleCombobox {
+		t.Fatalf("测试时间应为日期时间选择器而不是文本输入：%+v", picker.Props)
+	}
+	if nsgotest.Target() != "" {
+		app.Advance(220 * time.Millisecond)
+	}
 	app.Press("id:tsa-time-cancel")
+	app.WaitForGone("id:tsa-time-dialog", time.Second)
 	app.Press("id:nav-settings")
 	app.WaitFor("id:set-tsa", time.Second)
 	choose("set-tsa")
 	app.Press("id:tsa-warning-cancel")
+	settle()
 	app.WaitFor("text:DigiCert", time.Second)
 	choose("set-tsa")
 	app.Press("id:tsa-warning-accept")
+	settle()
 	waitSnapshot(t, func(s corelib.State) bool { return s.Settings.TSAName == "PikaTest" && s.Settings.TSAURL == "" }, "确认后保存 PikaTest")
+	app.WaitFor("id:set-tsa-time-panel", 2*time.Second)
+	app.WaitFor("id:set-tsa-time", time.Second)
+	app.WaitFor("id:set-tsa-now", time.Second)
+	if btn := app.WaitFor("id:btn-check-update", time.Second).WindowFrame(); btn.Origin.Y+btn.Size.Height > 740 {
+		t.Fatalf("时间面板导致关于卡片操作按钮超出窗口：底边 %.1f", btn.Origin.Y+btn.Size.Height)
+	}
+	app.Screenshot("settings-pikatest-time")
+}
+
+func TestTimestampPickerSettingPersists(t *testing.T) {
+	corelib.Command("relogin", nil)
+	corelib.Command("settings.save", map[string]any{"lang": "zh", "timestamp": true, "tsa_proxy": false, "tsa_name": "PikaTest", "tsa_url": "", "tsa_custom_time": "2024-02-29 08:09:10"})
+	corelib.Command("page.set", map[string]any{"page": "settings"})
+	defer corelib.Command("settings.save", map[string]any{"tsa_name": "DigiCert", "tsa_custom_time": ""})
+	app := nsgotest.Start(t, Root, nsgotest.Size(1280, 740), nsgotest.Idiom(core.IdiomDesktop))
+	app.WaitFor("id:set-tsa-time", 2*time.Second)
+	app.WaitFor("text:2024-02-29 08:09:10", time.Second)
+	app.Post(func() { gApp.updatePickedTime(time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)) })
+	app.Advance(50 * time.Millisecond)
+	waitSnapshot(t, func(s corelib.State) bool { return s.Settings.TSACustomTime == "2025-03-04 05:06:07" }, "保存测试时间")
+	corelib.Command("init", nil)
+	st, _, err := corelib.Poll()
+	if err != nil || st.Settings.TSACustomTime != "2025-03-04 05:06:07" {
+		t.Fatalf("重启未恢复测试时间：%q %v", st.Settings.TSACustomTime, err)
+	}
+	corelib.Command("page.set", map[string]any{"page": "settings"})
+	app2 := nsgotest.Start(t, Root, nsgotest.Size(1280, 740), nsgotest.Idiom(core.IdiomDesktop))
+	app2.WaitFor("id:set-tsa-time", 2*time.Second)
+	app2.WaitFor("text:2025-03-04 05:06:07", time.Second)
+	if got := gApp.pickedTimeValue(); got != "2025-03-04 05:06:07" {
+		t.Fatalf("重启后选择器时间未恢复：%q", got)
+	}
 }
 
 func TestToolbarSingleRowAllLanguages(t *testing.T) {

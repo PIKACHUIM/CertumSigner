@@ -102,6 +102,7 @@ bool load_settings(Settings &out, std::string &err) {
             }
             if (!tsa_name.empty()) out.tsa_name = tsa_name;
             if (out.tsa_url.empty() && out.tsa_name == "皮卡测试时间戳") out.tsa_name = "PikaTest";
+            out.tsa_custom_time = root.get_string("tsa_custom_time");
             out.local_mode = root.get_bool("local_mode");
             out.disabled_certs = root.get_strings("disabled_certs");
             if (const auto *list = root.find("custom_tsa")) {
@@ -221,6 +222,7 @@ bool save_settings(const Settings &settings, std::string &err) {
     root.members.emplace_back("tsa_name", json_string(settings.tsa_name));
     root.members.emplace_back("tsa_url", json_string(settings.tsa_url));
     root.members.emplace_back("tsa_proxy", json_bool(settings.tsa_proxy));
+    root.members.emplace_back("tsa_custom_time", json_string(settings.tsa_custom_time));
 
     Json list;
     list.type = Json::Type::Array;

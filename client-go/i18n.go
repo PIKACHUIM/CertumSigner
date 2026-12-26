@@ -65,6 +65,7 @@ var texts = []textRow{
 	{"tsa.off", "无时间戳", "No timestamp"},
 	{"tsa.follow", "跟随设置", "Use settings"},
 	{"tsa.time", "测试时间戳", "Test timestamp"},
+	{"tsa.pickTime", "测试时间", "Test time"},
 	{"tsa.untrusted", "不受信任", "Untrusted"},
 	{"tsa.warning", "PikaTest 允许自定义时间，不能证明实际签署时间。仅限测试，请勿用于正式签名。", "PikaTest allows a custom time and cannot prove when a file was signed. For testing only. Do not use for production signatures."},
 	{"tsa.accept", "我已知晓，仅用于测试", "I understand, use for testing"},

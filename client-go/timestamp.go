@@ -8,10 +8,122 @@ import (
 	"github.com/PIKACHUIM/CertumSigner/client-go/corelib"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
 const pikaTSA = "https://timers.524228.xyz/"
+
+const pickedTimeLayout = "2006-01-02 15:04:05"
+
+// 选择器按 UTC 保存“用户看到的年月日时分秒”，展示和测试地址都使用这组字段。
+func pickerNow() time.Time {
+	n := time.Now()
+	return time.Date(n.Year(), n.Month(), n.Day(), n.Hour(), n.Minute(), n.Second(), 0, time.UTC)
+}
+
+func parsePickedTime(raw string) (time.Time, bool) {
+	t, err := time.Parse(pickedTimeLayout, raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC), true
+}
+
+func samePickedTime(a, b time.Time) bool {
+	if a.IsZero() || b.IsZero() {
+		return a.IsZero() && b.IsZero()
+	}
+	return a.Year() == b.Year() && a.Month() == b.Month() && a.Day() == b.Day() &&
+		a.Hour() == b.Hour() && a.Minute() == b.Minute() && a.Second() == b.Second()
+}
+
+func (a *App) syncPickedTime(raw string) {
+	if t, ok := parsePickedTime(raw); ok && !samePickedTime(t, a.tsaPicked.Get()) {
+		a.tsaPicked.Set(t)
+	}
+}
+
+func (a *App) updatePickedTime(t time.Time) {
+	if t.IsZero() {
+		return
+	}
+	t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
+	if samePickedTime(t, a.tsaPicked.Get()) {
+		return
+	}
+	a.tsaPicked.Set(t)
+	a.cmd("settings.save", map[string]any{"tsa_custom_time": t.Format(pickedTimeLayout)})
+}
+
+func (a *App) pickedTimeValue() string {
+	t := a.tsaPicked.Get()
+	if t.IsZero() {
+		t = pickerNow()
+		a.tsaPicked.Set(t)
+	}
+	return t.Format(pickedTimeLayout)
+}
+
+func (a *App) setPickedNow() {
+	a.updatePickedTime(pickerNow())
+}
+
+func (a *App) timestampPicker(testID string) core.Node {
+	return ui.DatePicker{
+		TestID:        testID,
+		Label:         a.tr("tsa.pickTime"),
+		TimeLabel:     a.tr("tsa.pickTime"),
+		TimePrecision: base.TimeSecond,
+		HourCycle:     base.HourCycle23,
+		DateFormat:    "%Y-%m-%d %H:%M:%S",
+		Value: func() base.DateValue {
+			t := a.tsaPicked.Get()
+			if t.IsZero() {
+				return base.DateValue{}
+			}
+			return base.DateValue{Start: base.NewDate(t.Year(), t.Month(), t.Day(), base.TimeOfDay{Hour: t.Hour(), Minute: t.Minute(), Second: t.Second()})}
+		},
+		OnChange: func(v base.DateValue) {
+			if !v.IsSet() {
+				return
+			}
+			t := v.Start
+			a.updatePickedTime(time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC))
+		},
+		Style: core.Style{Width: core.Pct(100), Height: core.Pt(36), FontSize: 12},
+	}
+}
+
+func (a *App) useSettingsTimePicker() bool {
+	def := a.defaultService()
+	if !def.AllowTime || !a.st().Settings.Timestamp {
+		return false
+	}
+	choice := a.tsaChoice.Get()
+	return choice == "" || choice == "tsa:"+def.Name
+}
+
+func (a *App) customTimePanel() core.Node {
+	return core.View{
+		TestID: "set-tsa-time-panel",
+		Style:  core.Style{Width: core.Pt(232), Padding: core.All(10), Gap: 7, CornerRadius: 10, BorderWidth: 1},
+		StyleFunc: func() core.Style {
+			p := a.pal()
+			return core.Style{Background: p.CardAlt, BorderColor: p.Border}
+		},
+		Children: []core.Node{
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5}, Children: []core.Node{
+				a.icon(lucide.Clock, 14, func(p palette) core.Color { return p.Bad }),
+				a.i18n("tsa.untrusted", 12, core.FontWeightSemibold, func(p palette) core.Color { return p.Bad }),
+				a.growSpacer(),
+				ui.Button{TestID: "set-tsa-now", Variant: ui.ButtonGhost, TextStyle: core.Style{FontSize: 11},
+					Icon: lucide.Clock, IconSize: 13, TextFunc: func() string { return a.tr("tsa.current") }, OnPress: a.setPickedNow},
+			}},
+			a.timestampPicker("set-tsa-time"),
+		},
+	}
+}
 
 func isPikaTest(address string) bool {
 	u, err := url.Parse(address)
@@ -270,12 +382,11 @@ func (a *App) submitSigning(value string) {
 		t.URL = address
 	}
 	a.timeOpen.Set(false)
-	a.tsaTime.Set("")
 	a.cmd("sign.start", map[string]any{"timestamp": t.URL != "", "tsa_url": t.URL, "test_time": value != "" || isPikaTest(t.URL)})
 }
 
 func (a *App) timeDialog() core.Node {
-	closeDialog := func() { a.timeOpen.Set(false); a.tsaTime.Set("") }
+	closeDialog := func() { a.timeOpen.Set(false) }
 	return ui.Dialog{TestID: "tsa-time-dialog", Open: a.timeOpen.Get, OnOpenChange: func(v bool, _ base.Reason) {
 		if !v {
 			closeDialog()
@@ -292,11 +403,14 @@ func (a *App) timeDialog() core.Node {
 			}
 			return core.Style{Color: a.pal().Warn}
 		}},
-		a.input("tsa-time", a.tsaTime.Get, a.tsaTime.Set, func() string { return "YYYY-MM-DD HH:mm:ss" }, false, nil, nil, nil, 0, 36),
+		a.timestampPicker("tsa-time"),
 		a.text(a.tsaError.Get, 12, core.FontWeightNormal, func(p palette) core.Color { return p.Bad }),
 	}, Footer: []core.Node{
 		ui.Button{TestID: "tsa-time-cancel", TextFunc: func() string { return a.tr("dialog.cancel") }, OnPress: closeDialog},
-		ui.Button{TestID: "tsa-current", TextFunc: func() string { return a.tr("tsa.current") }, OnPress: func() { a.submitSigning("") }},
-		ui.Button{TestID: "tsa-time-sign", TextFunc: func() string { return a.tr("sign.start") }, Variant: ui.ButtonPrimary, Disabled: func() bool { return a.tsaTime.Get() == "" }, OnPress: func() { a.submitSigning(a.tsaTime.Get()) }},
+		ui.Button{TestID: "tsa-current", TextFunc: func() string { return a.tr("tsa.current") }, OnPress: func() {
+			a.setPickedNow()
+			a.submitSigning(a.pickedTimeValue())
+		}},
+		ui.Button{TestID: "tsa-time-sign", TextFunc: func() string { return a.tr("sign.start") }, Variant: ui.ButtonPrimary, Disabled: func() bool { return a.tsaPicked.Get().IsZero() }, OnPress: func() { a.submitSigning(a.pickedTimeValue()) }},
 	}}
 }

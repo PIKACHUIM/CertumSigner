@@ -1827,6 +1827,9 @@ std::string cmd_settings_save(const Json &payload) {
         s.settings.tsa_url = value->text;
     }
     if (payload.find("tsa_proxy")) s.settings.tsa_proxy = get_bool(payload, "tsa_proxy", s.settings.tsa_proxy);
+    if (const Json *value = payload.find("tsa_custom_time"); value && value->type == Json::Type::String) {
+        s.settings.tsa_custom_time = value->text;
+    }
     if (payload.find("driver_cross")) s.settings.driver_cross = get_bool(payload, "driver_cross", s.settings.driver_cross);
     if (payload.find("ignore_usage")) s.settings.ignore_usage = get_bool(payload, "ignore_usage", s.settings.ignore_usage);
     if (payload.find("allow_expired_selection")) {
@@ -2513,6 +2516,7 @@ Json snapshot_settings_l() {
     jput(out, "tsa_name", jstr(s.settings.tsa_name));
     jput(out, "tsa_url", jstr(s.settings.tsa_url));
     jput(out, "tsa_proxy", jbool(s.settings.tsa_proxy && !s.settings.local_mode));
+    jput(out, "tsa_custom_time", jstr(s.settings.tsa_custom_time));
     jput(out, "local_mode", jbool(s.settings.local_mode));
     jput(out, "personal_id", jstr(s.personal_id));
     Json services = jarr(), disabled = jarr();

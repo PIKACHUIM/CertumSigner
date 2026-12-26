@@ -387,8 +387,11 @@ func (a *App) startSign() {
 		}
 	}
 	if a.signTSA().AllowTime {
-		a.tsaTime.Set("")
 		a.tsaError.Set("")
+		if a.useSettingsTimePicker() {
+			a.submitSigning(a.pickedTimeValue())
+			return
+		}
 		a.timeOpen.Set(true)
 		return
 	}
@@ -1133,24 +1136,31 @@ func (a *App) settingsPage() core.Node {
 			tsaSelect, withID(a.smallIconButton(lucide.Settings, func() string { return a.tr("tsa.manage") }, func() { a.editService(""); a.tsaOpen.Set(true) }, func() bool { return a.st().Busy }, 76, 34), "set-tsa-manage"), tsaTestBtn, tsaProbeText,
 		}}),
 		core.Show{When: func() bool { return !a.st().Settings.LocalMode }, Then: func(cx *core.Scope) core.Node { return tsaProxyCheck }},
-		core.View{Style: core.Style{Direction: core.Row, Gap: 16, Wrap: core.Wrap}, Children: []core.Node{
-			ui.Checkbox{TestID: "chk-timestamp", Checked: func() bool { return a.st().Settings.Timestamp }, OnChange: func(v bool) {
-				a.cmd("settings.save", map[string]any{"timestamp": v})
-			}, TextFunc: func() string { return a.tr("set.tsOn") }, Style: core.Style{FontSize: 13}},
-			ui.Checkbox{TestID: "chk-backup", Checked: func() bool { return a.st().Settings.Backup }, OnChange: func(v bool) {
-				a.cmd("settings.save", map[string]any{"backup": v})
-			}, TextFunc: func() string { return a.tr("set.backup") }, Style: core.Style{FontSize: 13}},
-		}},
-		ignoreUsageCheck,
-		core.Show{When: func() bool { return personal != nil }, Then: func(cx *core.Scope) core.Node {
-			label := func() string { return a.tr("set.allowExpiredSelection") }
-			return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10}, Children: []core.Node{
-				a.localSwitch("set-allow-expired", label, func() bool { return a.st().Settings.AllowExpiredSelection },
-					func() bool { return a.st().Busy || a.certBusy.Get() }, func(v bool) {
-						a.cmd("settings.save", map[string]any{"allow_expired_selection": v})
-					}),
-				core.Text{ContentFunc: label, Style: core.Style{FontSize: 13, LineHeight: 19, FlexGrow: 1, FlexBasis: core.Pt(0)}, StyleFunc: func() core.Style { return core.Style{Color: a.pal().Text} }},
-			}}
+		core.View{Style: core.Style{Direction: core.Row, Gap: 16, AlignItems: core.AlignStart}, Children: []core.Node{
+			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 10}, Children: []core.Node{
+				core.View{Style: core.Style{Direction: core.Row, Gap: 16, Wrap: core.Wrap}, Children: []core.Node{
+					ui.Checkbox{TestID: "chk-timestamp", Checked: func() bool { return a.st().Settings.Timestamp }, OnChange: func(v bool) {
+						a.cmd("settings.save", map[string]any{"timestamp": v})
+					}, TextFunc: func() string { return a.tr("set.tsOn") }, Style: core.Style{FontSize: 13}},
+					ui.Checkbox{TestID: "chk-backup", Checked: func() bool { return a.st().Settings.Backup }, OnChange: func(v bool) {
+						a.cmd("settings.save", map[string]any{"backup": v})
+					}, TextFunc: func() string { return a.tr("set.backup") }, Style: core.Style{FontSize: 13}},
+				}},
+				ignoreUsageCheck,
+				core.Show{When: func() bool { return personal != nil }, Then: func(cx *core.Scope) core.Node {
+					label := func() string { return a.tr("set.allowExpiredSelection") }
+					return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10}, Children: []core.Node{
+						a.localSwitch("set-allow-expired", label, func() bool { return a.st().Settings.AllowExpiredSelection },
+							func() bool { return a.st().Busy || a.certBusy.Get() }, func(v bool) {
+								a.cmd("settings.save", map[string]any{"allow_expired_selection": v})
+							}),
+						core.Text{ContentFunc: label, Style: core.Style{FontSize: 13, LineHeight: 19, FlexGrow: 1, FlexBasis: core.Pt(0)}, StyleFunc: func() core.Style { return core.Style{Color: a.pal().Text} }},
+					}}
+				}},
+			}},
+			core.Show{When: func() bool { return a.defaultService().AllowTime && a.st().Settings.Timestamp }, Then: func(cx *core.Scope) core.Node {
+				return a.customTimePanel()
+			}},
 		}},
 	)
 

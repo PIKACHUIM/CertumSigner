@@ -13,6 +13,7 @@ type Settings struct {
 	TSAName               string     `json:"tsa_name"`
 	TSAURL                string     `json:"tsa_url"`
 	TSAProxy              bool       `json:"tsa_proxy"`
+	TSACustomTime         string     `json:"tsa_custom_time"`
 	Algorithms            []string   `json:"algorithms"`
 	Timestamp             bool       `json:"timestamp"`
 	Backup                bool       `json:"backup"`
