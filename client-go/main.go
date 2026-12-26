@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,7 +55,25 @@ type App struct {
 	switchTarget *core.Signal[string]
 
 	// 签名页
-	selectedFile *core.Signal[int]
+	selectedFile   *core.Signal[int]
+	personalCerts  *core.Signal[[]personalCert]
+	selectedCert   *core.Signal[string]
+	showOtherCerts *core.Signal[bool]
+	certBusy       *core.Signal[bool]
+	certError      *core.Signal[string]
+	deleteTarget   *core.Signal[personalCert]
+	deleteName     *core.Signal[string]
+
+	// 时间戳服务和单次测试时间
+	tsaChoice                   *core.Signal[string]
+	tsaWarning                  *core.Signal[bool]
+	acceptTSA                   func()
+	tsaEdit                     *core.Signal[string]
+	tsaName                     *core.Signal[string]
+	tsaURL                      *core.Signal[string]
+	tsaTime                     *core.Signal[string]
+	tsaError                    *core.Signal[string]
+	tsaOpen, tsaAllow, timeOpen *core.Signal[bool]
 
 	// 确认对话框
 	confirmOpen   *core.Signal[bool]
@@ -111,7 +130,7 @@ var bootErr error
 
 func main() {
 	bootErr = corelib.Start()
-	nsgo.Run(Root,
+	nsgo.Run(func(cx *core.Scope) core.Node { return appRoot(cx, os.Args[1:]) },
 		nsgo.WindowSize(1280, 740),
 		nsgo.WindowConstraints(core.WindowConstraints{MinWidth: 1280, MinHeight: 740}),
 		// 先以系统材质开窗，设置里的透明模式开启时才能实时切到毛玻璃
@@ -119,8 +138,10 @@ func main() {
 	)
 }
 
-// Root 是应用入口：初始化信号、载入初始快照并开始轮询 C++ 状态。
-func Root(cx *core.Scope) core.Node {
+// 测试挂载时不将测试运行器的参数作为待签名文件。
+func Root(cx *core.Scope) core.Node { return appRoot(cx, nil) }
+
+func appRoot(cx *core.Scope, args []string) core.Node {
 	a := &App{cx: cx}
 	gApp = a
 	a.sarasaFont = "Sarasa Gothic SC"
@@ -156,6 +177,23 @@ func Root(cx *core.Scope) core.Node {
 	a.switchOpen = core.NewSignal(cx, false)
 	a.switchTarget = core.NewSignal(cx, "")
 	a.selectedFile = core.NewSignal(cx, -1)
+	a.personalCerts = core.NewSignalFunc[[]personalCert](cx, nil, slices.Equal[[]personalCert])
+	a.selectedCert = core.NewSignal(cx, "")
+	a.showOtherCerts = core.NewSignal(cx, false)
+	a.certBusy = core.NewSignal(cx, false)
+	a.certError = core.NewSignal(cx, "")
+	a.deleteTarget = core.NewSignal(cx, personalCert{})
+	a.deleteName = core.NewSignal(cx, "")
+	a.tsaChoice = core.NewSignal(cx, "")
+	a.tsaWarning = core.NewSignal(cx, false)
+	a.tsaEdit = core.NewSignal(cx, "")
+	a.tsaName = core.NewSignal(cx, "")
+	a.tsaURL = core.NewSignal(cx, "")
+	a.tsaTime = core.NewSignal(cx, "")
+	a.tsaError = core.NewSignal(cx, "")
+	a.tsaOpen = core.NewSignal(cx, false)
+	a.tsaAllow = core.NewSignal(cx, false)
+	a.timeOpen = core.NewSignal(cx, false)
 	a.confirmOpen = core.NewSignal(cx, false)
 	a.confirmBody = core.NewSignal(cx, "")
 	a.infoOpen = core.NewSignal(cx, false)
@@ -180,7 +218,7 @@ func Root(cx *core.Scope) core.Node {
 
 	// 命令行带文件时直接入队（支持“打开方式 / 拖到 exe 上”）
 	var launchPaths []string
-	for _, arg := range os.Args[1:] {
+	for _, arg := range args {
 		if arg == "" || strings.HasPrefix(arg, "-") {
 			continue
 		}
@@ -258,6 +296,22 @@ func (a *App) applySnapshot(st corelib.State, events []corelib.Event) {
 	if changed {
 		copyState := st
 		a.state.Set(&copyState)
+		if prev == nil || prev.Page != st.Page {
+			if st.Page != "local" {
+				a.selectedCert.Set("")
+			}
+			if st.Page == "sign" || st.Page == "local" {
+				a.refreshPersonal()
+			}
+			if st.Page == "login" {
+				a.tsaChoice.Set("")
+				a.personalCerts.Set(nil)
+				a.showOtherCerts.Set(false)
+			}
+		}
+		if prev != nil && (prev.Settings.TSAName != st.Settings.TSAName || prev.Settings.TSAURL != st.Settings.TSAURL || prev.Settings.Timestamp != st.Settings.Timestamp || prev.Settings.TSAProxy != st.Settings.TSAProxy) {
+			a.tsaChoice.Set("")
+		}
 
 		// 选中项随列表变化修正
 		// 当前使用的 Key 变化时自动选中它；没有可用 Key 时回退到第一把
@@ -273,7 +327,9 @@ func (a *App) applySnapshot(st corelib.State, events []corelib.Event) {
 		}
 		a.lastActiveKey = activeID
 		// 当前使用的 Key 变化时，后台探测其证书是否支持驱动交叉签名
-		if activeID != a.lastProbeKey {
+		if st.Settings.PersonalID != "" || st.Settings.LocalMode {
+			a.lastProbeKey = ""
+		} else if activeID != a.lastProbeKey {
 			a.lastProbeKey = activeID
 			go func() {
 				_, _, _ = corelib.Command("cert.probe", nil)
@@ -465,6 +521,13 @@ func (a *App) doRelogin() {
 }
 
 func (a *App) confirmRelogin() {
+	if a.st().Busy || a.certBusy.Get() {
+		return
+	}
+	if a.st().Settings.LocalMode {
+		a.doRelogin()
+		return
+	}
 	a.showConfirm(a.tr("set.reloginConfirm"), a.doRelogin)
 }
 

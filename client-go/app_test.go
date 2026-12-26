@@ -29,6 +29,8 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	// 自动化测试不得访问当前用户的真实个人证书库。
+	personal = nil
 	if dir, err := os.MkdirTemp("", "certumsigner-test-"); err == nil {
 		os.Setenv("CERTUM_SIGNER_CONFIG_DIR", dir)
 	}
@@ -377,9 +379,9 @@ func TestUIWorkflow(t *testing.T) {
 	server := httptest.NewServer(mock)
 	defer server.Close()
 
-	app := nsgotest.Start(t, Root, nsgotest.Size(1600, 740), nsgotest.Idiom(core.IdiomDesktop))
+	app := nsgotest.Start(t, Root, nsgotest.Size(1280, 740), nsgotest.Idiom(core.IdiomDesktop))
 	app.WaitFor("id:login-submit", 2*time.Second)
-	app.Find("text:云端代码签名")
+	app.Find("text:代码签名")
 
 	// 1. 空表单提交显示错误
 	app.Press("id:login-submit")
@@ -787,7 +789,7 @@ func TestUIWorkflow(t *testing.T) {
 	// 软件信息卡片：logo、版本、介绍与项目地址
 	app.WaitFor("text:/云端代码签名客户端/", 2*time.Second)
 	app.WaitFor("text:/驱动交叉签名/", 2*time.Second)
-	app.WaitFor("text:/v2\\.0\\.0/", 2*time.Second)
+	app.WaitFor(`text:/^v[0-9]+\.[0-9]+$/`, 2*time.Second)
 
 	// 六套主题预设与字体切换
 	app.Press("id:set-theme-preset")
@@ -1196,6 +1198,65 @@ func TestAllLanguagesTranslated(t *testing.T) {
 	}
 }
 
+func typeDialogField(app *nsgotest.App, id, text string) {
+	if nsgotest.Target() != "" {
+		// 等待原生弹窗的入场动画结束后再聚焦输入框。
+		app.Advance(220 * time.Millisecond)
+		app.Focus(id)
+	}
+	app.Type(id, text)
+	app.WaitUntil(2*time.Second, func() bool { return app.Find(id).Text == text })
+}
+
+func TestPikaTestSelection(t *testing.T) {
+	server := httptest.NewServer(newMockWorker())
+	defer server.Close()
+	corelib.Command("settings.save", map[string]any{"server": server.URL, "api_key": "csk_test_mock", "lang": "zh", "timestamp": true, "tsa_proxy": false, "tsa_name": "DigiCert", "tsa_url": "", "detached": false})
+	corelib.Command("files.clear", nil)
+	corelib.Command("page.set", map[string]any{"page": "sign"})
+	defer corelib.Command("files.clear", nil)
+	defer corelib.Command("settings.save", map[string]any{"tsa_name": "DigiCert"})
+	app := nsgotest.Start(t, Root, nsgotest.Size(1280, 740), nsgotest.Idiom(core.IdiomDesktop))
+	app.WaitFor("id:sign-tsa", 2*time.Second)
+	choose := func(id string) {
+		t.Helper()
+		app.Press("id:" + id)
+		app.WaitFor("text:PikaTest", time.Second)
+		app.Press("text:PikaTest")
+		app.WaitFor("id:tsa-warning-accept", time.Second)
+		app.WaitFor("text:PikaTest · 不受信任", time.Second)
+	}
+	choose("sign-tsa")
+	app.Screenshot("pikatest-warning")
+	app.Press("id:tsa-warning-cancel")
+	app.WaitForGone("id:tsa-warning-accept", time.Second)
+	app.WaitFor("text:DigiCert", time.Second)
+	choose("sign-tsa")
+	app.Press("id:tsa-warning-accept")
+	app.WaitFor("text:PikaTest", time.Second)
+	app.Screenshot("toolbar-v21")
+	path := filepath.Join(t.TempDir(), "test.exe")
+	if err := os.WriteFile(path, []byte("MZ"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app.Post(func() { gApp.cmd("files.add", map[string]any{"paths": []string{path}}) })
+	app.WaitFor("text:test.exe", 3*time.Second)
+	app.Press("id:sign-start")
+	app.WaitFor("id:tsa-time", time.Second)
+	typeDialogField(app, "id:tsa-time", "2025-02-29 08:00:00")
+	app.Press("id:tsa-time-sign")
+	app.WaitFor("text:"+trIn("zh", "tsa.invalid"), time.Second)
+	app.Press("id:tsa-time-cancel")
+	app.Press("id:nav-settings")
+	app.WaitFor("id:set-tsa", time.Second)
+	choose("set-tsa")
+	app.Press("id:tsa-warning-cancel")
+	app.WaitFor("text:DigiCert", time.Second)
+	choose("set-tsa")
+	app.Press("id:tsa-warning-accept")
+	waitSnapshot(t, func(s corelib.State) bool { return s.Settings.TSAName == "PikaTest" && s.Settings.TSAURL == "" }, "确认后保存 PikaTest")
+}
+
 func TestToolbarSingleRowAllLanguages(t *testing.T) {
 	mock := newMockWorker()
 	server := httptest.NewServer(mock)
@@ -1207,12 +1268,21 @@ func TestToolbarSingleRowAllLanguages(t *testing.T) {
 			"detached": false, "skip_signed": true, "sidebar_collapsed": false,
 		})
 		_, _, _ = corelib.Command("page.set", map[string]any{"page": "sign"})
-		app := nsgotest.Start(t, Root, nsgotest.Size(1600, 740), nsgotest.Idiom(core.IdiomDesktop))
+		app := nsgotest.Start(t, Root, nsgotest.Size(1280, 740), nsgotest.Idiom(core.IdiomDesktop))
 		cert := app.WaitFor("id:sign-cert", 3*time.Second).WindowFrame()
-		ids := []string{"chk-detached", "chk-skip", "chk-sign-backup", "chk-driver-cross", "file-add", "file-add-dir", "file-cat", "file-remove", "file-clear"}
+		ids := []string{"sign-cert", "sign-tsa", "chk-detached", "chk-skip", "chk-sign-backup", "chk-driver-cross", "file-add", "file-add-dir", "file-cat", "file-remove", "file-clear"}
 		lastRight := cert.Origin.X + cert.Size.Width
-		for _, id := range ids {
+		for n, id := range ids {
 			f := app.WaitFor("id:"+id, 2*time.Second).WindowFrame()
+			if n > 0 && (f.Origin.X < lastRight-0.5 || f.Size.Width <= 0) {
+				t.Fatalf("%s: %s 重叠或不可见，左边缘 %.1f，前一控件右侧 %.1f", l.code, id, f.Origin.X, lastRight)
+			}
+			if (id == "sign-tsa" || id == "chk-detached") && f.Origin.X-lastRight > 9 {
+				t.Fatalf("%s：%s 前多出空白，间距 %.1f", l.code, id, f.Origin.X-lastRight)
+			}
+			if id == "sign-tsa" && (cert.Size.Width < 100 || f.Size.Width < 94) {
+				t.Fatalf("%s：选择器宽度异常 %.1f / %.1f", l.code, cert.Size.Width, f.Size.Width)
+			}
 			diff := centerY(f) - centerY(cert)
 			if diff < 0 {
 				diff = -diff

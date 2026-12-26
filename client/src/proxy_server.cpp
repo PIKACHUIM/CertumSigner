@@ -1,4 +1,5 @@
 #include "proxy_server.h"
+#include "api.h"
 
 #include "json.h"
 #include "util.h"
@@ -386,6 +387,24 @@ public:
 
     ~CardSigner() { reset(); }
 
+    bool select_personal(std::string &err) {
+        personal_ = true;
+        if (!ensure(err)) return false;
+        if (cert_sha256(cert_) != filter_ || CertVerifyTimeValidity(nullptr, cert_->pCertInfo) != 0) {
+            err = "当前个人证书不匹配或不在有效期内";
+            return false;
+        }
+        const auto &pub = cert_->pCertInfo->SubjectPublicKeyInfo;
+        BYTE usage[2] = {};
+        if (std::strcmp(pub.Algorithm.pszObjId, szOID_RSA_RSA) != 0 ||
+            (CertGetIntendedKeyUsage(X509_ASN_ENCODING, cert_->pCertInfo, usage, sizeof(usage)) &&
+             !(usage[0] & (CERT_DIGITAL_SIGNATURE_KEY_USAGE | CERT_NON_REPUDIATION_KEY_USAGE)))) {
+            err = "请选择允许签名且带有私钥的 RSA 证书";
+            return false;
+        }
+        return true;
+    }
+
     bool certificate(std::string &pem, std::vector<std::string> &chain, std::string &serial, std::string &err) {
         if (!ensure(err)) return false;
         pem = cert_pem(cert_);
@@ -396,7 +415,8 @@ public:
         params.cbSize = sizeof(params);
         PCCERT_CHAIN_CONTEXT chain_ctx = nullptr;
         if (CertGetCertificateChain(nullptr, cert_, nullptr, nullptr, &params,
-                                    CERT_CHAIN_CACHE_END_CERT, nullptr, &chain_ctx)) {
+                                    CERT_CHAIN_CACHE_END_CERT | (personal_ ? CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL : 0),
+                                    nullptr, &chain_ctx)) {
             for (DWORD i = 0; chain_ctx && i < chain_ctx->cChain; i++) {
                 CERT_SIMPLE_CHAIN *simple = chain_ctx->rgpChain[i];
                 for (DWORD j = 1; simple && j < simple->cElement; j++) {
@@ -506,6 +526,8 @@ public:
                 if (CryptSignHashW(hash_obj, info->dwKeySpec, nullptr, 0,
                                    reinterpret_cast<BYTE *>(&signature[0]), &sig_len)) {
                     signature.resize(sig_len);
+                    // 传统 CryptoAPI 输出小端 RSA 签名，CMS 和自检均使用大端序。
+                    if (personal_) std::reverse(signature.begin(), signature.end());
                     ok = true;
                 } else {
                     err = "智能卡签名失败（" + win_error_hex(GetLastError()) + "）";
@@ -568,7 +590,7 @@ private:
         if (!filter_.empty()) {
             for (size_t i = 0; i < candidates.size(); i++) {
                 if (to_lower(candidates[i].sha256) == filter_ ||
-                    to_lower(candidates[i].serial) == filter_) {
+                    (!personal_ && to_lower(candidates[i].serial) == filter_)) {
                     selected = static_cast<int>(i);
                     break;
                 }
@@ -598,6 +620,7 @@ private:
         return true;
     }
 
+    bool personal_ = false;
     std::string filter_;
     HCERTSTORE store_ = nullptr;
     PCCERT_CONTEXT cert_ = nullptr;
@@ -936,6 +959,29 @@ void handle_connection(SSL *ssl, ServerState &state) {
 }
 
 } // namespace
+
+bool personal_certificate(const std::string &fingerprint, RemoteCertificate &out, std::string &err,
+                          const std::string &algorithm, const std::string &digest_hex, std::string *signature_hex) {
+#ifdef _WIN32
+    if (!looks_like_hex(fingerprint, 64)) {
+        err = "请选择有效的个人证书";
+        return false;
+    }
+    CardSigner signer(fingerprint);
+    if (!signer.select_personal(err)) return false;
+    out.kind = "x509";
+    out.fingerprint256 = fingerprint;
+    if (!signature_hex) return signer.certificate(out.pem, out.chain, out.serial, err);
+    const auto bytes = from_hex(digest_hex);
+    std::string signature;
+    if (!signer.sign(algorithm, std::string(bytes.begin(), bytes.end()), signature, err)) return false;
+    *signature_hex = to_hex(signature);
+    return true;
+#else
+    err = "仅 Windows 支持个人证书库";
+    return false;
+#endif
+}
 
 bool proxy_load_or_create_identity(ProxyIdentity &out, std::string &err) {
     err.clear();

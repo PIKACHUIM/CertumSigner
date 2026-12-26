@@ -328,8 +328,8 @@ const TextRow kTexts[] = {
     {"set.saved", L"已保存", L"Saved"},
     {"common.unlimited", L"不限", L"Unlimited"},
     {"keys.perDay", L" 次/天", L" / day"},
-    {"set.version", L"v1.3.1 · 私钥始终在 Certum 云端，本机只发送摘要",
-     L"v1.3.1 · the private key stays in Certum's cloud; only digests leave this machine"},
+    {"set.version", L"v" CS_VERSION L" · 私钥始终在 Certum 云端，本机只发送摘要",
+     L"v" CS_VERSION L" · the private key stays in Certum's cloud; only digests leave this machine"},
 
     {"lic.title", L"软件许可", L"License"},
     {"lic.sub", L"本程序以 AGPL-3.0 许可发布，许可全文与源码地址见下方",
@@ -2174,7 +2174,7 @@ void do_login() {
         HttpHeaders headers;
         headers.emplace_back("Content-Type", "application/json");
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
 
         HttpResponse response = http_post(join_url(server, "/api/client/login"), headers, body, 30);
         if (!response.error.empty()) {
@@ -2449,7 +2449,7 @@ void sync_keys(bool silent) {
         HttpHeaders headers;
         headers.emplace_back("Authorization", "Bearer " + token);
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
 
         HttpResponse response = http_get(join_url(server, "/api/client/session"), headers, 30);
         Json root;
@@ -2610,7 +2610,7 @@ void delete_key(size_t index) {
         HttpHeaders headers;
         headers.emplace_back("Authorization", "Bearer " + token);
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
 
         HttpResponse response = http_delete(join_url(server, "/api/client/keys/" + key.id), headers, 30);
         Json root;
@@ -2734,7 +2734,7 @@ void reveal_key(const KeyItem &key, bool silent) {
         headers.emplace_back("Authorization", "Bearer " + token);
         headers.emplace_back("Content-Type", "application/json");
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
 
         HttpResponse response =
             http_post(join_url(server, "/api/client/keys/" + target.id + "/reveal"), headers, body, 30);
@@ -2805,7 +2805,7 @@ void create_key(const std::wstring &name) {
         headers.emplace_back("Authorization", "Bearer " + token);
         headers.emplace_back("Content-Type", "application/json");
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
 
         HttpResponse response = http_post(join_url(server, "/api/client/keys"), headers, body, 30);
         Json root;
@@ -2892,7 +2892,7 @@ void refresh_whoami() {
         HttpHeaders headers;
         headers.emplace_back("Authorization", "Bearer " + key);
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
 
         HttpResponse response = http_get(join_url(server, "/v1/whoami"), headers, 20);
         if (response.error.empty()) {
@@ -3920,7 +3920,12 @@ void dropdown_apply(int id, int index) {
     if (id == IDC_T_TSA) {
         const auto &list = builtin_tsa();
         if (index >= 0 && static_cast<size_t>(index) < list.size()) {
-            a->settings.tsa_name = list[static_cast<size_t>(index)].name;
+            const auto &service = list[static_cast<size_t>(index)];
+            if (service.allow_time && MessageBoxW(a->window, a->lang == "en"
+                ? L"PikaTest is untrusted. Its timestamps can be set manually and cannot prove the signing time. For testing only. Continue?"
+                : L"PikaTest 不受信任。时间可自定义，不能证明实际签署时间。仅限测试，仍要使用吗？",
+                L"PikaTest", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) != IDYES) return;
+            a->settings.tsa_name = service.name;
             a->settings.tsa_url.clear();
         }
     } else if (id == IDC_T_LANG) {

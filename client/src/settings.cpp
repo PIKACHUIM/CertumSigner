@@ -18,6 +18,7 @@ const std::vector<BuiltinTsa> kTsaList = {
     {"Entrust", "http://timestamp.entrust.net/TSS/RFC3161sha2TS"},
     {"GoDaddy", "http://tsa.starfieldtech.com"},
     {"Certum", "http://time.certum.pl/"},
+    {"PikaTest", "https://timers.524228.xyz/", true},
 };
 
 Json json_string(const std::string &value) {
@@ -100,6 +101,14 @@ bool load_settings(Settings &out, std::string &err) {
                 }
             }
             if (!tsa_name.empty()) out.tsa_name = tsa_name;
+            if (out.tsa_url.empty() && out.tsa_name == "皮卡测试时间戳") out.tsa_name = "PikaTest";
+            out.local_mode = root.get_bool("local_mode");
+            out.disabled_certs = root.get_strings("disabled_certs");
+            if (const auto *list = root.find("custom_tsa")) {
+                for (const auto &item : list->items) {
+                    out.custom_tsa.push_back({item.get_string("name"), item.get_string("url"), item.get_bool("allow_time")});
+                }
+            }
             if (!session_token.empty()) out.session_token = session_token;
             if (session_expires > 0) out.session_expires = static_cast<long long>(session_expires);
 
@@ -194,6 +203,20 @@ bool save_settings(const Settings &settings, std::string &err) {
     root.type = Json::Type::Object;
     root.members.emplace_back("server", json_string(settings.server));
     root.members.emplace_back("api_key", json_string(settings.api_key));
+    root.members.emplace_back("local_mode", json_bool(settings.local_mode));
+    Json disabled, services;
+    disabled.type = services.type = Json::Type::Array;
+    for (const auto &id : settings.disabled_certs) disabled.items.push_back(json_string(id));
+    for (const auto &entry : settings.custom_tsa) {
+        Json item;
+        item.type = Json::Type::Object;
+        item.members.emplace_back("name", json_string(entry.name));
+        item.members.emplace_back("url", json_string(entry.url));
+        item.members.emplace_back("allow_time", json_bool(entry.allow_time));
+        services.items.push_back(std::move(item));
+    }
+    root.members.emplace_back("custom_tsa", std::move(services));
+    root.members.emplace_back("disabled_certs", std::move(disabled));
     root.members.emplace_back("tsa_name", json_string(settings.tsa_name));
     root.members.emplace_back("tsa_url", json_string(settings.tsa_url));
     root.members.emplace_back("tsa_proxy", json_bool(settings.tsa_proxy));

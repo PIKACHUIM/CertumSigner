@@ -1,13 +1,12 @@
 name: Release
 
 # 正式版：推 v* tag（例如 v1.0）时构建并发布带版本号的 GitHub Release。
-# 同时清理早期滚动发布的 latest release/tag —— 首页的 /releases/latest 会自动
-# 指向最新的正式版（预发布版不算 latest）。
+# 标签和发布标题只使用 v主版本.次版本。
 
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]+.[0-9]+"
   workflow_dispatch:
     inputs:
       tag:
@@ -61,35 +60,11 @@ jobs:
           else
             tag="${GITHUB_REF_NAME}"
           fi
-          case "$tag" in
-            v*) ;;
-            *) echo "tag 必须以 v 开头：$tag" >&2; exit 1 ;;
-          esac
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+$ ]]; then
+            echo "正式版标签必须为 v主版本.次版本：$tag" >&2
+            exit 1
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-      # 一次性迁移：删掉旧的 latest release 与它的 tag，之后只保留版本号 + beta
-      - name: Remove legacy latest release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-            echo "已删除 latest release 及其 tag"
-          else
-            echo "没有 latest release，跳过"
-          fi
-
-      # 清理之前误发布的 v2.0.0（正式版标签统一用 v2.0 这种形式）
-      - name: Remove mistaken v2.0.0 release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh release view v2.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release delete v2.0.0 --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
-            echo "已删除误发布的 v2.0.0"
-          else
-            echo "没有 v2.0.0 release，跳过"
-          fi
 
       - name: Publish ${{ steps.version.outputs.tag }}
         uses: softprops/action-gh-release@v2
@@ -105,16 +80,17 @@ jobs:
 
             | 平台 | 架构 | GUI | CLI |
             | --- | --- | --- | --- |
-            | winnt | x64 | `certumsigner-winnt-x64-gui.zip`（nsgo 2.0） | `certumsigner-winnt-x64-cli.zip` |
+            | winnt | x64 | `certumsigner-winnt-x64-gui.zip`（NSGo） | `certumsigner-winnt-x64-cli.zip` |
             | winnt | a64 | `certumsigner-winnt-a64-gui.zip`（Win32） | `certumsigner-winnt-a64-cli.zip` |
-            | linux | x64 | `certumsigner-linux-x64-gui.tar.gz`（nsgo 2.0） | `certumsigner-linux-x64-cli.tar.gz` |
-            | linux | a64 | `certumsigner-linux-a64-gui.tar.gz`（nsgo 2.0） | `certumsigner-linux-a64-cli.tar.gz` |
+            | linux | x64 | `certumsigner-linux-x64-gui.tar.gz`（NSGo） | `certumsigner-linux-x64-cli.tar.gz` |
+            | linux | a64 | `certumsigner-linux-a64-gui.tar.gz`（NSGo） | `certumsigner-linux-a64-cli.tar.gz` |
 
             - Windows 产物用 vcpkg 静态链接 OpenSSL，解压即用，无需额外运行库。
             - Windows x64 GUI 另提供单文件绿色版 `certumsigner-winnt-x64-gui.exe`，已内嵌核心库，单独拷贝即可运行，无需同目录 DLL。
             - Windows 的 `certumsigner.exe` 由本项目自己调用 Certum 云签名，证书为 **Finnox Tech Ltd**（v1.3 起）；Linux 产物未签名。
             - CLI 版不含 Win32 / GTK 界面；同一个可执行文件加 `--gui` 也能开界面（GUI 版）。
             - 客户端用法见包内 `README-client.md` 或仓库 [client/README.md](https://github.com/${{ github.repository }}/blob/${{ steps.version.outputs.tag }}/client/README.md)。
-            - 想看每次客户端改动的最新构建：见 [`beta`](https://github.com/${{ github.repository }}/releases/tag/beta) 预发布。
+            - Windows x64 支持免登录本地模式、个人证书管理与本地签名。NSGo 客户端可在签名工具栏选择时间戳服务。
+            - **PikaTest 不受信任**：允许指定测试时间，不能证明实际签署时间，请勿用于正式签名。
           files: dist/*
           fail_on_unmatched_files: true

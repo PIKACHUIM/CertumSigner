@@ -83,7 +83,7 @@ jobs:
             -DCS_BUILD_GUI=OFF
           cmake --build build-cli --config Release --parallel
 
-      # nsgo 2.0 桌面客户端（Windows x64）：重新编译 certumcore.dll 并同步校验值后打包
+      # NSGo 桌面客户端（Windows x64）：重新编译 certumcore.dll 并同步校验值后打包
       - name: Set up Go (nsgo)
         if: matrix.family == 'windows' && matrix.arch == 'x64'
         uses: actions/setup-go@v5
@@ -112,7 +112,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: nsgo-win-x64
-          path: client-go/dist/CertumSigner-2.0.0-windows_x64
+          path: client-go/dist/CertumSigner-*-windows_x64/*
           if-no-files-found: error
 
       # Windows 先在矩阵里只产出裸 exe，签名与打包留给 sign-windows 任务：
@@ -155,7 +155,7 @@ jobs:
             exit 1
           fi
 
-      # nsgo 2.0 桌面客户端（Linux x64 / arm64）
+      # NSGo 桌面客户端（Linux x64 / arm64）
       - name: Set up Go (nsgo)
         if: matrix.family == 'linux'
         uses: actions/setup-go@v5
@@ -185,7 +185,9 @@ jobs:
           target="linux_$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')"
           arch="${{ matrix.arch }}"
           if [ "$arch" = "arm64" ]; then arch="a64"; fi
-          src="client-go/dist/CertumSigner-2.0.0-${target}"
+          packages=(client-go/dist/CertumSigner-*-"${target}")
+          test "${#packages[@]}" -eq 1
+          src="${packages[0]}"
           if [ ! -d "$src" ]; then
             echo "找不到 nsgo 构建产物：$src" >&2
             find client-go/dist -maxdepth 2 -type d >&2 || true
@@ -262,7 +264,7 @@ jobs:
 
           $server = $env:CERTUM_SIGNER_SERVER
           $key = $env:CERTUM_SIGNER_API_KEY
-          # 把 nsgo 2.0 客户端也一起签名（只签 exe，certumcore.dll 必须保持校验值不变）
+          # 把 NSGo 客户端也一起签名（只签 exe，certumcore.dll 必须保持校验值不变）
           $nsgoExe = Get-ChildItem -Path nsgo -Recurse -Filter CertumSigner.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           $exes = @(Get-ChildItem -Path raw -Recurse -Filter *.exe | Sort-Object FullName)
           if ($nsgoExe) { $exes += $nsgoExe }
@@ -338,14 +340,14 @@ jobs:
             Copy-Item "client/README.md" "$stage/README-client.md"
             Compress-Archive -Path "$stage/*" -DestinationPath "certumsigner-winnt-$token-cli.zip" -Force
           }
-          # arm64 没有 nsgo 2.0 构建，GUI 仍打包 Win32 自绘版
+          # arm64 没有 NSGo 构建，GUI 仍打包 Win32 自绘版
           $stageA64Gui = "stage-arm64-gui"
           New-Item -ItemType Directory -Force -Path $stageA64Gui | Out-Null
           Copy-Item "raw/win-exe-arm64/certumsigner-gui.exe" "$stageA64Gui/certumsigner.exe"
           Copy-Item "LICENSE" "$stageA64Gui/LICENSE.txt"
           Copy-Item "client/README.md" "$stageA64Gui/README-client.md"
           Compress-Archive -Path "$stageA64Gui/*" -DestinationPath "certumsigner-winnt-a64-gui.zip" -Force
-          # x64 GUI 使用 nsgo 2.0 桌面客户端
+          # x64 GUI 使用 NSGo 桌面客户端
           $nsgoExe = Get-ChildItem -Path nsgo -Recurse -Filter CertumSigner.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $nsgoExe) { throw "找不到 nsgo 客户端 CertumSigner.exe" }
           Compress-Archive -Path (Join-Path $nsgoExe.DirectoryName '*') -DestinationPath "certumsigner-winnt-x64-gui.zip" -Force

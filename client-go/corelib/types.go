@@ -4,34 +4,38 @@ import "encoding/json"
 
 // Settings 是 C++ 侧保存的本地配置。
 type Settings struct {
-	Server           string   `json:"server"`
-	APIKey           string   `json:"api_key"`
-	TSAName          string   `json:"tsa_name"`
-	TSAURL           string   `json:"tsa_url"`
-	TSAProxy         bool     `json:"tsa_proxy"`
-	Algorithms       []string `json:"algorithms"`
-	Timestamp        bool     `json:"timestamp"`
-	Backup           bool     `json:"backup"`
-	SidebarCollapsed bool     `json:"sidebar_collapsed"`
-	SkipSigned       bool     `json:"skip_signed"`
-	Detached         bool     `json:"detached"`
-	DetachP7s        bool     `json:"detach_p7s"`
-	DetachSig        bool     `json:"detach_sig"`
-	DetachCat        bool     `json:"detach_cat"`
-	DriverCross      bool     `json:"driver_cross"`
-	IgnoreUsage      bool     `json:"ignore_usage"`
-	RememberPassword bool     `json:"remember_password"`
-	SavedPassword    string   `json:"saved_password"`
-	Lang             string   `json:"lang"`
-	Theme            string   `json:"theme"`
-	ThemePreset      string   `json:"theme_preset"`
-	FontFamily       string   `json:"font_family"`
-	TransparentMode  bool     `json:"transparent_mode"`
-	BackgroundImage  string   `json:"background_image"`
-	Username         string   `json:"username"`
-	KeyName          string   `json:"key_name"`
-	SessionToken     string   `json:"session_token"`
-	SessionExpires   int64    `json:"session_expires"`
+	LocalMode        bool       `json:"local_mode"`
+	PersonalID       string     `json:"personal_id"`
+	DisabledCerts    []string   `json:"disabled_certs"`
+	CustomTSA        []TSAEntry `json:"custom_tsa"`
+	Server           string     `json:"server"`
+	APIKey           string     `json:"api_key"`
+	TSAName          string     `json:"tsa_name"`
+	TSAURL           string     `json:"tsa_url"`
+	TSAProxy         bool       `json:"tsa_proxy"`
+	Algorithms       []string   `json:"algorithms"`
+	Timestamp        bool       `json:"timestamp"`
+	Backup           bool       `json:"backup"`
+	SidebarCollapsed bool       `json:"sidebar_collapsed"`
+	SkipSigned       bool       `json:"skip_signed"`
+	Detached         bool       `json:"detached"`
+	DetachP7s        bool       `json:"detach_p7s"`
+	DetachSig        bool       `json:"detach_sig"`
+	DetachCat        bool       `json:"detach_cat"`
+	DriverCross      bool       `json:"driver_cross"`
+	IgnoreUsage      bool       `json:"ignore_usage"`
+	RememberPassword bool       `json:"remember_password"`
+	SavedPassword    string     `json:"saved_password"`
+	Lang             string     `json:"lang"`
+	Theme            string     `json:"theme"`
+	ThemePreset      string     `json:"theme_preset"`
+	FontFamily       string     `json:"font_family"`
+	TransparentMode  bool       `json:"transparent_mode"`
+	BackgroundImage  string     `json:"background_image"`
+	Username         string     `json:"username"`
+	KeyName          string     `json:"key_name"`
+	SessionToken     string     `json:"session_token"`
+	SessionExpires   int64      `json:"session_expires"`
 }
 
 type UserQuota struct {
@@ -67,8 +71,9 @@ type ErrorInfo struct {
 }
 
 type TSAEntry struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	AllowTime bool   `json:"allow_time"`
+	Name      string `json:"name"`
+	URL       string `json:"url"`
 }
 
 type KeyItem struct {

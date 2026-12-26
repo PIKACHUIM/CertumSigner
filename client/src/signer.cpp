@@ -161,7 +161,8 @@ void Signer::backup_original(const std::string &path) {
 std::string Signer::fetch_timestamp_token(const std::string &signature) {
     if (!options.timestamp) return {};
 
-    const std::string proxy = worker_tsa_url(options.server);
+    const std::string proxy = options.local_cert.empty() && !options.test_time ? worker_tsa_url(options.server) : std::string();
+    if (options.test_time) write("测试时间戳：指定时间不代表实际签署时间");
     HttpHeaders auth;
     if (!options.api_key.empty()) auth.emplace_back("Authorization", "Bearer " + options.api_key);
 
@@ -196,16 +197,17 @@ std::string Signer::fetch_timestamp_token(const std::string &signature) {
 }
 
 bool Signer::prepare(std::string &err) {
-    if (options.server.empty()) {
+    const bool local = !options.local_cert.empty();
+    if (!local && options.server.empty()) {
         err = "没有配置签名服务地址（--server 或 config set --server）";
         return false;
     }
-    if (options.api_key.empty()) {
+    if (!local && options.api_key.empty()) {
         err = "没有配置 API Key（--api-key 或 config set --api-key）";
         return false;
     }
 
-    ApiClient api(options.server, options.api_key, options.ignore_usage);
+    ApiClient api(options.server, options.api_key, options.ignore_usage, options.local_cert);
     RemoteCertificate remote;
     if (!api.fetch_certificate(remote, err)) return false;
     kind_ = remote.kind.empty() ? "certum" : remote.kind;
@@ -249,7 +251,8 @@ bool Signer::prepare(std::string &err) {
     }
 
     // 查杀策略挂在证书上：旧版 Worker 没有 /v1/scan/policy，取不到时按「不要求扫描」处理
-    if (!api.fetch_scan_policy(scan_policy_, err)) return false;
+    scan_policy_ = {};
+    if (!local && !api.fetch_scan_policy(scan_policy_, err)) return false;
     if (scan_policy_.required) {
         write("病毒查杀：" + std::string(scan_policy_.mode == "auto" ? "自动上传" : "手动上传") +
               "，允许风险 ≤ " + std::to_string(scan_policy_.max_risk) +
@@ -326,7 +329,7 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
     }
 
     // 证书要求先过病毒查杀时，签名前把原始文件 SHA-256 一起提交给 Worker 复核
-    ApiClient api(options.server, options.api_key, options.ignore_usage);
+    ApiClient api(options.server, options.api_key, options.ignore_usage, options.local_cert);
     // 目录文件本身只是成员摘要清单，严格模式/查杀都针对它记录的原始文件，在 sign_cat_file 内处理
     if (is_cat && !options.detached) return sign_cat_file(path, name, api, err);
     std::string file_sha256;
@@ -398,7 +401,7 @@ bool Signer::sign_pe_file(const std::string &path, const std::string &name, cons
         if (strict) {
             const std::string meta = "{\"format\":\"" + format + "\",\"algorithm\":\"" + algorithm +
                                      "\",\"digest\":\"" + to_hex(file_digest) + "\"}";
-            write("请求云端签名（" + label + "，严格模式上传校验）：" + to_hex(attrs_digest).substr(0, 16) + "…");
+            write(sign_log_prefix() + label + "，严格模式上传校验）：" + to_hex(attrs_digest).substr(0, 16) + "…");
             std::vector<std::string> signatures_hex;
             if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;
             if (signatures_hex.size() != 1) {
@@ -407,7 +410,7 @@ bool Signer::sign_pe_file(const std::string &path, const std::string &name, cons
             }
             signature_hex = signatures_hex[0];
         } else {
-            write("请求云端签名（" + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
+            write(sign_log_prefix() + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
             if (!api.sign_digest(to_hex(attrs_digest), api_algorithm, signature_hex, remote, err, file_sha256,
                                  format, name)) {
                 return false;
@@ -489,7 +492,7 @@ bool Signer::sign_jar_file(const std::string &path, const std::string &name, con
         const std::string meta = "{\"format\":\"jar\",\"algorithm\":\"" + algorithm + "\",\"manifest\":\"" +
                                  base64_encode(prepared.manifest) + "\",\"sf\":\"" + base64_encode(prepared.sf) +
                                  "\",\"digest\":\"" + prepared.digest_hex + "\"}";
-        write("请求云端签名（" + label + "，严格模式上传校验）：" + prepared.digest_hex.substr(0, 16) + "…");
+        write(sign_log_prefix() + label + "，严格模式上传校验）：" + prepared.digest_hex.substr(0, 16) + "…");
         std::vector<std::string> signatures_hex;
         if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;
         if (signatures_hex.size() != 1) {
@@ -498,7 +501,7 @@ bool Signer::sign_jar_file(const std::string &path, const std::string &name, con
         }
         signature_hex = signatures_hex[0];
     } else {
-        write("请求云端签名（" + label + "）：" + prepared.digest_hex.substr(0, 16) + "…");
+        write(sign_log_prefix() + label + "）：" + prepared.digest_hex.substr(0, 16) + "…");
         if (!api.sign_digest(prepared.digest_hex, digest::api_name(algorithm), signature_hex, remote, err,
                              file_sha256, "jar", name)) {
             return false;
@@ -582,7 +585,7 @@ bool Signer::sign_apk_file(const std::string &path, const std::string &name, con
                     "\",\"digest\":\"" + plan.digest_hex + "\"}";
         }
         meta += "]}";
-        write("请求云端签名（" + label + "，严格模式上传校验）：" + prepared.plans[0].digest_hex.substr(0, 16) + "…");
+        write(sign_log_prefix() + label + "，严格模式上传校验）：" + prepared.plans[0].digest_hex.substr(0, 16) + "…");
         if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;
         if (signatures_hex.size() != prepared.plans.size()) {
             err = "签名响应里的签名数量不正确";
@@ -590,7 +593,7 @@ bool Signer::sign_apk_file(const std::string &path, const std::string &name, con
         }
     } else {
         for (const apk::SchemePlan &plan : prepared.plans) {
-            write("请求云端签名（" + plan.scheme + " / " + label + "）：" + plan.digest_hex.substr(0, 16) + "…");
+            write(sign_log_prefix() + plan.scheme + " / " + label + "）：" + plan.digest_hex.substr(0, 16) + "…");
             std::string signature_hex;
             if (!api.sign_digest(plan.digest_hex, digest::api_name(algorithm), signature_hex, remote, err,
                                  file_sha256, "apk", name)) {
@@ -684,7 +687,7 @@ bool Signer::sign_pdf_file(const std::string &path, const std::string &name, con
         }
         const std::string meta = "{\"format\":\"pdf\",\"algorithm\":\"" + algorithm + "\",\"signedAttrs\":\"" +
                                  base64_encode(signed_attrs) + "\"}";
-        write("请求云端签名（" + label + "，严格模式上传校验）：" + to_hex(attrs_digest).substr(0, 16) + "…");
+        write(sign_log_prefix() + label + "，严格模式上传校验）：" + to_hex(attrs_digest).substr(0, 16) + "…");
         std::vector<std::string> signatures_hex;
         if (!api.sign_uploaded_file(temp.path, meta, signatures_hex, remote, err)) return false;
         if (signatures_hex.size() != 1) {
@@ -693,7 +696,7 @@ bool Signer::sign_pdf_file(const std::string &path, const std::string &name, con
         }
         signature_hex = signatures_hex[0];
     } else {
-        write("请求云端签名（" + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
+        write(sign_log_prefix() + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
         if (!api.sign_digest(to_hex(attrs_digest), digest::api_name(algorithm), signature_hex, remote, err,
                              file_sha256, "pdf", name)) {
             return false;
@@ -811,7 +814,7 @@ bool Signer::sign_detached_file(const std::string &path, const std::string &name
         if (scan_policy_.strict_signing) {
             const std::string meta = "{\"format\":\"detached\",\"algorithm\":\"" + algorithm +
                                      "\",\"signedAttrs\":\"" + base64_encode(signed_attrs) + "\"}";
-            write("请求云端签名（" + label + "，严格模式上传校验）：" + to_hex(attrs_digest).substr(0, 16) + "…");
+            write(sign_log_prefix() + label + "，严格模式上传校验）：" + to_hex(attrs_digest).substr(0, 16) + "…");
             std::vector<std::string> signatures_hex;
             if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;
             if (signatures_hex.size() != 1) {
@@ -820,7 +823,7 @@ bool Signer::sign_detached_file(const std::string &path, const std::string &name
             }
             signature_hex = signatures_hex[0];
         } else {
-            write("请求云端签名（分离式 CMS / " + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
+            write(sign_log_prefix() + "分离式 CMS / " + label + "）：" + to_hex(attrs_digest).substr(0, 16) + "…");
             if (!api.sign_digest(to_hex(attrs_digest), digest::api_name(algorithm), signature_hex, remote, err,
                                  file_sha256, "detached", name)) {
                 return false;
@@ -957,7 +960,7 @@ bool Signer::sign_ko_file(const std::string &path, const std::string &name, cons
         if (temp.path.empty()) return false;
         const std::string meta = "{\"format\":\"ko\",\"algorithm\":\"" + algorithm + "\",\"digest\":\"" +
                                  to_hex(digest) + "\"}";
-        write("请求云端签名（模块摘要 / " + label + "，严格模式上传校验）：" + to_hex(digest).substr(0, 16) + "…");
+        write(sign_log_prefix() + "模块摘要 / " + label + "，严格模式上传校验）：" + to_hex(digest).substr(0, 16) + "…");
         std::vector<std::string> signatures_hex;
         if (!api.sign_uploaded_file(temp.path, meta, signatures_hex, remote, err)) return false;
         if (signatures_hex.size() != 1) {
@@ -966,7 +969,7 @@ bool Signer::sign_ko_file(const std::string &path, const std::string &name, cons
         }
         signature_hex = signatures_hex[0];
     } else {
-        write("请求云端签名（模块摘要 / " + label + "）：" + to_hex(digest).substr(0, 16) + "…");
+        write(sign_log_prefix() + "模块摘要 / " + label + "）：" + to_hex(digest).substr(0, 16) + "…");
         if (!api.sign_digest(to_hex(digest), digest::api_name(algorithm), signature_hex, remote, err, file_sha256,
                              "ko", name)) {
             return false;
@@ -1048,7 +1051,7 @@ bool Signer::sign_openpgp_bytes(const std::string &data, uint8_t sig_type, const
             "{\"format\":\"" + format + "\",\"algorithm\":\"" + alg + "\",\"openpgp\":{\"sigType\":" +
             std::to_string(static_cast<int>(sig_type)) + ",\"hashAlgo\":" +
             std::to_string(static_cast<int>(hash_algo)) + ",\"hashedSubpackets\":\"" + base64_encode(hashed) + "\"}}";
-        write("请求云端签名（OpenPGP / " + label + "，严格模式上传校验）：" + to_hex(digest).substr(0, 16) + "…");
+        write(sign_log_prefix() + "OpenPGP / " + label + "，严格模式上传校验）：" + to_hex(digest).substr(0, 16) + "…");
         std::vector<std::string> signatures_hex;
         if (!api.sign_uploaded_file(upload_path, meta, signatures_hex, remote, err)) return false;
         if (signatures_hex.size() != 1) {
@@ -1057,7 +1060,7 @@ bool Signer::sign_openpgp_bytes(const std::string &data, uint8_t sig_type, const
         }
         signature_hex = signatures_hex[0];
     } else {
-        write("请求云端签名（OpenPGP / " + label + "）：" + to_hex(digest).substr(0, 16) + "…");
+        write(sign_log_prefix() + "OpenPGP / " + label + "）：" + to_hex(digest).substr(0, 16) + "…");
         if (!api.sign_digest(to_hex(digest), digest::api_name(alg), signature_hex, remote, err, file_sha256, format)) {
             return false;
         }
@@ -1116,7 +1119,7 @@ bool Signer::sign_ooxml_file(const std::string &path, const std::string &name, c
         }
         const std::string meta = "{\"format\":\"ooxml\",\"algorithm\":\"" + algorithm + "\",\"signedInfo\":\"" +
                                  base64_encode(prepared.signed_info) + "\"}";
-        write("请求云端签名（" + label + "，严格模式上传校验）：" + prepared.digest_hex.substr(0, 16) + "…");
+        write(sign_log_prefix() + label + "，严格模式上传校验）：" + prepared.digest_hex.substr(0, 16) + "…");
         std::vector<std::string> signatures_hex;
         if (!api.sign_uploaded_file(temp.path, meta, signatures_hex, remote, err)) return false;
         if (signatures_hex.size() != 1) {
@@ -1125,7 +1128,7 @@ bool Signer::sign_ooxml_file(const std::string &path, const std::string &name, c
         }
         signature_hex = signatures_hex[0];
     } else {
-        write("请求云端签名（" + label + "）：" + prepared.digest_hex.substr(0, 16) + "…");
+        write(sign_log_prefix() + label + "）：" + prepared.digest_hex.substr(0, 16) + "…");
         if (!api.sign_digest(prepared.digest_hex, digest::api_name(algorithm), signature_hex, remote, err,
                              file_sha256, "ooxml", name)) {
             return false;
@@ -1197,7 +1200,7 @@ bool Signer::sign_catalog_file(const std::string &path, const std::string &displ
             meta += "]";
         }
         meta += "}";
-        write("请求云端签名（" + label + "，严格模式上传校验）：" + digest_hex.substr(0, 16) + "…");
+        write(sign_log_prefix() + label + "，严格模式上传校验）：" + digest_hex.substr(0, 16) + "…");
         std::vector<std::string> signatures_hex;
         if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;
         if (signatures_hex.size() != 1) {
@@ -1206,7 +1209,7 @@ bool Signer::sign_catalog_file(const std::string &path, const std::string &displ
         }
         signature_hex = signatures_hex[0];
     } else {
-        write("请求云端签名（" + label + "）：" + digest_hex.substr(0, 16) + "…");
+        write(sign_log_prefix() + label + "）：" + digest_hex.substr(0, 16) + "…");
         if (!api.sign_digest(digest_hex, digest::api_name(algorithm), signature_hex, remote, err, file_sha256, "cat",
                              display_name)) {
             return false;
@@ -1417,7 +1420,7 @@ bool Signer::sign_rpm_file(const std::string &path, const std::string &name, con
             "{\"format\":\"rpm\",\"algorithm\":\"" + algorithm +
             "\",\"openpgp\":{\"sigType\":0,\"hashAlgo\":" + std::to_string(static_cast<int>(hash_algo)) +
             ",\"hashedSubpackets\":\"" + base64_encode(hashed) + "\"}}";
-        write("请求云端签名（OpenPGP / " + label + "，严格模式上传校验）：" + to_hex(digest_header).substr(0, 16) + "…");
+        write(sign_log_prefix() + "OpenPGP / " + label + "，严格模式上传校验）：" + to_hex(digest_header).substr(0, 16) + "…");
         RemoteCertificate remote;
         std::vector<std::string> signatures_hex;
         if (!api.sign_uploaded_file(path, meta, signatures_hex, remote, err)) return false;

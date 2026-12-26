@@ -250,7 +250,7 @@ int gui_main(int argc, char **argv) {
     } else {
         append_log("读取配置失败：" + error);
     }
-    append_log("CertumSigner 2.0 —— 私钥在 Certum 云端，本机只转发摘要。");
+    append_log("CertumSigner " CS_VERSION " —— 私钥在 Certum 云端，本机只转发摘要。");
 
     g_signal_connect(browse, "clicked", G_CALLBACK(on_browse), nullptr);
     g_signal_connect(g_sign, "clicked", G_CALLBACK(on_sign), nullptr);

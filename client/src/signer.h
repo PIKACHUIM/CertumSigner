@@ -13,6 +13,8 @@ namespace cs {
 struct SignOptions {
     std::string server;
     std::string api_key;
+    std::string local_cert;
+    bool test_time = false;
     /** 可多选：sha1 / sha256 / sha384 / sha512，默认只用 sha256；每选中一种就多一个签名 */
     std::vector<std::string> algorithms{"sha256"};
     std::string tsa_url = "http://time.certum.pl/";
@@ -63,6 +65,9 @@ public:
     const ScanPolicy &scan_policy() const { return scan_policy_; }
 
 private:
+    std::string sign_log_prefix() const {
+        return options.local_cert.empty() ? "请求云端签名（" : "本地签名（";
+    }
     void write(const std::string &message) const {
         if (log) log(message);
     }

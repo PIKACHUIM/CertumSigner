@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(CertumSigner
-    VERSION 2.0.0
+    VERSION 2.1
     DESCRIPTION "Cloud code signing client for Certum SimplySign via Cloudflare Workers"
     HOMEPAGE_URL "https://github.com/PIKACHUIM/CertumSigner"
     LANGUAGES CXX
@@ -10,6 +10,7 @@ project(CertumSigner
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+add_compile_definitions(CS_VERSION="${PROJECT_VERSION}")
 
 option(CS_BUILD_GUI "构建图形界面（Windows 用 Win32，Linux 用 GTK3）" ON)
 option(CS_BUILD_CAPI "构建 nsgo 界面使用的 C ABI 动态库 certumcore" ON)

@@ -371,7 +371,28 @@ func (a *App) startSign() {
 	if a.st().Busy {
 		return
 	}
-	a.cmd("sign.start", nil)
+	s := a.st().Settings
+	if len(a.st().Files) == 0 {
+		a.showToast(a.tr("sign.pickFirst"), false)
+		return
+	}
+	if s.LocalMode || s.PersonalID != "" {
+		if a.certBusy.Get() || a.certStatus(a.certByID(s.PersonalID)) != "local.enabled" {
+			a.showToast(a.tr("local.missing"), false)
+			return
+		}
+		if a.signTSA().URL == "worker" {
+			a.showToast(a.tr("local.noProxy"), false)
+			return
+		}
+	}
+	if a.signTSA().AllowTime {
+		a.tsaTime.Set("")
+		a.tsaError.Set("")
+		a.timeOpen.Set(true)
+		return
+	}
+	a.submitSigning("")
 }
 
 func (a *App) verifySelected() {
@@ -429,7 +450,7 @@ func (a *App) signPage() core.Node {
 		st := a.st()
 		out := make([]ui.Option[string], 0, len(st.Keys))
 		for _, k := range st.Keys {
-			if !k.Local || k.Orphan {
+			if st.Settings.LocalMode || !k.Local || k.Orphan {
 				continue
 			}
 			label := k.Name
@@ -451,24 +472,45 @@ func (a *App) signPage() core.Node {
 			}
 			out = append(out, ui.Option[string]{Value: k.ID, Label: label, Trailing: trailing})
 		}
+		for _, c := range a.personalCerts.Get() {
+			if a.st().Settings.LocalMode && !c.Signing {
+				continue
+			}
+			if a.certStatus(c) != "local.enabled" {
+				continue
+			}
+			out = append(out, ui.Option[string]{Value: "my:" + c.ID, Label: c.Name, Trailing: a.rawText(a.tr("nav.local")+" · "+c.ID[:12], 11, core.FontWeightNormal, func(p palette) core.Color { return p.Muted })})
+		}
 		return out
 	}
 	signCertSelect := ui.Select[string]{
 		TestID:      "sign-cert",
 		OptionsFunc: savedKeyOptions,
 		Value: func() string {
+			if id := a.st().Settings.PersonalID; id != "" {
+				if a.certStatus(a.certByID(id)) != "local.enabled" {
+					return ""
+				}
+				return "my:" + id
+			}
 			if k := a.activeKey(); k != nil {
 				return k.ID
 			}
 			return ""
 		},
-		OnChange: func(id string) { a.switchSignKey(id) },
+		OnChange: func(id string) {
+			if fingerprint, ok := strings.CutPrefix(id, "my:"); ok {
+				a.usePersonal(fingerprint)
+				return
+			}
+			a.switchSignKey(id)
+		},
 		Disabled: func() bool { return a.st().Busy || len(savedKeyOptions()) == 0 },
 		PlaceholderFunc: func() string {
 			return a.tr("sign.noCert")
 		},
 		LabelFunc:  func() string { return a.tr("sign.cert") },
-		Style:      core.Style{Width: core.Pt(260), Height: core.Pt(34), FontSize: 12},
+		Style:      core.Style{Width: core.Pct(100), Height: core.Pt(34), FontSize: 12},
 		PopupStyle: core.Style{MinWidth: core.Pt(520)},
 	}
 
@@ -546,15 +588,15 @@ func (a *App) signPage() core.Node {
 		},
 	}
 	toolbarRow := core.View{
-		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Wrap: core.Wrap, RowGap: 6, ColumnGap: 8, FlexShrink: core.NoShrink},
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink},
 		Children: []core.Node{
-			signCertSelect,
+			core.View{Style: core.Style{FlexGrow: 3, FlexBasis: core.Pt(0), MinWidth: core.Pt(100)}, Children: []core.Node{signCertSelect}},
+			core.View{Style: core.Style{FlexGrow: 2, FlexBasis: core.Pt(0), MinWidth: core.Pt(94)}, Children: []core.Node{a.signTSASelect()}},
 			checkWithInfo("sign.detached", "chk-detached", "sign.detachedHint",
 				func(st *corelib.State) bool { return st.Settings.Detached },
 				func(v bool) map[string]any { return map[string]any{"detached": v} }),
 			normalOptions,
 			detachedOptions,
-			a.growSpacer(),
 			fileButtons,
 		},
 	}
@@ -1023,24 +1065,11 @@ func (a *App) settingsPage() core.Node {
 	}
 
 	tsaSelect := ui.Select[string]{
-		TestID: "set-tsa",
-		OptionsFunc: func() []ui.Option[string] {
-			out := make([]ui.Option[string], 0, len(a.st().BuiltinTSA))
-			for _, t := range a.st().BuiltinTSA {
-				out = append(out, ui.Option[string]{Value: t.Name, Label: t.Name})
-			}
-			return out
-		},
-		Value: func() string {
-			st := a.st()
-			if st.Settings.TSAName == "" {
-				return "DigiCert"
-			}
-			return st.Settings.TSAName
-		},
-		OnChange: func(name string) {
-			a.cmd("settings.save", map[string]any{"tsa_name": name, "tsa_url": "", "tsa_proxy": false})
-		},
+		TestID:      "set-tsa",
+		OptionsFunc: a.tsaOptions,
+		Value:       func() string { return a.defaultService().Name },
+		OnChange:    func(name string) { a.chooseDefault(name) },
+		PopupStyle:  core.Style{MinWidth: core.Pt(300)},
 		// 未勾选时间戳或选择走 Worker 代理时，时间戳服务下拉不可用
 		Disabled:  func() bool { return !a.st().Settings.Timestamp || a.st().Settings.TSAProxy },
 		LabelFunc: func() string { return a.tr("set.ts") },
@@ -1104,9 +1133,9 @@ func (a *App) settingsPage() core.Node {
 			algoChip("sha256", 80), algoChip("sha1", 62), algoChip("sha384", 72), algoChip("sha512", 72),
 		}}),
 		field("set.ts", core.View{Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter}, Children: []core.Node{
-			tsaSelect, tsaTestBtn, tsaProbeText,
+			tsaSelect, withID(a.smallIconButton(lucide.Settings, func() string { return a.tr("tsa.manage") }, func() { a.editService(""); a.tsaOpen.Set(true) }, func() bool { return a.st().Busy }, 76, 34), "set-tsa-manage"), tsaTestBtn, tsaProbeText,
 		}}),
-		tsaProxyCheck,
+		core.Show{When: func() bool { return !a.st().Settings.LocalMode }, Then: func(cx *core.Scope) core.Node { return tsaProxyCheck }},
 		core.View{Style: core.Style{Direction: core.Row, Gap: 16, Wrap: core.Wrap}, Children: []core.Node{
 			ui.Checkbox{TestID: "chk-timestamp", Checked: func() bool { return a.st().Settings.Timestamp }, OnChange: func(v bool) {
 				a.cmd("settings.save", map[string]any{"timestamp": v})
@@ -1274,9 +1303,9 @@ func (a *App) settingsPage() core.Node {
 		core.View{TestID: "set-about-version", Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{
 			a.rawText("CertumSigner", 16, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
 			core.Text{
-				ContentFunc: func() string { return a.tr("set.version") },
-				Style:       core.Style{FontSize: 12, LineHeight: 17},
-				StyleFunc:   func() core.Style { return core.Style{Color: a.pal().Faint} },
+				Content:   "v" + corelib.Version(),
+				Style:     core.Style{FontSize: 12, LineHeight: 17},
+				StyleFunc: func() core.Style { return core.Style{Color: a.pal().Faint} },
 			},
 		}},
 	}}
@@ -1313,7 +1342,12 @@ func (a *App) settingsPage() core.Node {
 			withID(a.btnWithIcon(lucide.ExternalLink, func() string { return a.tr("set.project") }, func() {
 				a.cx.OpenURL("https://github.com/PIKACHUIM/CertumSigner", nil)
 			}, "outline", nil, 12, core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12)}), "btn-project"),
-			withID(a.btnWithIcon(lucide.LogOut, func() string { return a.tr("set.relogin") }, a.confirmRelogin, "ghost", nil, 12,
+			withID(a.btnWithIcon(lucide.LogOut, func() string {
+				if a.st().Settings.LocalMode {
+					return a.tr("login.submit")
+				}
+				return a.tr("set.relogin")
+			}, a.confirmRelogin, "ghost", func() bool { return a.st().Busy || a.certBusy.Get() }, 12,
 				core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12)}), "btn-relogin"),
 		}},
 	)
@@ -1329,7 +1363,7 @@ func (a *App) settingsPage() core.Node {
 		return node
 	}
 	leftCol := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Height: core.Pct(100), MinHeight: core.Pt(0), Gap: 12},
-		Children: []core.Node{connCard, growCard(uiCard)}}
+		Children: []core.Node{core.Show{When: func() bool { return !a.st().Settings.LocalMode }, Then: func(cx *core.Scope) core.Node { return connCard }}, growCard(uiCard)}}
 	rightCol := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Height: core.Pct(100), MinHeight: core.Pt(0), Gap: 12},
 		Children: []core.Node{signingCard, growCard(aboutCard)}}
 

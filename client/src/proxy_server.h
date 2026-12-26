@@ -4,6 +4,13 @@
 
 namespace cs {
 
+struct RemoteCertificate;
+
+// 仅按完整 SHA-256 选择当前用户的个人证书，空摘要只读取证书链。
+bool personal_certificate(const std::string &fingerprint, RemoteCertificate &out, std::string &err,
+                          const std::string &algorithm = {}, const std::string &digest_hex = {},
+                          std::string *signature_hex = nullptr);
+
 struct ProxyIdentity {
     std::string private_key;  // 32 字节 X25519 私钥
     std::string public_key;   // 32 字节 X25519 公钥

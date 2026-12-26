@@ -8,6 +8,7 @@ namespace cs {
 struct BuiltinTsa {
     const char *name;
     const char *url;
+    bool allow_time = false;
 };
 
 /** 界面里可选的内置时间戳服务（默认第一项 DigiCert） */
@@ -30,7 +31,16 @@ struct LocalKey {
     long long created_at = 0;
 };
 
+struct CustomTsa {
+    std::string name;
+    std::string url;
+    bool allow_time = false;
+};
+
 struct Settings {
+    bool local_mode = false;
+    std::vector<std::string> disabled_certs;
+    std::vector<CustomTsa> custom_tsa;
     /** 平台地址；首次使用由用户在登录页填写 */
     std::string server;
     std::string api_key;

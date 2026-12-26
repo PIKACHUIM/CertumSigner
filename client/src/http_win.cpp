@@ -86,10 +86,10 @@ bool open_request(const std::string &method, const std::string &url, int timeout
     const bool secure = parts.nScheme == INTERNET_SCHEME_HTTPS;
     const INTERNET_PORT port = parts.nPort;
 
-    session.value = WinHttpOpen(L"CertumSigner/1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    session.value = WinHttpOpen(L"CertumSigner/" CS_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                 WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!session.value) {
-        session.value = WinHttpOpen(L"CertumSigner/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        session.value = WinHttpOpen(L"CertumSigner/" CS_VERSION, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                                     WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     }
     if (!session.value) {

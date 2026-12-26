@@ -108,7 +108,7 @@ HttpResponse http_request(const std::string &method, const std::string &url,
     }
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "CertumSigner/1.0");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "CertumSigner/" CS_VERSION);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &out.body);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
@@ -201,7 +201,7 @@ HttpResponse http_post_file_multipart_fields(const std::string &url, const HttpH
     list = curl_slist_append(list, ("Content-Type: multipart/form-data; boundary=" + boundary).c_str());
 
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "CertumSigner/1.0");
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "CertumSigner/" CS_VERSION);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &out.body);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);

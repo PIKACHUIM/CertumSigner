@@ -71,6 +71,10 @@ func (a *App) rootView() core.Node {
 			a.switchDialogNode(),
 			a.detailsDialog(),
 			a.keyDialog(),
+			a.deleteCertDialog(),
+			a.tsaDialog(),
+			a.timeDialog(),
+			a.tsaWarningDialog(),
 		},
 	}
 }
@@ -103,6 +107,8 @@ func (a *App) rawText(content string, size core.Points, weight core.FontWeight, 
 
 func pageMeta(page string) (string, string) {
 	switch page {
+	case "local":
+		return "local.title", "local.store"
 	case "keys":
 		return "keys.title", "keys.sub"
 	case "log":
@@ -206,6 +212,9 @@ func (a *App) themeButton() core.Node {
 }
 
 func (a *App) logoutButton() core.Node {
+	if a.st().Settings.LocalMode {
+		return a.ghostIconButton("btn-logout", "login.submit", lucide.LogIn, nil, a.confirmRelogin)
+	}
 	return a.ghostIconButton("btn-logout", "tool.logout", lucide.LogOut, nil, a.confirmRelogin)
 }
 
@@ -360,6 +369,9 @@ func suffixesForUsages(usages []string, ignore bool) []string {
 
 func (a *App) activeKey() *corelib.KeyItem {
 	st := a.st()
+	if st.Settings.PersonalID != "" || st.Settings.LocalMode {
+		return nil
+	}
 	for i := range st.Keys {
 		if st.Keys[i].Active && !st.Keys[i].Orphan {
 			return &st.Keys[i]
@@ -435,6 +447,9 @@ func credentialUsages(c *corelib.CredentialItem) []string {
 }
 
 func (a *App) activeUsages() []string {
+	if a.st().Settings.PersonalID != "" || a.st().Settings.LocalMode {
+		return []string{"code", "document", "kernel"}
+	}
 	if k := a.activeKey(); k != nil {
 		if list := keyUsages(k); len(list) > 0 {
 			return list
@@ -498,6 +513,7 @@ func (a *App) rail() core.Node {
 	}{
 		{"sign", "nav.sign", "sign.title", lucide.PenLine},
 		{"keys", "nav.keys", "keys.title", lucide.KeyRound},
+		{"local", "nav.local", "local.title", lucide.ShieldCheck},
 		{"log", "nav.log", "log.title", lucide.ScrollText},
 		{"settings", "nav.settings", "set.title", lucide.Settings},
 	}
@@ -519,6 +535,9 @@ func (a *App) rail() core.Node {
 	// 展开态：图标 + 完整名称。
 	expandedItems := make([]core.Node, 0, len(navDefs))
 	for _, def := range navDefs {
+		if (def.id == "local" && personal == nil) || (def.id == "keys" && a.st().Settings.LocalMode) {
+			continue
+		}
 		hovered := core.NewSignal(a.cx, false)
 		active := activeFor(def.id)
 		expandedItems = append(expandedItems, core.View{
@@ -567,6 +586,9 @@ func (a *App) rail() core.Node {
 	// 折叠态：图标 + 两字简写纵向排列。
 	collapsedItems := make([]core.Node, 0, len(navDefs))
 	for _, def := range navDefs {
+		if (def.id == "local" && personal == nil) || (def.id == "keys" && a.st().Settings.LocalMode) {
+			continue
+		}
 		hovered := core.NewSignal(a.cx, false)
 		active := activeFor(def.id)
 		collapsedItems = append(collapsedItems, core.View{
@@ -717,6 +739,9 @@ func (a *App) rail() core.Node {
 // topBar 56px 顶栏：左侧当前页面标题与说明，右侧页面操作、账号与工具按钮。
 func (a *App) topBar() core.Node {
 	initial := func() string {
+		if a.st().Settings.LocalMode {
+			return "L"
+		}
 		name := a.st().Settings.Username
 		if name == "" {
 			return "?"
@@ -728,6 +753,9 @@ func (a *App) topBar() core.Node {
 		return string(runes[0])
 	}
 	username := func() string {
+		if a.st().Settings.LocalMode {
+			return a.tr("local.mode")
+		}
 		if v := a.st().Settings.Username; v != "" {
 			return v
 		}
@@ -740,6 +768,13 @@ func (a *App) topBar() core.Node {
 		return "—"
 	}
 	summary := func() string {
+		if id := a.st().Settings.PersonalID; id != "" || a.st().Settings.LocalMode {
+			c := a.certByID(id)
+			if a.certStatus(c) == "local.enabled" {
+				return a.tr("nav.local") + " · " + c.Name
+			}
+			return a.tr("sign.noCert")
+		}
 		name := a.st().Settings.KeyName
 		cert := ""
 		if k := a.displayKey(); k != nil {
@@ -849,6 +884,7 @@ func (a *App) mainArea() core.Node {
 				Style: core.Style{Width: core.Pct(100), Height: core.Pct(100)},
 				Children: []core.Node{
 					core.Show{When: func() bool { return a.st().Page == "keys" }, Then: func(cx *core.Scope) core.Node { return a.keysPage() }},
+					core.Show{When: func() bool { return a.st().Page == "local" }, Then: func(cx *core.Scope) core.Node { return a.localPage() }},
 					core.Show{When: func() bool { return a.st().Page == "sign" }, Then: func(cx *core.Scope) core.Node { return a.signPage() }},
 					core.Show{When: func() bool { return a.st().Page == "log" }, Then: func(cx *core.Scope) core.Node { return a.logPage() }},
 					core.Show{When: func() bool { return a.st().Page == "settings" }, Then: func(cx *core.Scope) core.Node { return a.settingsPage() }},
@@ -987,6 +1023,9 @@ func (a *App) loginScreen() core.Node {
 		rememberBox,
 		core.View{Style: core.Style{MinHeight: core.Pt(16), JustifyContent: core.JustifyCenter}, Children: []core.Node{errorLine}},
 		loginBtn,
+		core.Show{When: func() bool { return personal != nil }, Then: func(cx *core.Scope) core.Node {
+			return withID(a.btnWithIcon(lucide.ShieldCheck, func() string { return a.tr("local.enter") }, func() { a.loginPass.Set(""); a.cmd("local.enter", nil) }, "outline", func() bool { return a.st().Busy }, 13, core.Style{Width: core.Pct(100), Height: core.Pt(36)}), "login-local")
+		}},
 	)
 
 	return core.View{
@@ -1175,7 +1214,7 @@ func (a *App) keyRow(item func() corelib.KeyItem, index func() int) core.Node {
 }
 
 func (a *App) keyActive(k corelib.KeyItem) bool {
-	return k.Active
+	return k.Active && a.st().Settings.PersonalID == ""
 }
 
 func itoa(n int) string {

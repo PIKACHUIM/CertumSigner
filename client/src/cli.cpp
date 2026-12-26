@@ -21,7 +21,7 @@ namespace cs {
 
 namespace {
 
-const char *kVersion = "2.0.0";
+const char *kVersion = CS_VERSION;
 
 void print_usage() {
     std::cout

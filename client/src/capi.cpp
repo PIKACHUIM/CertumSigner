@@ -301,6 +301,7 @@ struct HistoryItem {
 };
 
 struct State {
+    std::string personal_id;
     Settings settings;
     std::string page = "login";
     std::string lang = "zh";
@@ -867,7 +868,7 @@ void add_paths_l(const std::vector<std::string> &paths) {
     // 分离式签名不修改原文件，任意类型文件都允许加入队列；
     // 内嵌签名按当前证书用途限制后缀，.cat 与「无视证书签名类型限制」除外。
     const bool allow_any = s.settings.detached;
-    const bool ignore_usage = s.settings.ignore_usage;
+    const bool ignore_usage = s.settings.ignore_usage || !s.personal_id.empty();
     const CredentialItem *credential = active_credential_l();
     auto allowed = [&](const std::string &path) {
         const std::string lower = to_lower(path);
@@ -935,7 +936,7 @@ void start_refresh_whoami_l() {
         HttpHeaders headers;
         headers.emplace_back("Authorization", "Bearer " + key);
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
         HttpResponse response = http_get(join_url(server, "/v1/whoami"), headers, 20);
         if (!response.error.empty()) return;
 
@@ -992,6 +993,7 @@ void apply_key_result_l(bool ok, const std::string &err_code, const std::string 
         s.settings.password.clear();
     }
     if (!key.id.empty() && key.id != "pending") remember_local_key_l(key, plaintext);
+    s.personal_id.clear();
     s.settings.api_key = plaintext;
     s.settings.key_name = key_name;
     if (!forget_id.empty() && forget_id != key.id) {
@@ -1025,6 +1027,7 @@ std::string cmd_init(const Json &) {
     std::string err;
     if (!load_settings(loaded, err)) append_log_l("读取配置失败：" + err);
     s.settings = loaded;
+    s.personal_id.clear();
     s.page = "login";
     s.busy = false;
     s.token.clear();
@@ -1039,6 +1042,14 @@ std::string cmd_init(const Json &) {
     s.has_error = false;
     s.keys_note = NoteInfo();
     s.status = StatusInfo();
+#ifdef _WIN32
+    if (s.settings.local_mode) {
+        s.page = "sign";
+        return "{\"ok\":true}";
+    }
+#else
+    s.settings.local_mode = false;
+#endif
     if (!s.settings.api_key.empty()) {
         s.page = "sign";
         append_log_l("就绪：已载入本机保存的 Key。");
@@ -1051,7 +1062,7 @@ std::string cmd_init(const Json &) {
                 HttpHeaders headers;
                 headers.emplace_back("Authorization", "Bearer " + token);
                 headers.emplace_back("Accept", "application/json");
-                headers.emplace_back("X-Client", "certumsigner/1.0");
+                headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
                 HttpResponse response = http_get(join_url(server, "/api/client/session"), headers, 30);
                 Json root;
                 std::string parse_error;
@@ -1152,7 +1163,7 @@ std::string cmd_login_captcha(const Json &payload) {
     std::thread([server]() {
         HttpHeaders headers;
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/2.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
         HttpResponse response = http_get(join_url(server, "/api/client/captcha"), headers, 20);
         Guard lock(mutex_ref());
         State &s = state();
@@ -1209,7 +1220,7 @@ std::string cmd_login(const Json &payload) {
         HttpHeaders headers;
         headers.emplace_back("Content-Type", "application/json");
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
         HttpResponse response = http_post(join_url(server, "/api/client/login"), headers, body, 30);
 
         Guard lock(mutex_ref());
@@ -1311,7 +1322,7 @@ void sync_keys_l(bool silent) {
         HttpHeaders headers;
         headers.emplace_back("Authorization", "Bearer " + token);
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
         HttpResponse response = http_get(join_url(server, "/api/client/session"), headers, 30);
 
         Guard lock(mutex_ref());
@@ -1467,7 +1478,7 @@ std::string cmd_key_create(const Json &payload) {
         headers.emplace_back("Authorization", "Bearer " + token);
         headers.emplace_back("Content-Type", "application/json");
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
         HttpResponse response = http_post(join_url(server, "/api/client/keys"), headers, body, 30);
 
         Guard lock(mutex_ref());
@@ -1540,7 +1551,7 @@ std::string cmd_key_reveal(const Json &payload) {
         headers.emplace_back("Authorization", "Bearer " + token);
         headers.emplace_back("Content-Type", "application/json");
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
         HttpResponse response =
             http_post(join_url(server, "/api/client/keys/" + target.id + "/reveal"), headers, body, 30);
 
@@ -1593,6 +1604,7 @@ std::string cmd_key_use(const Json &payload) {
     LocalKey *local = find_local_key_l(s.settings.server, target->id);
     if (local && !local->plaintext.empty()) {
         const std::string forget_id = get_str(payload, "forget_id");
+        s.personal_id.clear();
         s.settings.api_key = local->plaintext;
         s.settings.key_name = target->name.empty() ? local->name : target->name;
         if (!forget_id.empty() && forget_id != target->id) {
@@ -1695,7 +1707,7 @@ std::string cmd_key_delete(const Json &payload) {
         HttpHeaders headers;
         headers.emplace_back("Authorization", "Bearer " + token);
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/1.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
         HttpResponse response = http_delete(join_url(server, "/api/client/keys/" + key.id), headers, 30);
 
         Guard lock(mutex_ref());
@@ -1746,6 +1758,8 @@ std::string cmd_key_delete(const Json &payload) {
 
 std::string cmd_relogin(const Json &) {
     State &s = state();
+    s.settings.local_mode = false;
+    s.personal_id.clear();
     s.settings.api_key.clear();
     s.settings.key_name.clear();
     s.settings.session_token.clear();
@@ -1774,7 +1788,8 @@ std::string cmd_relogin(const Json &) {
 std::string cmd_page_set(const Json &payload) {
     State &s = state();
     const std::string page = get_str(payload, "page");
-    if (page == "login" || page == "keys" || page == "sign" || page == "settings" || page == "license" ||
+    if (s.settings.local_mode && page == "keys") return "{\"ok\":false,\"error\":\"请先登录\"}";
+    if (page == "local" || page == "login" || page == "keys" || page == "sign" || page == "settings" || page == "license" ||
         page == "log") {
         s.page = page;
     }
@@ -1793,6 +1808,15 @@ std::string cmd_settings_save(const Json &payload) {
             s.driver_cross_ca.clear();
         }
         s.settings.api_key = next_key;
+    }
+    if (const auto *list = payload.find("disabled_certs"); list && list->type == Json::Type::Array) {
+        s.settings.disabled_certs = payload.get_strings("disabled_certs");
+    }
+    if (const auto *list = payload.find("custom_tsa"); list && list->type == Json::Type::Array) {
+        s.settings.custom_tsa.clear();
+        for (const auto &item : list->items) {
+            s.settings.custom_tsa.push_back({item.get_string("name"), item.get_string("url"), item.get_bool("allow_time")});
+        }
     }
     if (const Json *value = payload.find("tsa_name"); value && value->type == Json::Type::String) {
         s.settings.tsa_name = value->text;
@@ -2133,8 +2157,13 @@ std::string cmd_file_open_properties(const Json &payload) {
 #endif
 }
 
-std::string cmd_sign_start(const Json &) {
+std::string cmd_sign_start(const Json &payload) {
     State &s = state();
+    const auto &disabled = s.settings.disabled_certs;
+    if ((s.settings.local_mode && s.personal_id.empty()) ||
+        std::find(disabled.begin(), disabled.end(), s.personal_id) != disabled.end()) {
+        return "{\"ok\":false,\"error\":\"请选择已启用的个人证书\"}";
+    }
     if (s.busy) return "{\"ok\":true}";
     if (s.files.empty()) {
         emit_toast_l("pick_first", "", false);
@@ -2154,6 +2183,8 @@ std::string cmd_sign_start(const Json &) {
         std::string key;
         std::vector<std::string> algorithms;
         std::string tsa;
+        std::string personal_id;
+        bool test_time = false;
         bool timestamp = true;
         bool backup = false;
         bool skip_signed = true;
@@ -2169,11 +2200,18 @@ std::string cmd_sign_start(const Json &) {
         std::map<std::string, std::vector<std::string>> cat_sources;
     };
     auto job = std::make_shared<Job>();
-    job->server = s.settings.server;
-    job->key = s.settings.api_key;
+    job->personal_id = s.personal_id;
+    if (job->personal_id.empty()) {
+        job->server = s.settings.server;
+        job->key = s.settings.api_key;
+    }
     job->algorithms = effective_algorithms(s.settings.algorithms);
-    job->tsa = effective_tsa(s.settings);
-    job->timestamp = s.settings.timestamp;
+    job->tsa = payload.get_string("tsa_url", effective_tsa(s.settings));
+    job->timestamp = payload.get_bool("timestamp", s.settings.timestamp);
+    job->test_time = payload.get_bool("test_time");
+    if (job->timestamp && !job->personal_id.empty() && job->tsa == "worker") {
+        return "{\"ok\":false,\"error\":\"使用个人证书请直接选择时间戳服务或关闭时间戳\"}";
+    }
     job->backup = s.settings.backup;
     job->skip_signed = s.settings.skip_signed;
     job->detached = s.settings.detached;
@@ -2209,6 +2247,8 @@ std::string cmd_sign_start(const Json &) {
         Signer signer;
         signer.options.server = job->server;
         signer.options.api_key = job->key;
+        signer.options.local_cert = job->personal_id;
+        signer.options.test_time = job->test_time;
         signer.options.algorithms = job->algorithms;
         signer.options.timestamp = job->timestamp;
         signer.options.backup = job->backup;
@@ -2320,6 +2360,7 @@ std::string cmd_sign_start(const Json &) {
 
 std::string cmd_cert_probe(const Json &) {
     State &s = state();
+    if (s.settings.local_mode || !s.personal_id.empty()) return "{\"ok\":true}";
     const std::string server = s.settings.server;
     const std::string key = s.settings.api_key;
     if (server.empty() || key.empty()) {
@@ -2332,7 +2373,7 @@ std::string cmd_cert_probe(const Json &) {
         HttpHeaders headers;
         headers.emplace_back("Authorization", "Bearer " + key);
         headers.emplace_back("Accept", "application/json");
-        headers.emplace_back("X-Client", "certumsigner/2.0");
+        headers.emplace_back("X-Client", "certumsigner/" CS_VERSION);
         HttpResponse response = http_get(join_url(server, "/v1/certificate"), headers, 20);
         std::string pem;
         std::vector<std::string> chain;
@@ -2351,7 +2392,7 @@ std::string cmd_cert_probe(const Json &) {
 
         Guard lock(mutex_ref());
         State &s = state();
-        if (s.settings.server != server || s.settings.api_key != key) return;
+        if (s.settings.server != server || s.settings.api_key != key || !s.personal_id.empty() || s.settings.local_mode) return;
         s.driver_cross_checked = true;
         s.driver_cross_supported = supported;
         s.driver_cross_ca = supported ? subject : std::string();
@@ -2363,11 +2404,36 @@ std::string cmd_cert_probe(const Json &) {
     return "{\"ok\":true}";
 }
 
+#ifdef _WIN32
+std::string cmd_personal(const Json &payload) {
+    State &s = state();
+    if (s.busy) return "{\"ok\":false,\"error\":\"Busy\"}";
+    const auto id = to_lower(payload.get_string("id"));
+    const auto &disabled = s.settings.disabled_certs;
+    if (!looks_like_hex(id, 64) || std::find(disabled.begin(), disabled.end(), id) != disabled.end()) {
+        return "{\"ok\":false,\"error\":\"证书无效或已停用\"}";
+    }
+    RemoteCertificate cert;
+    std::string err;
+    ApiClient local({}, {}, false, id);
+    if (!local.fetch_certificate(cert, err)) return "{\"ok\":false,\"error\":\"" + json_escape(err) + "\"}";
+    s.personal_id = id;
+    s.driver_cross_ca.clear();
+    s.driver_cross_supported = driver_cross_supported(cert.pem, cert.chain, &s.driver_cross_ca);
+    s.driver_cross_checked = true;
+    if (!s.driver_cross_supported) s.settings.driver_cross = false;
+    s.page = "sign";
+    return "{\"ok\":true}";
+}
+#endif
+
 /* ------------------------------- 时间戳测速 ------------------------------- */
 
 std::string cmd_tsa_test(const Json &) {
     State &s = state();
-    const bool proxy = s.settings.tsa_proxy;
+    Settings options = s.settings;
+    if (options.local_mode) options.tsa_proxy = false;
+    const bool proxy = options.tsa_proxy;
     const std::string server = s.settings.server;
     const std::string api_key = s.settings.api_key;
     std::string url;
@@ -2382,7 +2448,7 @@ std::string cmd_tsa_test(const Json &) {
         url = join_url(server, "/v1/timestamp");
         if (!api_key.empty()) headers.emplace_back("Authorization", "Bearer " + api_key);
     } else {
-        url = effective_tsa(s.settings);
+        url = effective_tsa(options);
     }
     s.tsa_probe = TsaProbe();
     if (url.empty() || url == "worker") {
@@ -2421,7 +2487,20 @@ Json snapshot_settings_l() {
     jput(out, "api_key", jstr(s.settings.api_key));
     jput(out, "tsa_name", jstr(s.settings.tsa_name));
     jput(out, "tsa_url", jstr(s.settings.tsa_url));
-    jput(out, "tsa_proxy", jbool(s.settings.tsa_proxy));
+    jput(out, "tsa_proxy", jbool(s.settings.tsa_proxy && !s.settings.local_mode));
+    jput(out, "local_mode", jbool(s.settings.local_mode));
+    jput(out, "personal_id", jstr(s.personal_id));
+    Json services = jarr(), disabled = jarr();
+    for (const auto &entry : s.settings.custom_tsa) {
+        Json item = jobj();
+        jput(item, "name", jstr(entry.name));
+        jput(item, "url", jstr(entry.url));
+        jput(item, "allow_time", jbool(entry.allow_time));
+        services.items.push_back(std::move(item));
+    }
+    for (const auto &id : s.settings.disabled_certs) disabled.items.push_back(jstr(id));
+    jput(out, "custom_tsa", std::move(services));
+    jput(out, "disabled_certs", std::move(disabled));
     Json algos = jarr();
     for (const auto &item : s.settings.algorithms) algos.items.push_back(jstr(item));
     jput(out, "algorithms", algos);
@@ -2511,6 +2590,7 @@ Json snapshot_state_l() {
         Json node = jobj();
         jput(node, "name", jstr(item.name));
         jput(node, "url", jstr(item.url));
+        jput(node, "allow_time", jbool(item.allow_time));
         tsa.items.push_back(node);
     }
     jput(out, "builtin_tsa", tsa);
@@ -2620,7 +2700,7 @@ Json snapshot_state_l() {
 
 extern "C" {
 
-CS_CAPI_EXPORT const char *cs_version(void) { return "2.0.0"; }
+CS_CAPI_EXPORT const char *cs_version(void) { return CS_VERSION; }
 
 CS_CAPI_EXPORT char *cs_call(const char *command, const char *payload_text) {
     if (!command) return dup_cstr("{\"ok\":false,\"error\":\"missing command\"}");
@@ -2646,6 +2726,23 @@ CS_CAPI_EXPORT char *cs_call(const char *command, const char *payload_text) {
         Guard lock(mutex_ref());
         std::string result;
         if (cmd == "init") result = cmd_init(payload);
+#ifdef _WIN32
+        else if (cmd == "local.enter") {
+            auto &s = state();
+            if (s.busy || s.page != "login") return dup_cstr("{\"ok\":false,\"error\":\"Busy\"}");
+            s.settings.local_mode = true;
+            s.personal_id.clear();
+            s.has_error = false;
+            s.page = "sign";
+            persist_settings_l();
+            result = "{\"ok\":true}";
+        }
+        else if (cmd == "local.use") result = cmd_personal(payload);
+#endif
+        else if (state().settings.local_mode && (cmd == "login" || cmd == "login.captcha" ||
+                 cmd.rfind("key.", 0) == 0 || cmd.rfind("keys.", 0) == 0)) {
+            result = "{\"ok\":false,\"error\":\"请先登录\"}";
+        }
         else if (cmd == "login") result = cmd_login(payload);
         else if (cmd == "login.captcha") result = cmd_login_captcha(payload);
         else if (cmd == "keys.sync") result = cmd_keys_sync(payload);
