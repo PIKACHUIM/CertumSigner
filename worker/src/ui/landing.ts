@@ -8,14 +8,15 @@ const RELEASE = `https://github.com/${REPO}/releases/latest`;
 const README = `https://github.com/${REPO}#readme`;
 
 const ASSETS = {
-  winX64Gui: "certumsigner-windows-x64-gui.zip",
-  winX64Cli: "certumsigner-windows-x64-cli.zip",
-  winArmGui: "certumsigner-windows-arm64-gui.zip",
-  winArmCli: "certumsigner-windows-arm64-cli.zip",
-  linuxX64Gui: "certumsigner-linux-x64-gui.tar.gz",
-  linuxX64Cli: "certumsigner-linux-x64-cli.tar.gz",
-  linuxArmGui: "certumsigner-linux-arm64-gui.tar.gz",
-  linuxArmCli: "certumsigner-linux-arm64-cli.tar.gz",
+  winX64Setup: "certumsigner-winnt-x64-setup.exe",
+  winX64Gui: "certumsigner-winnt-x64-gui.exe",
+  winX64Cli: "certumsigner-winnt-x64-cli.exe",
+  winArmGui: "certumsigner-winnt-a64-gui.exe",
+  winArmCli: "certumsigner-winnt-a64-cli.exe",
+  linuxX64Gui: "certumsigner-linux-x64-gui.AppImage",
+  linuxX64Cli: "certumsigner-linux-x64-cli",
+  linuxArmGui: "certumsigner-linux-a64-gui.AppImage",
+  linuxArmCli: "certumsigner-linux-a64-cli",
 };
 
 const LANDING_CSS = `
@@ -155,12 +156,16 @@ const ICON = {
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 9l2.5 2L7 13"/><path d="M12 15h5"/></svg>',
 };
 
-function downloadRow(arch: string, gui: string, cli: string, t: Translate): string {
+function downloadRow(arch: string, gui: string, cli: string, t: Translate, setup?: string): string {
+  const installer = setup
+    ? `<a class="lp-dl-btn" href="${RELEASE}/download/${setup}">${escapeHtml(t("home.setup"))} <small>↓</small></a>`
+    : "";
   return `<div class="lp-dl-row">
     <div class="lp-arch">${escapeHtml(arch)}</div>
     <div class="lp-dl-actions">
       <a class="lp-dl-btn primary" href="${RELEASE}/download/${gui}">${escapeHtml(t("home.gui"))} <small>↓</small></a>
       <a class="lp-dl-btn" href="${RELEASE}/download/${cli}">${escapeHtml(t("home.cli"))} <small>↓</small></a>
+      ${installer}
     </div>
   </div>`;
 }
@@ -263,16 +268,16 @@ export function landingPage(data: { prefs: Prefs; t: Translate }): string {
       <article class="lp-dl">
         <div class="lp-dl-head">
           <span class="ico">${ICON.windows}</span>
-          <div><h3>${escapeHtml(t("home.platformWindows"))}</h3><span>.zip</span></div>
+          <div><h3>${escapeHtml(t("home.platformWindows"))}</h3><span>.exe</span></div>
         </div>
-        ${downloadRow(t("home.archX64"), ASSETS.winX64Gui, ASSETS.winX64Cli, t)}
+        ${downloadRow(t("home.archX64"), ASSETS.winX64Gui, ASSETS.winX64Cli, t, ASSETS.winX64Setup)}
         ${downloadRow(t("home.archArm64"), ASSETS.winArmGui, ASSETS.winArmCli, t)}
         <p class="lp-dl-note">${escapeHtml(t("home.guiHint"))} · ${escapeHtml(t("home.cliHint"))}</p>
       </article>
       <article class="lp-dl">
         <div class="lp-dl-head">
           <span class="ico">${ICON.linux}</span>
-          <div><h3>${escapeHtml(t("home.platformLinux"))}</h3><span>.tar.gz</span></div>
+          <div><h3>${escapeHtml(t("home.platformLinux"))}</h3><span>.AppImage</span></div>
         </div>
         ${downloadRow(t("home.archX64"), ASSETS.linuxX64Gui, ASSETS.linuxX64Cli, t)}
         ${downloadRow(t("home.archArm64"), ASSETS.linuxArmGui, ASSETS.linuxArmCli, t)}

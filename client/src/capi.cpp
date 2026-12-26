@@ -11,6 +11,7 @@
 #include "keygen.h"
 #include "pe.h"
 #include "pkcs7.h"
+#include "proxy_server.h"
 #include "settings.h"
 #include "signer.h"
 #include "tsa.h"
@@ -1798,6 +1799,7 @@ std::string cmd_page_set(const Json &payload) {
 
 std::string cmd_settings_save(const Json &payload) {
     State &s = state();
+    const bool previous_allow_expired = s.settings.allow_expired_selection;
     const std::string server = get_str(payload, "server");
     if (!server.empty()) s.settings.server = server;
     if (payload.type == Json::Type::Object && payload.find("api_key")) {
@@ -1827,6 +1829,19 @@ std::string cmd_settings_save(const Json &payload) {
     if (payload.find("tsa_proxy")) s.settings.tsa_proxy = get_bool(payload, "tsa_proxy", s.settings.tsa_proxy);
     if (payload.find("driver_cross")) s.settings.driver_cross = get_bool(payload, "driver_cross", s.settings.driver_cross);
     if (payload.find("ignore_usage")) s.settings.ignore_usage = get_bool(payload, "ignore_usage", s.settings.ignore_usage);
+    if (payload.find("allow_expired_selection")) {
+        s.settings.allow_expired_selection = get_bool(payload, "allow_expired_selection", false);
+        if (previous_allow_expired && !s.settings.allow_expired_selection && !s.personal_id.empty()) {
+            RemoteCertificate certificate;
+            std::string error;
+            if (!personal_certificate(s.personal_id, certificate, error)) {
+                s.personal_id.clear();
+                s.driver_cross_checked = false;
+                s.driver_cross_supported = false;
+                s.driver_cross_ca.clear();
+            }
+        }
+    }
     if (payload.find("remember_password")) {
         s.settings.remember_password = get_bool(payload, "remember_password", s.settings.remember_password);
     }
@@ -2164,6 +2179,14 @@ std::string cmd_sign_start(const Json &payload) {
         std::find(disabled.begin(), disabled.end(), s.personal_id) != disabled.end()) {
         return "{\"ok\":false,\"error\":\"请选择已启用的个人证书\"}";
     }
+    if (!s.personal_id.empty()) {
+        RemoteCertificate certificate;
+        std::string error;
+        if (!personal_certificate(s.personal_id, certificate, error, {}, {}, nullptr,
+                                   s.settings.allow_expired_selection)) {
+            return "{\"ok\":false,\"error\":\"" + json_escape(error) + "\"}";
+        }
+    }
     if (s.busy) return "{\"ok\":true}";
     if (s.files.empty()) {
         emit_toast_l("pick_first", "", false);
@@ -2193,6 +2216,7 @@ std::string cmd_sign_start(const Json &payload) {
         bool detach_sig = false;
         bool detach_cat = false;
         bool ignore_usage = false;
+        bool allow_expired = false;
         bool driver_cross = false;
         std::string history_id;
         std::vector<std::string> paths;
@@ -2219,6 +2243,7 @@ std::string cmd_sign_start(const Json &payload) {
     job->detach_sig = s.settings.detach_sig;
     job->detach_cat = s.settings.detach_cat;
     job->ignore_usage = s.settings.ignore_usage;
+    job->allow_expired = s.settings.allow_expired_selection;
     job->driver_cross = s.settings.driver_cross;
     job->cat_sources = s.cat_sources;
     for (size_t index : pending) {
@@ -2259,6 +2284,7 @@ std::string cmd_sign_start(const Json &payload) {
         signer.options.detach_cat = job->detach_cat;
         signer.options.cat_sources = job->cat_sources;
         signer.options.ignore_usage = job->ignore_usage;
+        signer.options.allow_expired = job->allow_expired;
         signer.options.driver_cross = job->driver_cross;
         if (!job->tsa.empty()) signer.options.tsa_url = job->tsa;
         signer.log = [history_id](const std::string &message) {
@@ -2415,8 +2441,7 @@ std::string cmd_personal(const Json &payload) {
     }
     RemoteCertificate cert;
     std::string err;
-    ApiClient local({}, {}, false, id);
-    if (!local.fetch_certificate(cert, err)) return "{\"ok\":false,\"error\":\"" + json_escape(err) + "\"}";
+    if (!personal_certificate(id, cert, err, {}, {}, nullptr, s.settings.allow_expired_selection)) return "{\"ok\":false,\"error\":\"" + json_escape(err) + "\"}";
     s.personal_id = id;
     s.driver_cross_ca.clear();
     s.driver_cross_supported = driver_cross_supported(cert.pem, cert.chain, &s.driver_cross_ca);
@@ -2514,6 +2539,7 @@ Json snapshot_settings_l() {
     jput(out, "detach_cat", jbool(s.settings.detach_cat));
     jput(out, "driver_cross", jbool(s.settings.driver_cross));
     jput(out, "ignore_usage", jbool(s.settings.ignore_usage));
+    jput(out, "allow_expired_selection", jbool(s.settings.allow_expired_selection));
     jput(out, "remember_password", jbool(s.settings.remember_password));
     jput(out, "saved_password", jstr(s.settings.remember_password ? s.settings.password : std::string()));
     jput(out, "lang", jstr(s.settings.lang));

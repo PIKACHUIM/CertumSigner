@@ -6,8 +6,8 @@ Windows と Linux 向けの C++17 クライアントで、CLI と GUI があり�
 
 | プラットフォーム \ アーキテクチャ | x64 | arm64 |
 | --- | --- | --- |
-| Windows（GUI / CLI） | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-cli.zip) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-cli.zip) |
-| Linux（GTK3 / CLI） | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-cli.tar.gz) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-cli.tar.gz) |
+| Windows（GUI / CLI） | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.exe) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-cli.exe) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-gui.exe) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-cli.exe) |
+| Linux（GTK3 / CLI） | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-gui.AppImage) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-cli) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-gui.AppImage) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-cli) |
 
 リンクは最新の安定版を指します。最新の開発ビルドは [`beta` プレリリース](https://github.com/PIKACHUIM/CertumSigner/releases) を利用してください。Windows 版は OpenSSL を静的リンクしています。
 

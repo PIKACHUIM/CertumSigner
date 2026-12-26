@@ -68,6 +68,7 @@ struct Settings {
     bool driver_cross = false;
     /** 无视证书签名类型限制：允许添加任意受支持后缀（可能产生无效签名） */
     bool ignore_usage = false;
+    bool allow_expired_selection = false;
     /** 记住登录密码（仅勾选时才把密码写入本机配置） */
     bool remember_password = false;
     std::string password;

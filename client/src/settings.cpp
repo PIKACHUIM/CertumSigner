@@ -167,6 +167,7 @@ bool load_settings(Settings &out, std::string &err) {
             out.driver_cross = root.get_bool("driver_cross", out.driver_cross);
             out.tsa_proxy = root.get_bool("tsa_proxy", out.tsa_proxy);
             out.ignore_usage = root.get_bool("ignore_usage", out.ignore_usage);
+            out.allow_expired_selection = root.get_bool("allow_expired_selection", false);
             out.remember_password = root.get_bool("remember_password", out.remember_password);
             const std::string saved_password = root.get_string("password");
             if (out.remember_password && !saved_password.empty()) {
@@ -246,6 +247,7 @@ bool save_settings(const Settings &settings, std::string &err) {
     root.members.emplace_back("detach_cat", json_bool(settings.detach_cat));
     root.members.emplace_back("driver_cross", json_bool(settings.driver_cross));
     root.members.emplace_back("ignore_usage", json_bool(settings.ignore_usage));
+    root.members.emplace_back("allow_expired_selection", json_bool(settings.allow_expired_selection));
     root.members.emplace_back("remember_password", json_bool(settings.remember_password));
     // 只有选择「记住密码」时才写入密码，否则本机不落盘
     root.members.emplace_back("password", json_string(settings.remember_password ? settings.password : std::string()));

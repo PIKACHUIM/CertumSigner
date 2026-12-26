@@ -27,6 +27,7 @@ type App struct {
 	loginPass     *core.Signal[string]
 	loginCaptcha  *core.Signal[string]
 	loginRemember *core.Signal[bool]
+	loginMode     *core.Signal[string]
 
 	// 设置页输入
 	setServer   *core.Signal[string]
@@ -74,6 +75,10 @@ type App struct {
 	tsaTime                     *core.Signal[string]
 	tsaError                    *core.Signal[string]
 	tsaOpen, tsaAllow, timeOpen *core.Signal[bool]
+
+	// 软件更新
+	upd        *core.Signal[updateState]
+	updateOpen *core.Signal[bool]
 
 	// 确认对话框
 	confirmOpen   *core.Signal[bool]
@@ -159,6 +164,7 @@ func appRoot(cx *core.Scope, args []string) core.Node {
 	a.loginPass = core.NewSignal(cx, "")
 	a.loginCaptcha = core.NewSignal(cx, "")
 	a.loginRemember = core.NewSignal(cx, false)
+	a.loginMode = core.NewSignal(cx, "login")
 	a.setServer = core.NewSignal(cx, "")
 	a.setKey = core.NewSignal(cx, "")
 	a.setPassword = core.NewSignal(cx, "")
@@ -194,6 +200,8 @@ func appRoot(cx *core.Scope, args []string) core.Node {
 	a.tsaOpen = core.NewSignal(cx, false)
 	a.tsaAllow = core.NewSignal(cx, false)
 	a.timeOpen = core.NewSignal(cx, false)
+	a.upd = core.NewSignal(cx, updateState{Phase: updateIdle})
+	a.updateOpen = core.NewSignal(cx, false)
 	a.confirmOpen = core.NewSignal(cx, false)
 	a.confirmBody = core.NewSignal(cx, "")
 	a.infoOpen = core.NewSignal(cx, false)
@@ -239,6 +247,9 @@ func appRoot(cx *core.Scope, args []string) core.Node {
 			a.refreshNow()
 			a.schedulePoll(120 * time.Millisecond)
 		})
+		if updateSupportedPlatform() {
+			a.cx.AfterFunc(900*time.Millisecond, func() { go cleanupOldUpdateBinaries() })
+		}
 		// 窗口挂载后再同步一次毛玻璃材质，避免启动时在窗口创建前调用被忽略
 		a.cx.AfterFunc(350*time.Millisecond, func() {
 			if a.transparentMode() {
@@ -307,6 +318,9 @@ func (a *App) applySnapshot(st corelib.State, events []corelib.Event) {
 				a.tsaChoice.Set("")
 				a.personalCerts.Set(nil)
 				a.showOtherCerts.Set(false)
+				if prev != nil {
+					a.loginMode.Set("login")
+				}
 			}
 		}
 		if prev != nil && (prev.Settings.TSAName != st.Settings.TSAName || prev.Settings.TSAURL != st.Settings.TSAURL || prev.Settings.Timestamp != st.Settings.Timestamp || prev.Settings.TSAProxy != st.Settings.TSAProxy) {

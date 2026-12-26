@@ -1280,7 +1280,7 @@ func TestToolbarSingleRowAllLanguages(t *testing.T) {
 			if (id == "sign-tsa" || id == "chk-detached") && f.Origin.X-lastRight > 9 {
 				t.Fatalf("%s：%s 前多出空白，间距 %.1f", l.code, id, f.Origin.X-lastRight)
 			}
-			if id == "sign-tsa" && (cert.Size.Width < 100 || f.Size.Width < 94) {
+			if id == "sign-tsa" && (cert.Size.Width < 180 || cert.Size.Width < f.Size.Width+80 || f.Size.Width < 90 || f.Size.Width > 108) {
 				t.Fatalf("%s：选择器宽度异常 %.1f / %.1f", l.code, cert.Size.Width, f.Size.Width)
 			}
 			diff := centerY(f) - centerY(cert)

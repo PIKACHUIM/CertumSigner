@@ -58,7 +58,8 @@ struct ScanVerdict {
 
 class ApiClient {
 public:
-    ApiClient(std::string base_url, std::string api_key, bool ignore_usage = false, std::string local_cert = {});
+    ApiClient(std::string base_url, std::string api_key, bool ignore_usage = false, std::string local_cert = {},
+              bool allow_expired = false);
 
     bool fetch_certificate(RemoteCertificate &out, std::string &err);
     bool sign_digest(const std::string &digest_hex, const std::string &algorithm,
@@ -99,6 +100,7 @@ private:
     std::string base_url_;
     std::string api_key_;
     bool ignore_usage_ = false;
+    bool allow_expired_ = false;
 };
 
 } // namespace cs

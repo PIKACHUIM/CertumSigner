@@ -106,8 +106,10 @@ void read_certificate_fields(const Json *certificate, RemoteCertificate &out) {
 
 } // namespace
 
-ApiClient::ApiClient(std::string base_url, std::string api_key, bool ignore_usage, std::string local_cert)
-    : local_cert_(std::move(local_cert)), base_url_(std::move(base_url)), api_key_(std::move(api_key)), ignore_usage_(ignore_usage) {
+ApiClient::ApiClient(std::string base_url, std::string api_key, bool ignore_usage, std::string local_cert,
+                     bool allow_expired)
+    : local_cert_(std::move(local_cert)), base_url_(std::move(base_url)), api_key_(std::move(api_key)),
+      ignore_usage_(ignore_usage), allow_expired_(allow_expired) {
     while (!base_url_.empty() && base_url_.back() == '/') base_url_.pop_back();
 }
 
@@ -116,7 +118,7 @@ std::string ApiClient::url_for(const std::string &path) const {
 }
 
 bool ApiClient::fetch_certificate(RemoteCertificate &out, std::string &err) {
-    if (!local_cert_.empty()) return personal_certificate(local_cert_, out, err);
+    if (!local_cert_.empty()) return personal_certificate(local_cert_, out, err, {}, {}, nullptr, allow_expired_);
     HttpHeaders headers;
     headers.emplace_back("Authorization", "Bearer " + api_key_);
     headers.emplace_back("Accept", "application/json");
@@ -160,7 +162,7 @@ bool ApiClient::sign_digest(const std::string &digest_hex, const std::string &al
                             const std::string &file_sha256, const std::string &format,
                             const std::string &file_name) {
     if (!local_cert_.empty()) {
-        return personal_certificate(local_cert_, certificate, err, algorithm, digest_hex, &signature_hex);
+        return personal_certificate(local_cert_, certificate, err, algorithm, digest_hex, &signature_hex, allow_expired_);
     }
     std::string body = "{\"hash\":\"" + digest_hex + "\",\"algorithm\":\"" + algorithm + "\"";
     // 原始文件信息：查杀需要 sha256；服务端日志记录文件名用于审计展示

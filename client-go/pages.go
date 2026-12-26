@@ -75,6 +75,7 @@ func (a *App) rootView() core.Node {
 			a.tsaDialog(),
 			a.timeDialog(),
 			a.tsaWarningDialog(),
+			a.updateDialogNode(),
 		},
 	}
 }
@@ -770,8 +771,8 @@ func (a *App) topBar() core.Node {
 	summary := func() string {
 		if id := a.st().Settings.PersonalID; id != "" || a.st().Settings.LocalMode {
 			c := a.certByID(id)
-			if a.certStatus(c) == "local.enabled" {
-				return a.tr("nav.local") + " · " + c.Name
+			if a.canSelectPersonal(c) {
+				return a.tr("nav.local") + " · " + a.personalLabel(c)
 			}
 			return a.tr("sign.noCert")
 		}
@@ -1005,15 +1006,52 @@ func (a *App) loginScreen() core.Node {
 		TextFunc: func() string { return a.tr("login.remember") },
 		Style:    core.Style{FontSize: 12},
 	}
-	card := a.card(
-		core.Style{Width: core.Pt(400), Padding: core.All(28), Gap: 14},
-		core.View{Style: core.Style{AlignItems: core.AlignCenter, Gap: 4, Margin: core.Edges{Bottom: 2}}, Children: []core.Node{
-			a.appLogo(44, 24),
-			core.View{Style: core.Style{Height: core.Pt(6)}},
-			a.rawText("CertumSigner", 20, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
-			a.i18n("app.tag", 12, core.FontWeightNormal, func(p palette) core.Color { return p.Muted }),
-		}},
-		a.i18n("login.sub", 12, core.FontWeightNormal, func(p palette) core.Color { return p.Muted }),
+	modeTitle := func(mode, titleKey, descKey string, icon func() *core.SVG) core.Node {
+		selected := func() bool { return a.loginMode.Get() == mode }
+		return core.View{Style: core.Style{Direction: core.Row, Gap: 12, AlignItems: core.AlignCenter}, Children: []core.Node{
+			core.View{Style: core.Style{Width: core.Pt(42), Height: core.Pt(42), CornerRadius: 10, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
+				StyleFunc: func() core.Style { return core.Style{Background: a.pal().AccentSoft} }, Children: []core.Node{a.icon(icon, 21, func(p palette) core.Color { return p.Accent })}},
+			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 3}, Children: []core.Node{
+				a.i18n(titleKey, 17, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
+				core.Text{ContentFunc: func() string { return a.tr(descKey) }, Style: core.Style{FontSize: 12, LineHeight: 18, FlexShrink: core.Shrink(1)},
+					StyleFunc: func() core.Style { return core.Style{Color: a.pal().Muted} }},
+			}},
+			core.Show{When: selected, Then: func(*core.Scope) core.Node {
+				return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4, Padding: core.Symmetric(4, 8), CornerRadius: 6},
+					StyleFunc: func() core.Style { return core.Style{Background: a.pal().AccentSoft} }, Children: []core.Node{
+						a.icon(lucide.Check, 12, func(p palette) core.Color { return p.Accent }),
+						a.i18n("login.selected", 11, core.FontWeightSemibold, func(p palette) core.Color { return p.Accent }),
+					}}
+			}},
+		}}
+	}
+	modeCard := func(id, mode string, children ...core.Node) core.View {
+		selected := func() bool { return a.loginMode.Get() == mode }
+		return core.View{
+			TestID:  id,
+			OnPress: func(core.PressEvent) { a.loginMode.Set(mode) },
+			Style:   core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Padding: core.All(24), Gap: 13, CornerRadius: 12, BorderWidth: 2},
+			StyleFunc: func() core.Style {
+				p := a.pal()
+				style := core.Style{Background: p.Card, BorderColor: p.Border}
+				if selected() {
+					style.BorderColor = p.Accent
+				}
+				return style
+			},
+			Children: children,
+		}
+	}
+	featureRow := func(key string) core.Node {
+		return core.View{Style: core.Style{Direction: core.Row, Gap: 9, AlignItems: core.AlignCenter}, Children: []core.Node{
+			core.View{Style: core.Style{Width: core.Pt(20), Height: core.Pt(20), CornerRadius: 10, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
+				StyleFunc: func() core.Style { return core.Style{Background: a.pal().OkSoft} }, Children: []core.Node{a.icon(lucide.Check, 12, func(p palette) core.Color { return p.Ok })}},
+			core.Text{ContentFunc: func() string { return a.tr(key) }, Style: core.Style{FontSize: 13, LineHeight: 20}, StyleFunc: func() core.Style { return core.Style{Color: a.pal().Text} }},
+		}}
+	}
+
+	accountCard := modeCard("login-card-account", "login",
+		modeTitle("login", "login.modeTitle", "login.modeDesc", lucide.LogIn),
 		field("login.server", serverInput),
 		core.View{Style: core.Style{Direction: core.Row, Gap: 12}, Children: []core.Node{
 			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Gap: 5}, Children: []core.Node{field("login.user", userInput)}},
@@ -1022,22 +1060,37 @@ func (a *App) loginScreen() core.Node {
 		captchaRow,
 		rememberBox,
 		core.View{Style: core.Style{MinHeight: core.Pt(16), JustifyContent: core.JustifyCenter}, Children: []core.Node{errorLine}},
+		a.growSpacer(),
 		loginBtn,
-		core.Show{When: func() bool { return personal != nil }, Then: func(cx *core.Scope) core.Node {
-			return withID(a.btnWithIcon(lucide.ShieldCheck, func() string { return a.tr("local.enter") }, func() { a.loginPass.Set(""); a.cmd("local.enter", nil) }, "outline", func() bool { return a.st().Busy }, 13, core.Style{Width: core.Pct(100), Height: core.Pt(36)}), "login-local")
-		}},
 	)
+	localCard := core.Show{When: func() bool { return personal != nil }, Then: func(cx *core.Scope) core.Node {
+		return modeCard("login-card-local", "local",
+			modeTitle("local", "local.mode", "local.modeDesc", lucide.ShieldCheck),
+			core.View{Style: core.Style{Height: core.Pt(6)}},
+			featureRow("local.featureManage"),
+			featureRow("local.featureSign"),
+			featureRow("local.featureReady"),
+			a.growSpacer(),
+			withID(a.btnWithIcon(lucide.ShieldCheck, func() string { return a.tr("local.enter") }, func() { a.loginPass.Set(""); a.cmd("local.enter", nil) }, "primary", func() bool { return a.st().Busy }, 14, core.Style{Width: core.Pct(100), Height: core.Pt(40)}), "login-local"),
+		)
+	}}
 
 	return core.View{
-		Style:     core.Style{Width: core.Pct(100), Height: core.Pct(100), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 14},
+		Style:     core.Style{Width: core.Pct(100), Height: core.Pct(100), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 22},
 		StyleFunc: func() core.Style { return core.Style{Background: a.pal().Bg} },
 		Children: []core.Node{
 			core.View{Style: core.Style{Position: core.Absolute, Top: core.Pt(14), Right: core.Pt(16), Direction: core.Row, Gap: 2}, Children: []core.Node{
 				a.langButton(),
 				a.themeButton(),
 			}},
-			card,
-			a.i18n("login.hint", 12, core.FontWeightNormal, func(p palette) core.Color { return p.Faint }),
+			core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12}, Children: []core.Node{
+				a.appLogo(48, 26),
+				core.View{Style: core.Style{Gap: 1}, Children: []core.Node{
+					a.rawText("CertumSigner", 24, core.FontWeightSemibold, func(p palette) core.Color { return p.Text }),
+					a.i18n("app.tag", 12, core.FontWeightNormal, func(p palette) core.Color { return p.Muted }),
+				}},
+			}},
+			core.View{Style: core.Style{Direction: core.Row, Gap: 20, AlignItems: core.AlignStretch, Width: core.Pt(900)}, Children: []core.Node{accountCard, localCard}},
 		},
 	}
 }

@@ -22,6 +22,81 @@ func (s testPersonal) Delete(id, name string) error  { return deletePersonal(s.s
 func (s testPersonal) Import() error                 { return nil }
 func (s testPersonal) View(string) error             { return nil }
 
+// 仅用于测试选择器逻辑，模拟个人证书库，不写入系统。
+type staticPersonal []personalCert
+
+func (s staticPersonal) List() ([]personalCert, error) { return s, nil }
+func (s staticPersonal) Delete(string, string) error   { return nil }
+func (s staticPersonal) Import() error                 { return nil }
+func (s staticPersonal) View(string) error             { return nil }
+
+func TestExpiredCertificateSelectionSetting(t *testing.T) {
+	now := time.Now()
+	valid := personalCert{ID: strings.Repeat("11", 32), Name: "Valid Local Signer", From: now.Add(-time.Hour), Until: now.Add(time.Hour),
+		Signing: true, HasKey: true, CanSign: true, Algorithm: "RSA", Serial: "1001", Purposes: "usage.code", Subject: "CN=Valid Local Signer"}
+	expired := personalCert{ID: strings.Repeat("22", 32), Name: "Expired Local Signer", From: now.Add(-48 * time.Hour), Until: now.Add(-24 * time.Hour),
+		Signing: true, HasKey: true, CanSign: true, Algorithm: "RSA", Serial: "1002", Purposes: "usage.code", Subject: "CN=Expired Local Signer"}
+	future := personalCert{ID: strings.Repeat("33", 32), Name: "Future Local Signer", From: now.Add(24 * time.Hour), Until: now.Add(48 * time.Hour),
+		Signing: true, HasKey: true, CanSign: true, Algorithm: "RSA", Serial: "1003", Purposes: "usage.code", Subject: "CN=Future Local Signer"}
+	noKey := personalCert{ID: strings.Repeat("44", 32), Name: "No Key Local Signer", From: now.Add(-time.Hour), Until: now.Add(time.Hour),
+		Signing: true, HasKey: false, CanSign: true, Algorithm: "RSA", Serial: "1004", Purposes: "usage.code", Subject: "CN=No Key Local Signer"}
+	personal = staticPersonal{valid, expired, future, noKey}
+	corelib.Command("relogin", nil)
+	corelib.Command("settings.save", map[string]any{"lang": "zh", "allow_expired_selection": false, "disabled_certs": []string{}, "timestamp": false})
+	defer func() {
+		personal = nil
+		corelib.Command("relogin", nil)
+		corelib.Command("settings.save", map[string]any{"allow_expired_selection": false, "disabled_certs": []string{}, "lang": "zh"})
+	}()
+	app := nsgotest.Start(t, Root, nsgotest.Size(1280, 740), nsgotest.Idiom(core.IdiomDesktop))
+	app.WaitFor("id:login-local", time.Second)
+	app.Press("id:login-local")
+	app.WaitFor("id:sign-cert", 2*time.Second)
+	app.WaitUntil(2*time.Second, func() bool { return !app.Find("id:sign-cert").Props.Disabled })
+	checkOptions := func(wantExpired bool) {
+		t.Helper()
+		if nsgotest.Target() != "" {
+			app.Advance(220 * time.Millisecond)
+		}
+		app.Press("id:sign-cert")
+		app.WaitFor("text:/Valid Local Signer/", time.Second)
+		app.WaitUntil(time.Second, func() bool {
+			return (len(app.Query("text:/Expired Local Signer/")) > 0) == wantExpired
+		})
+		if len(app.Query("text:/Future Local Signer|No Key Local Signer/")) != 0 {
+			t.Fatal("未生效或无私钥的证书不应进入签名列表")
+		}
+		if wantExpired {
+			if app.Find("text:/已过期.*Expired Local Signer/").Text == "" {
+				t.Fatal("过期证书选项未显示已过期标记")
+			}
+			app.Screenshot("expired-certificate-options")
+		}
+		app.Press("id:nav-settings")
+		app.WaitFor("id:set-allow-expired", time.Second)
+	}
+	checkOptions(false)
+	app.Press("id:set-allow-expired")
+	waitSnapshot(t, func(s corelib.State) bool { return s.Settings.AllowExpiredSelection }, "开启允许选择过期证书")
+	app.Screenshot("settings-expired-certificates")
+	app.Press("id:nav-sign")
+	app.WaitFor("id:sign-cert", time.Second)
+	checkOptions(true)
+	corelib.Command("init", nil)
+	st, _, err := corelib.Poll()
+	if err != nil || !st.Settings.AllowExpiredSelection || !st.Settings.LocalMode {
+		t.Fatalf("重启未恢复过期证书选项：%v %+v", err, st.Settings)
+	}
+	app.Post(func() { gApp.refreshNow() })
+	app.Press("id:nav-settings")
+	app.WaitFor("id:set-allow-expired", 2*time.Second)
+	app.Press("id:set-allow-expired")
+	waitSnapshot(t, func(s corelib.State) bool { return !s.Settings.AllowExpiredSelection }, "关闭允许选择过期证书")
+	app.Press("id:nav-sign")
+	app.WaitFor("id:sign-cert", time.Second)
+	checkOptions(false)
+}
+
 func TestPersonalDetailFormatting(t *testing.T) {
 	const name = "Example Kernel Code Sign SHA256 V02"
 	const org = "Example, Systems + Trust"

@@ -175,31 +175,23 @@ jobs:
           bash client-go/scripts/build-core.sh
           target="linux_$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')"
           cd client-go
-          "$(go env GOPATH)/bin/nsgo" build -target "$target" -installers=false
+          "$(go env GOPATH)/bin/nsgo" build -target "$target"
 
       - name: Package nsgo (Linux)
         if: matrix.family == 'linux'
         shell: bash
         run: |
           set -euo pipefail
-          target="linux_$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/')"
           arch="${{ matrix.arch }}"
           if [ "$arch" = "arm64" ]; then arch="a64"; fi
-          packages=(client-go/dist/CertumSigner-*-"${target}")
-          test "${#packages[@]}" -eq 1
-          src="${packages[0]}"
-          if [ ! -d "$src" ]; then
-            echo "找不到 nsgo 构建产物：$src" >&2
-            find client-go/dist -maxdepth 2 -type d >&2 || true
+          mapfile -t images < <(find client-go/dist/releases -maxdepth 1 -type f -name '*.AppImage' | sort)
+          if [ "${#images[@]}" -ne 1 ]; then
+            echo "找不到唯一的 NSGo AppImage 产物" >&2
+            find client-go/dist -maxdepth 3 -type f >&2 || true
             exit 1
           fi
-          stage="stage-nsgo"
-          rm -rf "$stage"
-          mkdir -p "$stage"
-          cp -r "$src/." "$stage/"
-          cp LICENSE "$stage/LICENSE"
-          cp client/README.md "$stage/README-client.md"
-          tar -czf "certumsigner-linux-${arch}-gui.tar.gz" -C "$stage" .
+          cp "${images[0]}" "certumsigner-linux-${arch}-gui.AppImage"
+          chmod 755 "certumsigner-linux-${arch}-gui.AppImage"
 
       - name: Package (Linux)
         if: matrix.family == 'linux'
@@ -207,15 +199,9 @@ jobs:
           set -euo pipefail
           arch="${{ matrix.arch }}"
           if [ "$arch" = "arm64" ]; then arch="a64"; fi
-          for form in cli; do
-            stage="stage-$form"
-            mkdir -p "$stage"
-            cp "build-$form/certumsigner" "$stage/certumsigner"
-            strip "$stage/certumsigner" || true
-            cp LICENSE "$stage/LICENSE"
-            cp client/README.md "$stage/README-client.md"
-            tar -czf "certumsigner-linux-${arch}-$form.tar.gz" -C "$stage" certumsigner LICENSE README-client.md
-          done
+          cp "build-cli/certumsigner" "certumsigner-linux-${arch}-cli"
+          strip "certumsigner-linux-${arch}-cli" || true
+          chmod 755 "certumsigner-linux-${arch}-cli"
 
       - name: Upload artifacts (Linux)
         if: matrix.family == 'linux'
@@ -223,7 +209,8 @@ jobs:
         with:
           name: ${{ matrix.family }}-${{ matrix.arch }}
           path: |
-            certumsigner-*.tar.gz
+            certumsigner-linux-*-gui.AppImage
+            certumsigner-linux-*-cli
           if-no-files-found: error
 
   # Windows 的签名与打包：用 x64 的 CLI（本项目自己）给两个架构的 exe 加 Certum 云签名。
@@ -247,6 +234,29 @@ jobs:
         with:
           name: nsgo-win-x64
           path: nsgo
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          function Find-Iscc {
+            $roots = @("${env:ProgramFiles(x86)}", $env:ProgramFiles) | Where-Object { $_ -and (Test-Path $_) }
+            foreach ($root in $roots) {
+              $dirs = @(Get-ChildItem -Path $root -Directory -Filter "Inno Setup*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+              foreach ($dir in $dirs) {
+                $candidate = Join-Path $dir.FullName "ISCC.exe"
+                if (Test-Path $candidate) { return $candidate }
+              }
+            }
+            return $null
+          }
+          $iscc = Find-Iscc
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            $iscc = Find-Iscc
+          }
+          if (-not $iscc) { throw "未找到 Inno Setup 编译器 ISCC.exe" }
+          Write-Host "ISCC=$iscc"
+          "INNO_ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Sign with Certum certificate
         shell: pwsh
@@ -326,47 +336,69 @@ jobs:
             }
           }
 
+          # 使用已签名的 NSGo 单文件生成 Inno Setup 安装包，并给安装包签名
+          $iscc = $env:INNO_ISCC
+          if (-not $iscc -or -not (Test-Path $iscc)) { throw "找不到 Inno Setup 编译器 ISCC.exe" }
+          if (-not $nsgoExe) { throw "找不到待打包的 NSGo 客户端 CertumSigner.exe" }
+          $versionLine = Select-String -Path "client-go/nsgo.yaml" -Pattern '^version:\s*"?([0-9]+\.[0-9]+)"?\s*$' | Select-Object -First 1
+          if (-not $versionLine) { throw "无法读取 client-go/nsgo.yaml 版本号" }
+          $version = $versionLine.Matches[0].Groups[1].Value
+          $setup = Join-Path $PWD.Path "certumsigner-winnt-x64-setup.exe"
+          & $iscc "/DSourceExe=$($nsgoExe.FullName)" "/DOutputDir=$($PWD.Path)" "/DRepoRoot=$($PWD.Path)" "/DAppVersion=$version" (Join-Path $PWD.Path "client-go/installer/windows-x64.iss")
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $setup)) { throw "Inno Setup 安装包构建失败" }
+          Write-Host "== 签名 $setup"
+          $setupSignOut = ""
+          $setupSignCode = 1
+          for ($attempt = 1; $attempt -le 2; $attempt++) {
+            $setupSignOut = (& $signer sign $setup --yes 2>&1 | Out-String)
+            $setupSignCode = $LASTEXITCODE
+            Write-Host $setupSignOut
+            if ($setupSignCode -eq 0) { break }
+            if ($attempt -lt 2) {
+              Write-Host "签名失败（exit $setupSignCode）certumsigner-winnt-x64-setup.exe，15 秒后重试…"
+              Start-Sleep -Seconds 15
+            }
+          }
+          if ($setupSignCode -ne 0) {
+            Write-Host ("::error::签名失败（exit $setupSignCode）certumsigner-winnt-x64-setup.exe：" + (ConvertTo-Annotation $setupSignOut))
+            throw "签名失败：$setup"
+          }
+          $setupVerifyOut = (& $signer verify $setup 2>&1 | Out-String)
+          $setupVerifyCode = $LASTEXITCODE
+          Write-Host $setupVerifyOut
+          if ($setupVerifyCode -ne 0) {
+            Write-Host ("::error::签名校验失败（exit $setupVerifyCode）certumsigner-winnt-x64-setup.exe：" + (ConvertTo-Annotation $setupVerifyOut))
+            throw "签名校验失败：$setup"
+          }
+
       - name: Package (Windows)
         shell: pwsh
         run: |
-          # 统一命名：certumsigner-{winnt|linux|macos}-{x64|a64}-{gui|cli}
-          $archTokens = @{ 'x64' = 'x64'; 'arm64' = 'a64' }
-          foreach ($arch in @('x64', 'arm64')) {
-            $token = $archTokens[$arch]
-            $stage = "stage-$arch-cli"
-            New-Item -ItemType Directory -Force -Path $stage | Out-Null
-            Copy-Item "raw/win-exe-$arch/certumsigner-cli.exe" "$stage/certumsigner.exe"
-            Copy-Item "LICENSE" "$stage/LICENSE.txt"
-            Copy-Item "client/README.md" "$stage/README-client.md"
-            Compress-Archive -Path "$stage/*" -DestinationPath "certumsigner-winnt-$token-cli.zip" -Force
-          }
-          # arm64 没有 NSGo 构建，GUI 仍打包 Win32 自绘版
-          $stageA64Gui = "stage-arm64-gui"
-          New-Item -ItemType Directory -Force -Path $stageA64Gui | Out-Null
-          Copy-Item "raw/win-exe-arm64/certumsigner-gui.exe" "$stageA64Gui/certumsigner.exe"
-          Copy-Item "LICENSE" "$stageA64Gui/LICENSE.txt"
-          Copy-Item "client/README.md" "$stageA64Gui/README-client.md"
-          Compress-Archive -Path "$stageA64Gui/*" -DestinationPath "certumsigner-winnt-a64-gui.zip" -Force
-          # x64 GUI 使用 NSGo 桌面客户端
+          # 全部为单文件：四个独立程序 + 一个 Inno Setup 安装包
+          Copy-Item "raw/win-exe-x64/certumsigner-cli.exe" "certumsigner-winnt-x64-cli.exe" -Force
+          Copy-Item "raw/win-exe-arm64/certumsigner-gui.exe" "certumsigner-winnt-a64-gui.exe" -Force
+          Copy-Item "raw/win-exe-arm64/certumsigner-cli.exe" "certumsigner-winnt-a64-cli.exe" -Force
           $nsgoExe = Get-ChildItem -Path nsgo -Recurse -Filter CertumSigner.exe -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $nsgoExe) { throw "找不到 nsgo 客户端 CertumSigner.exe" }
-          Compress-Archive -Path (Join-Path $nsgoExe.DirectoryName '*') -DestinationPath "certumsigner-winnt-x64-gui.zip" -Force
-          # 单文件绿色版：exe 内嵌 certumcore.dll，可单独拷走运行
           Copy-Item $nsgoExe.FullName "certumsigner-winnt-x64-gui.exe" -Force
+          if (-not (Test-Path "certumsigner-winnt-x64-setup.exe")) { throw "找不到 certumsigner-winnt-x64-setup.exe" }
 
       - name: Upload artifacts (Windows x64)
         uses: actions/upload-artifact@v4
         with:
           name: windows-x64
           path: |
-            certumsigner-winnt-x64-*.zip
             certumsigner-winnt-x64-gui.exe
+            certumsigner-winnt-x64-cli.exe
+            certumsigner-winnt-x64-setup.exe
           if-no-files-found: error
 
       - name: Upload artifacts (Windows arm64)
         uses: actions/upload-artifact@v4
         with:
           name: windows-arm64
-          path: certumsigner-winnt-a64-*.zip
+          path: |
+            certumsigner-winnt-a64-gui.exe
+            certumsigner-winnt-a64-cli.exe
           if-no-files-found: error
 

@@ -377,7 +377,7 @@ func (a *App) startSign() {
 		return
 	}
 	if s.LocalMode || s.PersonalID != "" {
-		if a.certBusy.Get() || a.certStatus(a.certByID(s.PersonalID)) != "local.enabled" {
+		if a.certBusy.Get() || !a.canSelectPersonal(a.certByID(s.PersonalID)) {
 			a.showToast(a.tr("local.missing"), false)
 			return
 		}
@@ -473,13 +473,10 @@ func (a *App) signPage() core.Node {
 			out = append(out, ui.Option[string]{Value: k.ID, Label: label, Trailing: trailing})
 		}
 		for _, c := range a.personalCerts.Get() {
-			if a.st().Settings.LocalMode && !c.Signing {
+			if !a.canSelectPersonal(c) {
 				continue
 			}
-			if a.certStatus(c) != "local.enabled" {
-				continue
-			}
-			out = append(out, ui.Option[string]{Value: "my:" + c.ID, Label: c.Name, Trailing: a.rawText(a.tr("nav.local")+" · "+c.ID[:12], 11, core.FontWeightNormal, func(p palette) core.Color { return p.Muted })})
+			out = append(out, ui.Option[string]{Value: "my:" + c.ID, Label: a.personalLabel(c), Trailing: a.rawText(a.tr("nav.local")+" · "+c.ID[:12], 11, core.FontWeightNormal, func(p palette) core.Color { return p.Muted })})
 		}
 		return out
 	}
@@ -488,7 +485,7 @@ func (a *App) signPage() core.Node {
 		OptionsFunc: savedKeyOptions,
 		Value: func() string {
 			if id := a.st().Settings.PersonalID; id != "" {
-				if a.certStatus(a.certByID(id)) != "local.enabled" {
+				if !a.canSelectPersonal(a.certByID(id)) {
 					return ""
 				}
 				return "my:" + id
@@ -590,8 +587,8 @@ func (a *App) signPage() core.Node {
 	toolbarRow := core.View{
 		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexShrink: core.NoShrink},
 		Children: []core.Node{
-			core.View{Style: core.Style{FlexGrow: 3, FlexBasis: core.Pt(0), MinWidth: core.Pt(100)}, Children: []core.Node{signCertSelect}},
-			core.View{Style: core.Style{FlexGrow: 2, FlexBasis: core.Pt(0), MinWidth: core.Pt(94)}, Children: []core.Node{a.signTSASelect()}},
+			core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(160)}, Children: []core.Node{signCertSelect}},
+			core.View{Style: core.Style{Width: core.Pt(100), FlexShrink: core.NoShrink}, Children: []core.Node{a.signTSASelect()}},
 			checkWithInfo("sign.detached", "chk-detached", "sign.detachedHint",
 				func(st *corelib.State) bool { return st.Settings.Detached },
 				func(v bool) map[string]any { return map[string]any{"detached": v} }),
@@ -1145,6 +1142,16 @@ func (a *App) settingsPage() core.Node {
 			}, TextFunc: func() string { return a.tr("set.backup") }, Style: core.Style{FontSize: 13}},
 		}},
 		ignoreUsageCheck,
+		core.Show{When: func() bool { return personal != nil }, Then: func(cx *core.Scope) core.Node {
+			label := func() string { return a.tr("set.allowExpiredSelection") }
+			return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10}, Children: []core.Node{
+				a.localSwitch("set-allow-expired", label, func() bool { return a.st().Settings.AllowExpiredSelection },
+					func() bool { return a.st().Busy || a.certBusy.Get() }, func(v bool) {
+						a.cmd("settings.save", map[string]any{"allow_expired_selection": v})
+					}),
+				core.Text{ContentFunc: label, Style: core.Style{FontSize: 13, LineHeight: 19, FlexGrow: 1, FlexBasis: core.Pt(0)}, StyleFunc: func() core.Style { return core.Style{Color: a.pal().Text} }},
+			}}
+		}},
 	)
 
 	// 界面
@@ -1342,6 +1349,10 @@ func (a *App) settingsPage() core.Node {
 			withID(a.btnWithIcon(lucide.ExternalLink, func() string { return a.tr("set.project") }, func() {
 				a.cx.OpenURL("https://github.com/PIKACHUIM/CertumSigner", nil)
 			}, "outline", nil, 12, core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12)}), "btn-project"),
+			core.Show{When: updateSupportedPlatform, Then: func(cx *core.Scope) core.Node {
+				return withID(a.btnWithIcon(lucide.RefreshCw, a.updateButtonLabel, a.onUpdateButton, "primary", a.updateButtonDisabled, 12,
+					core.Style{Height: core.Pt(32), Padding: core.Symmetric(0, 12)}), "btn-check-update")
+			}},
 			withID(a.btnWithIcon(lucide.LogOut, func() string {
 				if a.st().Settings.LocalMode {
 					return a.tr("login.submit")

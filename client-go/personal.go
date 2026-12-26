@@ -38,6 +38,7 @@ func (a *App) certByID(id string) personalCert {
 }
 func (a *App) certDisabled(id string) bool { return slices.Contains(a.st().Settings.DisabledCerts, id) }
 func (a *App) certStatus(c personalCert) string {
+	now := time.Now()
 	switch {
 	case c.Signing && c.ID != "" && a.certDisabled(c.ID):
 		return "keys.disabled"
@@ -47,8 +48,10 @@ func (a *App) certStatus(c personalCert) string {
 		return "local.noKey"
 	case !c.CanSign:
 		return "local.readOnly"
-	case time.Now().Before(c.From) || time.Now().After(c.Until):
+	case c.From.IsZero() || c.Until.Before(c.From) || now.Before(c.From):
 		return "local.invalid"
+	case now.After(c.Until):
+		return "local.expired"
 	default:
 		return "local.enabled"
 	}
@@ -90,8 +93,20 @@ func (a *App) certOperation(fn func() error, success string) {
 		})
 	}()
 }
+func (a *App) canSelectPersonal(c personalCert) bool {
+	status := a.certStatus(c)
+	return status == "local.enabled" || (status == "local.expired" && a.st().Settings.AllowExpiredSelection)
+}
+
+func (a *App) personalLabel(c personalCert) string {
+	if a.certStatus(c) == "local.expired" {
+		return "[" + a.tr("local.expired") + "] " + c.Name
+	}
+	return c.Name
+}
+
 func (a *App) usePersonal(id string) {
-	if a.certStatus(a.certByID(id)) != "local.enabled" {
+	if !a.canSelectPersonal(a.certByID(id)) {
 		a.showToast(a.tr("local.missing"), false)
 		return
 	}
@@ -244,7 +259,7 @@ func (a *App) localPage() core.Node {
 				}),
 				a.i18n("local.showOther", 13, core.FontWeightNormal, func(p palette) core.Color { return p.Text }),
 			}}, a.growSpacer(),
-			btn("use", lucide.Check, label("keys.use"), func() { a.usePersonal(selected().ID) }, "primary", func() bool { return none() || a.certStatus(selected()) != "local.enabled" }),
+			btn("use", lucide.Check, label("keys.use"), func() { a.usePersonal(selected().ID) }, "primary", func() bool { return none() || !a.canSelectPersonal(selected()) }),
 			btn("delete", lucide.Trash, label("keys.del"), func() { a.deleteName.Set(""); a.deleteTarget.Set(selected()) }, "danger", none),
 		}},
 	)

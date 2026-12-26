@@ -4,14 +4,14 @@ A C++17 client for Windows and Linux with CLI and GUI frontends. All format work
 
 ## Downloads
 
-Artifacts follow `certumsigner-{winnt|linux|macos}-{x64|a64}-{gui|cli}`.
+Every GUI and CLI artifact is a single file, with an additional Inno Setup installer for Windows x64.
 
 | Platform \ arch | x64 | a64 |
 | --- | --- | --- |
-| Windows (GUI / CLI) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-cli.zip) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-gui.zip) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-cli.zip) |
-| Linux (GTK3 / CLI) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-cli.tar.gz) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-gui.tar.gz) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-cli.tar.gz) |
+| Windows (GUI / CLI) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.exe) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-cli.exe) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-gui.exe) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-a64-cli.exe) |
+| Linux (GTK3 / CLI) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-gui.AppImage) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-x64-cli) | [GUI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-gui.AppImage) · [CLI](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-linux-a64-cli) |
 
-Links follow the latest stable release. Windows builds link OpenSSL statically. The Windows x64 GUI also has a [single-file portable `certumsigner-winnt-x64-gui.exe`](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.exe) with the core library embedded — copy that exe alone and run it.
+Links follow the latest stable release. Windows x64 ships as a [single-file portable `certumsigner-winnt-x64-gui.exe`](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-gui.exe) and an [Inno Setup installer `certumsigner-winnt-x64-setup.exe`](https://github.com/PIKACHUIM/CertumSigner/releases/latest/download/certumsigner-winnt-x64-setup.exe). Check for updates in Settings: the portable copy replaces itself, and the installed copy downloads and runs the new installer.
 
 ## GUI in three steps
 

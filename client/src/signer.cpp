@@ -207,7 +207,7 @@ bool Signer::prepare(std::string &err) {
         return false;
     }
 
-    ApiClient api(options.server, options.api_key, options.ignore_usage, options.local_cert);
+    ApiClient api(options.server, options.api_key, options.ignore_usage, options.local_cert, options.allow_expired);
     RemoteCertificate remote;
     if (!api.fetch_certificate(remote, err)) return false;
     kind_ = remote.kind.empty() ? "certum" : remote.kind;
@@ -329,7 +329,7 @@ bool Signer::sign_file(const std::string &path, std::string &err, bool *skipped)
     }
 
     // 证书要求先过病毒查杀时，签名前把原始文件 SHA-256 一起提交给 Worker 复核
-    ApiClient api(options.server, options.api_key, options.ignore_usage, options.local_cert);
+    ApiClient api(options.server, options.api_key, options.ignore_usage, options.local_cert, options.allow_expired);
     // 目录文件本身只是成员摘要清单，严格模式/查杀都针对它记录的原始文件，在 sign_cat_file 内处理
     if (is_cat && !options.detached) return sign_cat_file(path, name, api, err);
     std::string file_sha256;

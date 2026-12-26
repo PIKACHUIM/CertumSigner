@@ -387,11 +387,20 @@ public:
 
     ~CardSigner() { reset(); }
 
-    bool select_personal(std::string &err) {
+    bool select_personal(std::string &err, bool allow_expired = false) {
         personal_ = true;
         if (!ensure(err)) return false;
-        if (cert_sha256(cert_) != filter_ || CertVerifyTimeValidity(nullptr, cert_->pCertInfo) != 0) {
-            err = "当前个人证书不匹配或不在有效期内";
+        if (cert_sha256(cert_) != filter_) {
+            err = "当前个人证书不匹配";
+            return false;
+        }
+        const LONG validity = CertVerifyTimeValidity(nullptr, cert_->pCertInfo);
+        if (validity < 0) {
+            err = "个人证书尚未生效";
+            return false;
+        }
+        if (validity > 0 && !allow_expired) {
+            err = "个人证书已过期，可在设置中允许使用过期证书";
             return false;
         }
         const auto &pub = cert_->pCertInfo->SubjectPublicKeyInfo;
@@ -961,14 +970,15 @@ void handle_connection(SSL *ssl, ServerState &state) {
 } // namespace
 
 bool personal_certificate(const std::string &fingerprint, RemoteCertificate &out, std::string &err,
-                          const std::string &algorithm, const std::string &digest_hex, std::string *signature_hex) {
+                          const std::string &algorithm, const std::string &digest_hex, std::string *signature_hex,
+                          bool allow_expired) {
 #ifdef _WIN32
     if (!looks_like_hex(fingerprint, 64)) {
         err = "请选择有效的个人证书";
         return false;
     }
     CardSigner signer(fingerprint);
-    if (!signer.select_personal(err)) return false;
+    if (!signer.select_personal(err, allow_expired)) return false;
     out.kind = "x509";
     out.fingerprint256 = fingerprint;
     if (!signature_hex) return signer.certificate(out.pem, out.chain, out.serial, err);

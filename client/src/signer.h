@@ -34,6 +34,8 @@ struct SignOptions {
     bool driver_cross = false;
     /** 无视证书签名类型限制（客户端设置勾选时透传给 Worker） */
     bool ignore_usage = false;
+    /** 允许用已过期的本地证书签名（时间戳与信任状态由验证方判断） */
+    bool allow_expired = false;
 
     bool wants(const std::string &algorithm) const;
 };
