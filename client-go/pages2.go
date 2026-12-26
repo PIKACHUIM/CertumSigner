@@ -1374,7 +1374,7 @@ func (a *App) settingsPage() core.Node {
 		return node
 	}
 	leftCol := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Height: core.Pct(100), MinHeight: core.Pt(0), Gap: 12},
-		Children: []core.Node{core.Show{When: func() bool { return !a.st().Settings.LocalMode }, Then: func(cx *core.Scope) core.Node { return connCard }}, growCard(uiCard)}}
+		Children: []core.Node{connCard, growCard(uiCard)}}
 	rightCol := core.View{Style: core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Height: core.Pct(100), MinHeight: core.Pt(0), Gap: 12},
 		Children: []core.Node{signingCard, growCard(aboutCard)}}
 

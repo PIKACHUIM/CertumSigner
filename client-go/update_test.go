@@ -126,6 +126,11 @@ func TestLoginCardsUI(t *testing.T) {
 	app.Screenshot("login-local-selected")
 	app.Press("id:login-local")
 	app.WaitFor("id:nav-sign", 2*time.Second)
+	app.Press("id:nav-settings")
+	app.WaitFor("id:set-card-conn", 2*time.Second)
+	app.WaitFor("id:set-server", time.Second)
+	app.WaitFor("id:set-key", time.Second)
+	app.WaitFor("id:set-password", time.Second)
 }
 
 func TestUpdateDialogUI(t *testing.T) {
